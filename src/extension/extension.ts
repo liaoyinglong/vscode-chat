@@ -20,7 +20,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel('VSCode Chat (ACP)');
   const workspaceCwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
   const diffProvider = registerDiffProvider(context);
-  const sessionStore = new SessionStore(context.workspaceState);
+  const sessionStore = new SessionStore();
   const acpClient = new AgyAcpClient({
     cwd: workspaceCwd,
     onLog: (line) => output.appendLine(line),
@@ -69,6 +69,26 @@ export function activate(context: vscode.ExtensionContext): void {
     });
   };
 
+  let sessionsSyncInFlight: Promise<void> | null = null;
+  const refreshSessionsFromAcp = async (): Promise<void> => {
+    if (sessionsSyncInFlight) {
+      return sessionsSyncInFlight;
+    }
+    sessionsSyncInFlight = (async () => {
+      try {
+        const listed = await acpClient.listSessions(workspaceCwd);
+        sessionStore.syncFromAcp(listed);
+        broadcastSessions();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        output.appendLine(`[session/list] ${msg}`);
+      }
+    })().finally(() => {
+      sessionsSyncInFlight = null;
+    });
+    return sessionsSyncInFlight;
+  };
+
   const eventSub = acpClient.events$.subscribe((event) => {
     switch (event.type) {
       case 'acp/sessionCreated':
@@ -87,6 +107,7 @@ export function activate(context: vscode.ExtensionContext): void {
       case 'acp/turnFinished':
         sessionStore.finishTurn(event.payload.sessionId, event.payload.stopReason);
         void refreshTelemetry();
+        void refreshSessionsFromAcp();
         break;
       case 'acp/sessionConfig':
         void refreshTelemetry();
@@ -100,8 +121,18 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const ensureLiveSessionForPrompt = async (requestedSessionId?: string): Promise<string> => {
     const candidate = requestedSessionId ?? sessionStore.getActiveSessionId();
-    if (candidate && acpClient.hasLiveSession(candidate)) {
-      return candidate;
+    if (candidate) {
+      if (acpClient.hasLiveSession(candidate)) {
+        return candidate;
+      }
+      const isKnownAcpSession = sessionStore.getSessions().some((s) => s.id === candidate);
+      if (isKnownAcpSession) {
+        const turns = await acpClient.loadSession(candidate, workspaceCwd);
+        sessionStore.setSessionTurns(candidate, turns);
+        sessionStore.setActiveSession(candidate);
+        broadcastSessions();
+        return candidate;
+      }
     }
     const created = await acpClient.createSession(workspaceCwd);
     sessionStore.ensureSession(created);
@@ -138,13 +169,18 @@ export function activate(context: vscode.ExtensionContext): void {
         case 'acp/newSession':
           await acpClient.createSession(workspaceCwd);
           break;
-        case 'acp/switchSession':
-          sessionStore.setActiveSession(message.payload.sessionId);
+        case 'acp/switchSession': {
+          const targetId = message.payload.sessionId;
+          sessionStore.setActiveSession(targetId);
           broadcastSessions();
+          if (!sessionStore.isLoaded(targetId) || !acpClient.hasLiveSession(targetId)) {
+            const turns = await acpClient.loadSession(targetId, workspaceCwd);
+            sessionStore.setSessionTurns(targetId, turns);
+            broadcastSessions();
+          }
           break;
+        }
         case 'acp/deleteSession':
-          sessionStore.deleteSession(message.payload.sessionId);
-          broadcastSessions();
           break;
         case 'acp/sendPrompt': {
           const liveSessionId = await ensureLiveSessionForPrompt(message.payload.sessionId);
@@ -190,6 +226,7 @@ export function activate(context: vscode.ExtensionContext): void {
           break;
         case 'webview/ready':
           void refreshTelemetry();
+          void refreshSessionsFromAcp();
           break;
       }
     } catch (err) {

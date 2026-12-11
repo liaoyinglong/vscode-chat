@@ -422,7 +422,6 @@ export function Composer(props: {
   onCancel: () => void;
   onSetConfigOption: (configId: string, value: string) => void;
   onBootstrapConfig: () => void;
-  onRefreshTelemetry: () => void;
 }) {
   const [text, setText] = createSignal('');
   const [mentions, setMentions] = createSignal<string[]>([]);
@@ -955,7 +954,6 @@ export function Composer(props: {
         <TelemetryBar
           contextUsage={props.contextUsage}
           quota={props.quota}
-          onRefresh={props.onRefreshTelemetry}
         />
       </div>
 

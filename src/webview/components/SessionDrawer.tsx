@@ -1,7 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { For, Show } from 'solid-js';
 import type { ChatSessionState } from '../types';
-import { TrashIcon } from './Icons';
 
 const styles = stylex.create({
   drawer: {
@@ -9,7 +8,7 @@ const styles = stylex.create({
     borderBottomStyle: 'solid',
     borderBottomColor: 'var(--vscode-panel-border, rgba(128, 128, 128, 0.18))',
     backgroundColor: 'var(--vscode-sideBarSectionHeader-background, rgba(128, 128, 128, 0.06))',
-    maxHeight: '220px',
+    maxHeight: '240px',
     overflowY: 'auto',
     padding: '8px 12px',
     display: 'flex',
@@ -26,6 +25,8 @@ const styles = stylex.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: '8px',
+    width: '100%',
+    textAlign: 'left',
     padding: '6px 8px',
     borderRadius: '7px',
     cursor: 'pointer',
@@ -60,65 +61,50 @@ const styles = stylex.create({
     fontSize: '11px',
     color: 'var(--vscode-descriptionForeground, #71717a)',
   },
-  deleteBtn: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 0,
-    borderStyle: 'none',
-    backgroundColor: {
-      default: 'transparent',
-      ':hover': 'rgba(128, 128, 128, 0.14)',
-    },
-    color: {
-      default: 'var(--vscode-descriptionForeground, #71717a)',
-      ':hover': 'var(--vscode-errorForeground, #ef4444)',
-    },
-    cursor: 'pointer',
-    padding: '4px',
-    borderRadius: '6px',
-  },
 });
+
+function formatUpdatedAt(timestamp: number): string {
+  const date = new Date(timestamp);
+  const now = new Date();
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) {
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
 
 export function SessionDrawer(props: {
   sessions: ChatSessionState[];
   activeSessionId: string | null;
   onSelect: (sessionId: string) => void;
-  onDelete: (sessionId: string) => void;
 }) {
   return (
     <div {...stylex.props(styles.drawer)}>
       <Show
         when={props.sessions.length > 0}
-        fallback={<div {...stylex.props(styles.empty)}>No saved sessions yet.</div>}
+        fallback={<div {...stylex.props(styles.empty)}>No ACP sessions found for this workspace.</div>}
       >
         <For each={props.sessions}>
           {(session) => {
             const isActive = () => session.id === props.activeSessionId;
             return (
-              <div
+              <button
+                type="button"
                 {...stylex.props(styles.row, isActive() && styles.rowActive)}
                 onClick={() => props.onSelect(session.id)}
               >
                 <div {...stylex.props(styles.info)}>
                   <span {...stylex.props(styles.title)}>{session.title}</span>
                   <span {...stylex.props(styles.meta)}>
-                    {session.turns.length} msgs · {new Date(session.updatedAt).toLocaleTimeString()}
+                    {session.turns.length > 0
+                      ? `${session.turns.length} msgs · ${formatUpdatedAt(session.updatedAt)}`
+                      : formatUpdatedAt(session.updatedAt)}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  title="Delete session"
-                  aria-label="Delete session"
-                  {...stylex.props(styles.deleteBtn)}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    props.onDelete(session.id);
-                  }}
-                >
-                  <TrashIcon size={12} />
-                </button>
-              </div>
+              </button>
             );
           }}
         </For>

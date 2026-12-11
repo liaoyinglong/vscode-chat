@@ -1,7 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import type { ContextUsageState, UsageQuotaState } from '../../shared/protocol';
-import { RefreshIcon } from './Icons';
 
 const styles = stylex.create({
   root: {
@@ -59,26 +58,6 @@ const styles = stylex.create({
   quotaTime: {
     opacity: 0.78,
   },
-  refreshBtn: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-    borderWidth: 0,
-    borderStyle: 'none',
-    backgroundColor: {
-      default: 'transparent',
-      ':hover': 'rgba(128, 128, 128, 0.12)',
-    },
-    color: {
-      default: 'var(--vscode-descriptionForeground, #71717a)',
-      ':hover': 'var(--vscode-foreground, #e4e4e7)',
-    },
-    cursor: 'pointer',
-    padding: '3px',
-    borderRadius: '6px',
-    transition: 'background-color 120ms ease, color 120ms ease',
-  },
 });
 
 function formatCompactTokens(value: number): string {
@@ -128,7 +107,6 @@ function fillStyleForPercent(pct: number) {
 export function TelemetryBar(props: {
   contextUsage: ContextUsageState | null;
   quota: UsageQuotaState | null;
-  onRefresh: () => void;
 }) {
   const [nowMs, setNowMs] = createSignal(Date.now());
 
@@ -212,16 +190,6 @@ export function TelemetryBar(props: {
           <span>Cache {cacheTokens() !== null ? formatCompactTokens(cacheTokens()!) : '—'}</span>
         </span>
       </div>
-
-      <button
-        type="button"
-        title="Refresh quota"
-        aria-label="Refresh quota"
-        {...stylex.props(styles.refreshBtn)}
-        onClick={() => props.onRefresh()}
-      >
-        <RefreshIcon size={12} />
-      </button>
     </div>
   );
 }

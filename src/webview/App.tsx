@@ -10,9 +10,7 @@ import {
   handleExtensionMessage,
   isTurnStreaming,
   requestCancelTurn,
-  requestDeleteSession,
   requestNewSession,
-  requestRefreshTelemetry,
   requestSetConfigOption,
   requestSwitchSession,
   sendUserPrompt,
@@ -198,7 +196,6 @@ export function App() {
       onCancel={() => requestCancelTurn()}
       onSetConfigOption={(configId, value) => requestSetConfigOption(configId, value)}
       onBootstrapConfig={() => requestNewSession()}
-      onRefreshTelemetry={() => requestRefreshTelemetry()}
     />
   );
 
@@ -262,7 +259,6 @@ export function App() {
             requestSwitchSession(sid);
             setHistoryOpen(false);
           }}
-          onDelete={(sid) => requestDeleteSession(sid)}
         />
       </Show>
 

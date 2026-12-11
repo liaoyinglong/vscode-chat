@@ -4,7 +4,6 @@ import {
   ClientApp,
   PROTOCOL_VERSION,
   ndJsonStream,
-  type ActiveSession,
   type ClientConnection,
   type ContentBlock,
   type RequestPermissionResponse,
@@ -17,6 +16,7 @@ import type {
   ContextUsageState,
   ExtensionToWebviewMessage,
   ModelOptionItem,
+  PersistedTurn,
   SessionConfigState,
 } from '../shared/protocol.js';
 
@@ -32,6 +32,13 @@ export type AcpEvent = Extract<
   | { type: 'acp/turnFinished' }
   | { type: 'acp/error' }
 >;
+
+export interface AcpSessionSummary {
+  sessionId: string;
+  title: string;
+  cwd?: string;
+  updatedAt: number;
+}
 
 export interface AgyAcpClientOptions {
   command?: string;
@@ -49,7 +56,8 @@ export class AgyAcpClient {
   private child: ChildProcessWithoutNullStreams | null = null;
   private connection: ClientConnection | null = null;
   private connectPromise: Promise<ClientConnection> | null = null;
-  private readonly sessions = new Map<string, ActiveSession>();
+  private readonly liveSessions = new Set<string>();
+  private readonly replayBuffers = new Map<string, PersistedTurn[]>();
 
   public readonly connectionState$ = new BehaviorSubject<AcpConnectionState>('disconnected');
   public readonly events$ = new Subject<AcpEvent>();
@@ -76,7 +84,7 @@ export class AgyAcpClient {
   }
 
   public hasLiveSession(sessionId: string): boolean {
-    return this.sessions.has(sessionId);
+    return this.liveSessions.has(sessionId);
   }
 
   public async ensureConnected(): Promise<ClientConnection> {
@@ -143,6 +151,15 @@ export class AgyAcpClient {
       };
     });
 
+    app.onNotification('session/update', ({ params }) => {
+      const replay = this.replayBuffers.get(params.sessionId);
+      if (replay) {
+        this.appendReplayUpdate(params.sessionId, replay, params.update);
+        return;
+      }
+      this.emitSessionUpdate(params.sessionId, params.update);
+    });
+
     const conn = app.connect(stream);
     this.connection = conn;
 
@@ -156,24 +173,83 @@ export class AgyAcpClient {
     return conn;
   }
 
+  public async listSessions(cwd?: string): Promise<AcpSessionSummary[]> {
+    const conn = await this.ensureConnected();
+    const targetCwd = (cwd ?? this.defaultCwd).replace(/\/+$/, '');
+    const res = await conn.agent.request('session/list', {
+      cwd: targetCwd,
+    });
+    const rawSessions = Array.isArray(res?.sessions) ? res.sessions : [];
+    const results: AcpSessionSummary[] = [];
+    for (const item of rawSessions) {
+      if (!item || typeof item.sessionId !== 'string') {
+        continue;
+      }
+      const itemCwd =
+        typeof item.cwd === 'string' ? item.cwd.replace(/\/+$/, '') : undefined;
+      if (itemCwd && itemCwd !== targetCwd) {
+        continue;
+      }
+      const parsedTime = item.updatedAt ? Date.parse(item.updatedAt) : Number.NaN;
+      results.push({
+        sessionId: item.sessionId,
+        title: typeof item.title === 'string' && item.title.trim() ? item.title.trim() : 'Untitled',
+        cwd: itemCwd,
+        updatedAt: Number.isFinite(parsedTime) ? parsedTime : Date.now(),
+      });
+    }
+    return results;
+  }
+
+  public async loadSession(sessionId: string, cwd?: string): Promise<PersistedTurn[]> {
+    const conn = await this.ensureConnected();
+    const replayTurns: PersistedTurn[] = [];
+    this.replayBuffers.set(sessionId, replayTurns);
+    try {
+      const res = (await conn.agent.request('session/load', {
+        sessionId,
+        cwd: cwd ?? this.defaultCwd,
+        mcpServers: [],
+      })) as Record<string, unknown> | undefined;
+      this.liveSessions.add(sessionId);
+      const configOptions = Array.isArray(res?.configOptions)
+        ? (res.configOptions as ReadonlyArray<Record<string, unknown>>)
+        : undefined;
+      const config = this.extractConfigFromOptions(configOptions);
+      if (config) {
+        this.lastSessionConfig = config;
+        this.events$.next({
+          type: 'acp/sessionConfig',
+          payload: { sessionId, config },
+        });
+      }
+      return replayTurns;
+    } finally {
+      this.replayBuffers.delete(sessionId);
+    }
+  }
+
   public async createSession(cwd?: string): Promise<string> {
     const conn = await this.ensureConnected();
-    const session = await conn.agent.buildSession(cwd ?? this.defaultCwd).start();
-    this.sessions.set(session.sessionId, session);
+    const res = await conn.agent.request('session/new', {
+      cwd: cwd ?? this.defaultCwd,
+      mcpServers: [],
+    });
+    const sessionId = res.sessionId;
+    this.liveSessions.add(sessionId);
     this.events$.next({
       type: 'acp/sessionCreated',
-      payload: { sessionId: session.sessionId },
+      payload: { sessionId },
     });
-    const config = this.extractConfigFromOptions(session.newSessionResponse?.configOptions);
+    const config = this.extractConfigFromOptions(res.configOptions);
     if (config) {
       this.lastSessionConfig = config;
       this.events$.next({
         type: 'acp/sessionConfig',
-        payload: { sessionId: session.sessionId, config },
+        payload: { sessionId, config },
       });
     }
-    void this.pumpSessionUpdates(session);
-    return session.sessionId;
+    return sessionId;
   }
 
   public async setConfigOption(sessionId: string, configId: string, value: string): Promise<void> {
@@ -197,12 +273,24 @@ export class AgyAcpClient {
     sessionId: string,
     prompt: string | ContentBlock[]
   ): Promise<void> {
-    const session = this.sessions.get(sessionId);
-    if (!session) {
+    const conn = await this.ensureConnected();
+    if (!this.liveSessions.has(sessionId)) {
       throw new Error(`Unknown ACP session: ${sessionId}`);
     }
+    const blocks: ContentBlock[] =
+      typeof prompt === 'string' ? [{ type: 'text', text: prompt }] : prompt;
     try {
-      await session.prompt(prompt);
+      const res = await conn.agent.request('session/prompt', {
+        sessionId,
+        prompt: blocks,
+      });
+      this.events$.next({
+        type: 'acp/turnFinished',
+        payload: {
+          sessionId,
+          stopReason: res?.stopReason ?? 'end_turn',
+        },
+      });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.events$.next({
@@ -225,27 +313,81 @@ export class AgyAcpClient {
     this.events$.complete();
   }
 
-  private async pumpSessionUpdates(session: ActiveSession): Promise<void> {
-    try {
-      while (this.sessions.has(session.sessionId)) {
-        const msg = await session.nextUpdate();
-        if (msg.kind === 'stop') {
-          this.events$.next({
-            type: 'acp/turnFinished',
-            payload: {
-              sessionId: session.sessionId,
-              stopReason: msg.stopReason,
-            },
-          });
-          continue;
+  private appendReplayUpdate(
+    sessionId: string,
+    turns: PersistedTurn[],
+    update: SessionUpdate
+  ): void {
+    const ensureAssistantTurn = (): PersistedTurn => {
+      const last = turns[turns.length - 1];
+      if (last && last.role === 'assistant') {
+        return last;
+      }
+      const next: PersistedTurn = {
+        id: `asst-replay-${turns.length}`,
+        role: 'assistant',
+        text: '',
+        thought: '',
+        toolCalls: [],
+        isStreaming: false,
+        createdAt: Date.now(),
+      };
+      turns.push(next);
+      return next;
+    };
+
+    switch (update.sessionUpdate) {
+      case 'user_message_chunk': {
+        if (update.content.type === 'text') {
+          const last = turns[turns.length - 1];
+          if (last && last.role === 'user') {
+            last.text += update.content.text;
+          } else {
+            turns.push({
+              id: `user-replay-${turns.length}`,
+              role: 'user',
+              text: update.content.text,
+              createdAt: Date.now(),
+            });
+          }
         }
-        this.emitSessionUpdate(session.sessionId, msg.update);
+        break;
       }
-    } catch (err) {
-      if (this.sessions.has(session.sessionId)) {
-        const message = err instanceof Error ? err.message : String(err);
-        this.onLog?.(`[pumpSessionUpdates] ${message}`);
+      case 'agent_message_chunk': {
+        if (update.content.type === 'text') {
+          const turn = ensureAssistantTurn();
+          turn.text += update.content.text;
+        }
+        break;
       }
+      case 'agent_thought_chunk': {
+        if (update.content.type === 'text') {
+          const turn = ensureAssistantTurn();
+          turn.thought = (turn.thought ?? '') + update.content.text;
+        }
+        break;
+      }
+      case 'tool_call':
+      case 'tool_call_update': {
+        const turn = ensureAssistantTurn();
+        turn.toolCalls ??= [];
+        const mapped = this.mapToolCall(sessionId, update);
+        const existing = turn.toolCalls.find((t) => t.toolCallId === mapped.toolCallId);
+        if (existing) {
+          existing.title = mapped.title || existing.title;
+          existing.kind = mapped.kind ?? existing.kind;
+          existing.status = mapped.status ?? existing.status;
+          existing.rawInput = mapped.rawInput ?? existing.rawInput;
+          existing.rawOutput = mapped.rawOutput ?? existing.rawOutput;
+          existing.locations = mapped.locations ?? existing.locations;
+          existing.diff = mapped.diff ?? existing.diff;
+        } else {
+          turn.toolCalls.push(mapped);
+        }
+        break;
+      }
+      default:
+        break;
     }
   }
 
@@ -427,10 +569,8 @@ export class AgyAcpClient {
   }
 
   private cleanupProcess(): void {
-    for (const session of this.sessions.values()) {
-      session.dispose();
-    }
-    this.sessions.clear();
+    this.liveSessions.clear();
+    this.replayBuffers.clear();
     if (this.connection) {
       this.connection.close();
       this.connection = null;

@@ -1,29 +1,20 @@
-import type * as vscode from 'vscode';
 import type {
   AcpToolCallPayload,
   PersistedSession,
   PersistedTurn,
 } from '../shared/protocol.js';
+import type { AcpSessionSummary } from './acpClient.js';
 
-const STORAGE_KEY = 'vscodeChat.sessions.v1';
-const ACTIVE_KEY = 'vscodeChat.activeSessionId.v1';
 const MAX_SESSIONS = 50;
 
+/**
+ * In-memory session cache backed by ACP (`session/list` + `session/load`).
+ * No duplicate local persistence in VSCode workspaceState.
+ */
 export class SessionStore {
-  private sessions: PersistedSession[];
-  private activeSessionId: string | null;
-
-  constructor(private readonly state: vscode.Memento) {
-    const saved = state.get<PersistedSession[]>(STORAGE_KEY, []);
-    this.sessions = saved.map((s) => ({
-      ...s,
-      turns: s.turns.map((t) => ({ ...t, isStreaming: false })),
-    }));
-    this.activeSessionId = state.get<string | null>(ACTIVE_KEY, null);
-    if (this.activeSessionId && !this.sessions.some((s) => s.id === this.activeSessionId)) {
-      this.activeSessionId = this.sessions[0]?.id ?? null;
-    }
-  }
+  private sessions: PersistedSession[] = [];
+  private activeSessionId: string | null = null;
+  private readonly loadedSessions = new Set<string>();
 
   public getActiveSessionId(): string | null {
     return this.activeSessionId;
@@ -33,13 +24,51 @@ export class SessionStore {
     return this.sessions;
   }
 
-  public ensureSession(sessionId: string): PersistedSession {
+  public isLoaded(sessionId: string): boolean {
+    return this.loadedSessions.has(sessionId);
+  }
+
+  public syncFromAcp(acpSessions: AcpSessionSummary[]): void {
+    const existingById = new Map(this.sessions.map((s) => [s.id, s]));
+    const next: PersistedSession[] = [];
+    const seen = new Set<string>();
+
+    for (const item of acpSessions.slice(0, MAX_SESSIONS)) {
+      const prev = existingById.get(item.sessionId);
+      next.push({
+        id: item.sessionId,
+        title: item.title || prev?.title || 'Untitled',
+        turns: prev?.turns ?? [],
+        createdAt: prev?.createdAt ?? item.updatedAt,
+        updatedAt: Math.max(prev?.updatedAt ?? 0, item.updatedAt),
+      });
+      seen.add(item.sessionId);
+    }
+
+    // Preserve an active unsaved/newly-created session if ACP list hasn't indexed it yet.
+    if (this.activeSessionId && !seen.has(this.activeSessionId)) {
+      const active = existingById.get(this.activeSessionId);
+      if (active) {
+        next.unshift(active);
+      }
+    }
+
+    this.sessions = next;
+  }
+
+  public setSessionTurns(sessionId: string, turns: PersistedTurn[]): void {
+    const session = this.ensureSession(sessionId, false);
+    session.turns = turns;
+    this.loadedSessions.add(sessionId);
+  }
+
+  public ensureSession(sessionId: string, setActive = true): PersistedSession {
     let existing = this.sessions.find((s) => s.id === sessionId);
     if (!existing) {
       const now = Date.now();
       existing = {
         id: sessionId,
-        title: 'New Chat',
+        title: 'New Thread',
         turns: [],
         createdAt: now,
         updatedAt: now,
@@ -48,29 +77,22 @@ export class SessionStore {
       if (this.sessions.length > MAX_SESSIONS) {
         this.sessions = this.sessions.slice(0, MAX_SESSIONS);
       }
+      this.loadedSessions.add(sessionId);
     }
-    this.activeSessionId = sessionId;
-    this.persist();
+    if (setActive) {
+      this.activeSessionId = sessionId;
+    }
     return existing;
   }
 
   public setActiveSession(sessionId: string | null): void {
     this.activeSessionId = sessionId;
-    this.persist();
-  }
-
-  public deleteSession(sessionId: string): void {
-    this.sessions = this.sessions.filter((s) => s.id !== sessionId);
-    if (this.activeSessionId === sessionId) {
-      this.activeSessionId = this.sessions[0]?.id ?? null;
-    }
-    this.persist();
   }
 
   public appendUserTurn(sessionId: string, text: string): void {
     const session = this.ensureSession(sessionId);
     if (session.turns.length === 0) {
-      session.title = text.trim().slice(0, 48) || 'New Chat';
+      session.title = text.trim().slice(0, 48) || 'New Thread';
     }
     session.turns.push({
       id: `user-${Date.now()}`,
@@ -88,7 +110,7 @@ export class SessionStore {
       createdAt: Date.now(),
     });
     session.updatedAt = Date.now();
-    this.persist();
+    this.loadedSessions.add(sessionId);
   }
 
   public appendAssistantChunk(sessionId: string, text: string): void {
@@ -132,7 +154,6 @@ export class SessionStore {
       last.stopReason = stopReason;
     }
     session.updatedAt = Date.now();
-    this.persist();
   }
 
   public recordError(sessionId: string | undefined, message: string): void {
@@ -159,7 +180,6 @@ export class SessionStore {
       });
     }
     session.updatedAt = Date.now();
-    this.persist();
   }
 
   private getOrCreateStreamingTurn(sessionId: string): PersistedTurn {
@@ -185,12 +205,6 @@ export class SessionStore {
     const session = this.sessions.find((s) => s.id === sessionId);
     if (session) {
       session.updatedAt = Date.now();
-      this.persist();
     }
-  }
-
-  private persist(): void {
-    void this.state.update(STORAGE_KEY, this.sessions);
-    void this.state.update(ACTIVE_KEY, this.activeSessionId);
   }
 }
