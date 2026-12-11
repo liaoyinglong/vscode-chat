@@ -2,6 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import type { SectionDisplayMode } from '../../shared/protocol';
 import type { ChatTurn } from '../types';
+import { ChangedFilesBar } from './ChangedFilesBar';
 import { CheckIcon, CopyIcon, QuoteIcon } from './Icons';
 import { ImagePreviewModal, type PreviewImageItem } from './ImagePreviewModal';
 import { MarkdownRenderer } from './MarkdownRenderer';
@@ -441,6 +442,10 @@ function AssistantTurnView(props: {
 
       <Show when={props.turn.text.length > 0}>
         <MarkdownRenderer text={props.turn.text} />
+      </Show>
+
+      <Show when={props.turn.toolCalls && props.turn.toolCalls.length > 0}>
+        <ChangedFilesBar toolCalls={props.turn.toolCalls!} />
       </Show>
 
       <Show when={props.turn.error}>
