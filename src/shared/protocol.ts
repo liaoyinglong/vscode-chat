@@ -87,6 +87,11 @@ export interface ContextUsageState {
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number | null;
+  lastCacheReadTokens?: number | null;
+  lastCacheHitPercent?: number | null;
+  avgCacheHitPercent?: number | null;
+  tokensPerSecond?: number | null;
+  lastTurnDurationMs?: number | null;
   costUsd?: number;
 }
 

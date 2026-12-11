@@ -62,7 +62,17 @@ export class AgyAcpClient {
   public readonly connectionState$ = new BehaviorSubject<AcpConnectionState>('disconnected');
   public readonly events$ = new Subject<AcpEvent>();
   private lastSessionConfig: SessionConfigState | null = null;
+  private preferredConfig = new Map<string, string>();
   private readonly sessionUsage = new Map<string, ContextUsageState>();
+  private readonly sessionMetrics = new Map<
+    string,
+    {
+      turnStartedAt: number | null;
+      totalIn: number;
+      totalOut: number;
+      totalCacheRead: number;
+    }
+  >();
 
   constructor(options: AgyAcpClientOptions = {}) {
     this.command = options.command ?? 'agy';
@@ -241,7 +251,7 @@ export class AgyAcpClient {
       type: 'acp/sessionCreated',
       payload: { sessionId },
     });
-    const config = this.extractConfigFromOptions(res.configOptions);
+    let config = this.extractConfigFromOptions(res.configOptions);
     if (config) {
       this.lastSessionConfig = config;
       this.events$.next({
@@ -249,10 +259,29 @@ export class AgyAcpClient {
         payload: { sessionId, config },
       });
     }
+    // Re-apply user's explicit model/effort selections to newly created sessions.
+    for (const [configId, value] of this.preferredConfig.entries()) {
+      const currentVal =
+        configId === (config?.modelConfigId ?? 'model')
+          ? config?.modelId
+          : configId === (config?.effortConfigId ?? 'thought_level')
+            ? config?.effortId
+            : undefined;
+      if (currentVal !== value) {
+        try {
+          await this.setConfigOption(sessionId, configId, value);
+          config = this.lastSessionConfig;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          this.onLog?.(`[preferredConfig] failed to apply ${configId}=${value}: ${msg}`);
+        }
+      }
+    }
     return sessionId;
   }
 
   public async setConfigOption(sessionId: string, configId: string, value: string): Promise<void> {
+    this.preferredConfig.set(configId, value);
     const conn = await this.ensureConnected();
     const res = await conn.agent.request('session/set_config_option', {
       sessionId,
@@ -279,11 +308,24 @@ export class AgyAcpClient {
     }
     const blocks: ContentBlock[] =
       typeof prompt === 'string' ? [{ type: 'text', text: prompt }] : prompt;
+    const metrics = this.getOrCreateMetrics(sessionId);
+    metrics.turnStartedAt = Date.now();
     try {
-      const res = await conn.agent.request('session/prompt', {
+      const res = (await conn.agent.request('session/prompt', {
         sessionId,
         prompt: blocks,
-      });
+      })) as {
+        stopReason?: string;
+        usage?: {
+          inputTokens?: number;
+          outputTokens?: number;
+          cachedReadTokens?: number;
+          cachedWriteTokens?: number;
+          thoughtTokens?: number;
+          totalTokens?: number;
+        };
+      } | undefined;
+      this.applyPromptResponseUsage(sessionId, res?.usage);
       this.events$.next({
         type: 'acp/turnFinished',
         payload: {
@@ -292,6 +334,7 @@ export class AgyAcpClient {
         },
       });
     } catch (err) {
+      metrics.turnStartedAt = null;
       const message = err instanceof Error ? err.message : String(err);
       this.events$.next({
         type: 'acp/error',
@@ -433,26 +476,18 @@ export class AgyAcpClient {
       }
       case 'usage_update': {
         const prev = this.sessionUsage.get(sessionId);
-        const meta = (update._meta ?? {}) as Record<string, unknown>;
-        const inputTokens =
-          typeof meta.input_tokens === 'number'
-            ? meta.input_tokens
-            : (prev?.inputTokens ?? 0);
-        const outputTokens =
-          typeof meta.output_tokens === 'number'
-            ? meta.output_tokens
-            : (prev?.outputTokens ?? 0);
-        const cacheReadTokens =
-          typeof meta.cache_read_input_tokens === 'number'
-            ? meta.cache_read_input_tokens
-            : (prev?.cacheReadTokens ?? null);
         const usage: ContextUsageState = {
           usedTokens: update.used,
           contextWindow: update.size,
-          inputTokens,
-          outputTokens,
-          cacheReadTokens,
-          costUsd: update.cost?.amount,
+          inputTokens: prev?.inputTokens ?? 0,
+          outputTokens: prev?.outputTokens ?? 0,
+          cacheReadTokens: prev?.cacheReadTokens ?? null,
+          lastCacheReadTokens: prev?.lastCacheReadTokens ?? null,
+          lastCacheHitPercent: prev?.lastCacheHitPercent ?? null,
+          avgCacheHitPercent: prev?.avgCacheHitPercent ?? null,
+          tokensPerSecond: prev?.tokensPerSecond ?? null,
+          lastTurnDurationMs: prev?.lastTurnDurationMs ?? null,
+          costUsd: update.cost?.amount ?? prev?.costUsd,
         };
         this.sessionUsage.set(sessionId, usage);
         this.events$.next({
@@ -557,6 +592,91 @@ export class AgyAcpClient {
     };
   }
 
+  private getOrCreateMetrics(sessionId: string) {
+    let m = this.sessionMetrics.get(sessionId);
+    if (!m) {
+      m = {
+        turnStartedAt: null,
+        totalIn: 0,
+        totalOut: 0,
+        totalCacheRead: 0,
+      };
+      this.sessionMetrics.set(sessionId, m);
+    }
+    return m;
+  }
+
+  private applyPromptResponseUsage(
+    sessionId: string,
+    raw?: {
+      inputTokens?: number;
+      outputTokens?: number;
+      cachedReadTokens?: number;
+      thoughtTokens?: number;
+      totalTokens?: number;
+    }
+  ): void {
+    const metrics = this.getOrCreateMetrics(sessionId);
+    const durationMs = metrics.turnStartedAt !== null ? Date.now() - metrics.turnStartedAt : null;
+    metrics.turnStartedAt = null;
+    if (!raw) {
+      return;
+    }
+
+    const turnIn = typeof raw.inputTokens === 'number' && raw.inputTokens >= 0 ? raw.inputTokens : 0;
+    const turnOut =
+      typeof raw.outputTokens === 'number' && raw.outputTokens >= 0 ? raw.outputTokens : 0;
+    const turnCacheRead =
+      typeof raw.cachedReadTokens === 'number' && raw.cachedReadTokens >= 0
+        ? raw.cachedReadTokens
+        : null;
+
+    metrics.totalIn += turnIn;
+    metrics.totalOut += turnOut;
+    if (turnCacheRead !== null) {
+      metrics.totalCacheRead += turnCacheRead;
+    }
+
+    const prev = this.sessionUsage.get(sessionId);
+    const lastCacheHitPercent =
+      turnCacheRead !== null && turnIn > 0
+        ? Math.min(100, Math.round((turnCacheRead / turnIn) * 100))
+        : (prev?.lastCacheHitPercent ?? null);
+
+    const avgCacheHitPercent =
+      metrics.totalIn > 0 && (turnCacheRead !== null || prev?.cacheReadTokens !== null)
+        ? Math.min(100, Math.round((metrics.totalCacheRead / metrics.totalIn) * 100))
+        : (prev?.avgCacheHitPercent ?? null);
+
+    let tokensPerSecond = prev?.tokensPerSecond ?? null;
+    if (durationMs !== null && durationMs >= 200 && turnOut > 0) {
+      const tps = Math.round(turnOut / (durationMs / 1000));
+      if (tps > 0) {
+        tokensPerSecond = tps;
+      }
+    }
+
+    const updated: ContextUsageState = {
+      usedTokens: prev?.usedTokens ?? raw.totalTokens ?? turnIn + turnOut,
+      contextWindow: prev?.contextWindow ?? 1_048_576,
+      inputTokens: metrics.totalIn,
+      outputTokens: metrics.totalOut,
+      cacheReadTokens:
+        turnCacheRead !== null || prev?.cacheReadTokens !== null ? metrics.totalCacheRead : null,
+      lastCacheReadTokens: turnCacheRead ?? prev?.lastCacheReadTokens ?? null,
+      lastCacheHitPercent,
+      avgCacheHitPercent,
+      tokensPerSecond,
+      lastTurnDurationMs: durationMs ?? prev?.lastTurnDurationMs ?? null,
+      costUsd: prev?.costUsd,
+    };
+    this.sessionUsage.set(sessionId, updated);
+    this.events$.next({
+      type: 'acp/usageUpdate',
+      payload: { sessionId, usage: updated },
+    });
+  }
+
   private setState(state: AcpConnectionState, error?: string): void {
     if (this.connectionState$.getValue() === state && !error) {
       return;
@@ -571,6 +691,7 @@ export class AgyAcpClient {
   private cleanupProcess(): void {
     this.liveSessions.clear();
     this.replayBuffers.clear();
+    this.sessionMetrics.clear();
     if (this.connection) {
       this.connection.close();
       this.connection = null;

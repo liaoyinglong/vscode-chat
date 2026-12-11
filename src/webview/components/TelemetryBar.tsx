@@ -126,6 +126,32 @@ export function TelemetryBar(props: {
   const inTokens = () => props.contextUsage?.inputTokens ?? 0;
   const outTokens = () => props.contextUsage?.outputTokens ?? 0;
   const cacheTokens = () => props.contextUsage?.cacheReadTokens ?? null;
+  const lastCacheTokens = () =>
+    props.contextUsage?.lastCacheReadTokens ?? props.contextUsage?.cacheReadTokens ?? null;
+  const lastCachePct = () => props.contextUsage?.lastCacheHitPercent ?? null;
+  const avgCachePct = () => props.contextUsage?.avgCacheHitPercent ?? null;
+  const tokensPerSec = () => props.contextUsage?.tokensPerSecond ?? null;
+
+  const cacheText = () => {
+    const tokens = lastCacheTokens();
+    const lastPct = lastCachePct();
+    const avgPct = avgCachePct();
+    if (tokens === null && lastPct === null) {
+      return 'Cache —';
+    }
+    const parts: string[] = [];
+    if (lastPct !== null && tokens !== null) {
+      parts.push(`Cache ${lastPct}% (${formatCompactTokens(tokens)})`);
+    } else if (tokens !== null) {
+      parts.push(`Cache ${formatCompactTokens(tokens)}`);
+    } else if (lastPct !== null) {
+      parts.push(`Cache ${lastPct}%`);
+    }
+    if (avgPct !== null) {
+      parts.push(`avg ${avgPct}%`);
+    }
+    return parts.join(' · ');
+  };
 
   const fallbackWindows = [
     { id: '5h', label: '5h', usedPercent: 0, resetsAt: undefined },
@@ -182,12 +208,26 @@ export function TelemetryBar(props: {
           }}
         </For>
 
+        <Show when={tokensPerSec() !== null && tokensPerSec()! > 0}>
+          <span {...stylex.props(styles.metric)} title="Latest turn output speed">
+            ≈{tokensPerSec()} tok/s
+          </span>
+        </Show>
+
         <span {...stylex.props(styles.metric)} title="Session input, output & cache tokens">
           <span>
             In {formatCompactTokens(inTokens())} · Out {formatCompactTokens(outTokens())}
           </span>
           <span {...stylex.props(styles.divider)}>·</span>
-          <span>Cache {cacheTokens() !== null ? formatCompactTokens(cacheTokens()!) : '—'}</span>
+          <span
+            title={
+              cacheTokens() !== null
+                ? `Total cache read: ${formatCompactTokens(cacheTokens()!)}`
+                : 'Cache hit rate'
+            }
+          >
+            {cacheText()}
+          </span>
         </span>
       </div>
     </div>
