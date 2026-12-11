@@ -27,6 +27,7 @@ const [state, setState] = createStore<ChatRootState>({
   quota: null,
   sessionConfig: null,
   contextUsage: null,
+  keepaliveStatus: null,
   settings: {
     defaultAgent: 'agy',
     piCommand: 'pi',
@@ -34,6 +35,9 @@ const [state, setState] = createStore<ChatRootState>({
     defaultEffort: '',
     toolCallsDefaultState: 'collapsed',
     thoughtDefaultState: 'collapsed',
+    keepaliveAgents: ['agy'],
+    keepaliveIntervalSeconds: 150,
+    keepaliveMaxDurationMinutes: 60,
   },
 });
 
@@ -135,6 +139,7 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
           draft.quota = message.payload.quota ?? null;
           draft.sessionConfig = message.payload.sessionConfig ?? null;
           draft.contextUsage = message.payload.contextUsage ?? null;
+          draft.keepaliveStatus = message.payload.keepaliveStatus ?? null;
           if (message.payload.settings) {
             draft.settings = message.payload.settings;
           }
@@ -146,8 +151,15 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
           break;
         }
         case 'host/activeSessionChanged': {
-          const { agentId, sessionId, connectionState, connectionError, config, usage } =
-            message.payload;
+          const {
+            agentId,
+            sessionId,
+            connectionState,
+            connectionError,
+            config,
+            usage,
+            keepaliveStatus,
+          } = message.payload;
           if (agentId) {
             draft.agentId = agentId;
           }
@@ -178,6 +190,7 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
             draft.sessionConfig = config;
           }
           draft.contextUsage = usage ?? null;
+          draft.keepaliveStatus = keepaliveStatus ?? null;
           break;
         }
         case 'host/selectionChanged': {
@@ -195,6 +208,10 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
           if (message.payload.quota !== undefined) {
             draft.quota = message.payload.quota;
           }
+          break;
+        }
+        case 'host/keepaliveStatus': {
+          draft.keepaliveStatus = message.payload.status ?? null;
           break;
         }
         case 'host/settingsUpdated': {
@@ -437,6 +454,10 @@ export function requestCancelTurn(): void {
 
 export function requestRefreshTelemetry(): void {
   postToExtension({ type: 'webview/refreshTelemetry' });
+}
+
+export function requestToggleKeepalivePause(): void {
+  postToExtension({ type: 'keepalive/togglePause' });
 }
 
 export function requestSetConfigOption(configId: string, value: string): void {

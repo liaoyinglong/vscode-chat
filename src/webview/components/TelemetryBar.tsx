@@ -1,6 +1,10 @@
 import * as stylex from '@stylexjs/stylex';
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
-import type { ContextUsageState, UsageQuotaState } from '../../shared/protocol';
+import type {
+  ContextUsageState,
+  KeepaliveSessionStatus,
+  UsageQuotaState,
+} from '../../shared/protocol';
 
 const styles = stylex.create({
   root: {
@@ -58,6 +62,31 @@ const styles = stylex.create({
   quotaTime: {
     opacity: 0.78,
   },
+  keepaliveBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '4px',
+    padding: '0 4px',
+    margin: '0 -4px',
+    borderRadius: '4px',
+    whiteSpace: 'nowrap',
+    cursor: 'pointer',
+    color: {
+      default: 'var(--vscode-descriptionForeground, #71717a)',
+      ':hover': 'var(--vscode-foreground, #e4e4e7)',
+    },
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 8%, transparent)',
+    },
+  },
+  keepalivePaused: {
+    opacity: 0.65,
+  },
+  keepaliveCapped: {
+    color: 'var(--vscode-editorWarning-foreground, #f59e0b)',
+    fontWeight: 500,
+  },
 });
 
 function formatCompactTokens(value: number): string {
@@ -98,6 +127,19 @@ function formatResetCountdown(iso: string | undefined, nowMs: number): string {
   return mins > 0 ? `${totalHours}h${mins}m` : `${totalHours}h`;
 }
 
+function formatSecondsCountdown(targetMs: number | null, nowMs: number): string {
+  if (targetMs === null) {
+    return '';
+  }
+  const diffSec = Math.max(0, Math.ceil((targetMs - nowMs) / 1000));
+  const mins = Math.floor(diffSec / 60);
+  const secs = diffSec % 60;
+  if (mins > 0) {
+    return `${mins}m${String(secs).padStart(2, '0')}s`;
+  }
+  return `${secs}s`;
+}
+
 function fillStyleForPercent(pct: number) {
   if (pct >= 90) return styles.fillDanger;
   if (pct >= 70) return styles.fillWarn;
@@ -107,13 +149,37 @@ function fillStyleForPercent(pct: number) {
 export function TelemetryBar(props: {
   contextUsage: ContextUsageState | null;
   quota: UsageQuotaState | null;
+  keepaliveStatus?: KeepaliveSessionStatus | null;
+  onToggleKeepalivePause?: () => void;
 }) {
   const [nowMs, setNowMs] = createSignal(Date.now());
 
   onMount(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
+    const timer = setInterval(() => setNowMs(Date.now()), 5_000);
     onCleanup(() => clearInterval(timer));
   });
+
+  const keepaliveLabel = () => {
+    const ka = props.keepaliveStatus;
+    if (!ka) return '';
+    const ratio = `${ka.count}/${ka.maxCount}`;
+    if (ka.capped) return `! Keepalive ${ratio}`;
+    if (ka.paused) return `Keepalive paused (${ratio})`;
+    if (ka.sending) return `Keepalive ${ratio} · pinging…`;
+    const cd = formatSecondsCountdown(ka.nextPingAt, nowMs());
+    return cd ? `Keepalive ${ratio} · ${cd}` : `Keepalive ${ratio}`;
+  };
+
+  const keepaliveTitle = () => {
+    const ka = props.keepaliveStatus;
+    if (!ka) return '';
+    const base = ka.capped
+      ? `Keep-alive reached limit (${ka.count}/${ka.maxCount}, max ${ka.maxDurationMinutes}m)`
+      : ka.paused
+        ? `Keep-alive paused (${ka.count}/${ka.maxCount}, max ${ka.maxDurationMinutes}m). Click to resume.`
+        : `Cache keep-alive active (${ka.count}/${ka.maxCount}, max ${ka.maxDurationMinutes}m). Click to pause.`;
+    return ka.lastError ? `${base} · Last error: ${ka.lastError}` : base;
+  };
 
   const ctxUsed = () => props.contextUsage?.usedTokens ?? 0;
   const ctxWindow = () => props.contextUsage?.contextWindow ?? 1_000_000;
@@ -229,6 +295,23 @@ export function TelemetryBar(props: {
             {cacheText()}
           </span>
         </span>
+
+        <Show when={props.keepaliveStatus}>
+          {(ka) => (
+            <button
+              type="button"
+              title={keepaliveTitle()}
+              {...stylex.props(
+                styles.keepaliveBtn,
+                ka().paused && styles.keepalivePaused,
+                ka().capped && styles.keepaliveCapped
+              )}
+              onClick={() => props.onToggleKeepalivePause?.()}
+            >
+              {keepaliveLabel()}
+            </button>
+          )}
+        </Show>
       </div>
     </div>
   );

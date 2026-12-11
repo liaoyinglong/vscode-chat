@@ -14,6 +14,7 @@ import {
   requestSetConfigOption,
   requestSwitchAgent,
   requestSwitchSession,
+  requestToggleKeepalivePause,
   sendUserPrompt,
 } from './state/chatStore';
 import { onExtensionMessage, postToExtension } from './vscodeApi';
@@ -197,6 +198,7 @@ export function App() {
       defaultEffort={chatState.settings.defaultEffort}
       contextUsage={chatState.contextUsage}
       quota={chatState.agentId === 'agy' ? chatState.quota : null}
+      keepaliveStatus={chatState.keepaliveStatus}
       selections={chatState.editorSelections}
       workspaceFiles={chatState.workspaceFiles}
       onSend={(text, options) => sendUserPrompt(text, options)}
@@ -204,6 +206,7 @@ export function App() {
       onSwitchAgent={(agentId, ensureConfig) => requestSwitchAgent(agentId, ensureConfig)}
       onSetConfigOption={(configId, value) => requestSetConfigOption(configId, value)}
       onBootstrapConfig={() => requestNewSession()}
+      onToggleKeepalivePause={() => requestToggleKeepalivePause()}
     />
   );
 

@@ -12,6 +12,14 @@ import type {
 import { AgyAcpClient } from './acpClient.js';
 import type { AgentBackend } from './agentBackend.js';
 import { openNativeDiff, openWorkspaceFile, registerDiffProvider } from './diffProvider.js';
+import {
+  clampKeepaliveConfig,
+  DEFAULT_KEEPALIVE_AGENTS,
+  DEFAULT_KEEPALIVE_INTERVAL_SECONDS,
+  DEFAULT_KEEPALIVE_MAX_DURATION_MINUTES,
+  KeepaliveManager,
+  type OpenSessionDescriptor,
+} from './keepalive.js';
 import { PiBackend } from './piBackend.js';
 import { SessionStore } from './sessionStore.js';
 import { readAgyUsageQuota, readGitBranch } from './usageService.js';
@@ -41,6 +49,17 @@ function parseAgentId(value: unknown): AgentId {
 
 function readChatSettings(): ChatUiSettings {
   const cfg = vscode.workspace.getConfiguration('vscodeChat');
+  const keepalive = clampKeepaliveConfig({
+    enabledAgents: cfg.get<AgentId[]>('keepaliveAgents', DEFAULT_KEEPALIVE_AGENTS),
+    intervalSeconds: cfg.get<number>(
+      'keepaliveIntervalSeconds',
+      DEFAULT_KEEPALIVE_INTERVAL_SECONDS
+    ),
+    maxDurationMinutes: cfg.get<number>(
+      'keepaliveMaxDurationMinutes',
+      DEFAULT_KEEPALIVE_MAX_DURATION_MINUTES
+    ),
+  });
   return {
     defaultAgent: parseAgentId(cfg.get<string>('defaultAgent', 'agy')),
     piCommand: cfg.get<string>('piCommand', 'pi').trim() || 'pi',
@@ -48,6 +67,9 @@ function readChatSettings(): ChatUiSettings {
     defaultEffort: cfg.get<string>('defaultEffort', '').trim(),
     toolCallsDefaultState: parseSectionMode(cfg.get<string>('toolCallsDefaultState', 'collapsed')),
     thoughtDefaultState: parseSectionMode(cfg.get<string>('thoughtDefaultState', 'collapsed')),
+    keepaliveAgents: keepalive.enabledAgents,
+    keepaliveIntervalSeconds: keepalive.intervalSeconds,
+    keepaliveMaxDurationMinutes: keepalive.maxDurationMinutes,
   };
 }
 
@@ -80,6 +102,11 @@ export function activate(context: vscode.ExtensionContext): void {
     agy: { backend: agyBackend, store: new SessionStore(), sessionsSyncInFlight: null },
     pi: { backend: piBackend, store: new SessionStore(), sessionsSyncInFlight: null },
   };
+  const keepalive = new KeepaliveManager({
+    enabledAgents: currentSettings.keepaliveAgents,
+    intervalSeconds: currentSettings.keepaliveIntervalSeconds,
+    maxDurationMinutes: currentSettings.keepaliveMaxDurationMinutes,
+  });
 
   type WebviewSender = (msg: ExtensionToWebviewMessage) => void;
   interface WebviewViewState {
@@ -105,6 +132,28 @@ export function activate(context: vscode.ExtensionContext): void {
       if (view.agentId === agentId) {
         send(msg);
       }
+    }
+  };
+
+  const broadcastKeepaliveStatuses = (): void => {
+    for (const [send, view] of webviewStates.entries()) {
+      send({
+        type: 'host/keepaliveStatus',
+        payload: {
+          status: keepalive.getSessionStatus(view.agentId, view.activeSessionId),
+        },
+      });
+    }
+  };
+
+  const notifyNewlyCappedKeepalive = (): void => {
+    for (const notice of keepalive.consumeNewlyCapped()) {
+      output.appendLine(
+        `[keepalive:${notice.agentId}] capped (${notice.count}/${notice.maxCount}, ${notice.maxDurationMinutes}m) for ${notice.sessionId}`
+      );
+      void vscode.window.showWarningMessage(
+        `"${notice.title}" (${notice.agentId}) cache 保活已达上限 (${notice.count}/${notice.maxCount}，${notice.maxDurationMinutes}m)，已停止自动保活`
+      );
     }
   };
 
@@ -146,6 +195,7 @@ export function activate(context: vscode.ExtensionContext): void {
         connectionError: runtime.backend.connectionError,
         config: runtime.backend.getSessionConfig(sessionId),
         usage: runtime.backend.getSessionUsage(sessionId),
+        keepaliveStatus: keepalive.getSessionStatus(agentId, sessionId),
       },
     });
   };
@@ -225,6 +275,9 @@ export function activate(context: vscode.ExtensionContext): void {
           break;
         case 'acp/turnFinished':
           runtime.store.finishTurn(event.payload.sessionId, event.payload.stopReason);
+          keepalive.recordTurnFinished(agentId, event.payload.sessionId);
+          notifyNewlyCappedKeepalive();
+          broadcastKeepaliveStatuses();
           for (const viewState of webviewStates.values()) {
             if (viewState.agentId === agentId) {
               updateTabTitleForView(viewState);
@@ -242,6 +295,10 @@ export function activate(context: vscode.ExtensionContext): void {
           break;
         case 'acp/error':
           runtime.store.recordError(event.payload.sessionId, event.payload.message);
+          if (event.payload.sessionId) {
+            keepalive.recordTurnError(agentId, event.payload.sessionId, event.payload.message);
+            broadcastKeepaliveStatuses();
+          }
           break;
       }
       broadcastToAgent(agentId, event);
@@ -359,6 +416,15 @@ export function activate(context: vscode.ExtensionContext): void {
             await ensureLiveSessionForView(post, message.payload.sessionId);
           const activeRuntime = runtimes[activeAgent];
           activeRuntime.store.appendUserTurn(liveSessionId, message.payload.text);
+          const activeSession = activeRuntime.store
+            .getSessions()
+            .find((s) => s.id === liveSessionId);
+          keepalive.recordUserPrompt(
+            activeAgent,
+            liveSessionId,
+            activeSession?.title ?? 'Thread'
+          );
+          broadcastKeepaliveStatuses();
           broadcastSessionsForAgent(activeAgent);
           const promptText = buildPromptWithContext(
             message.payload.text,
@@ -400,6 +466,10 @@ export function activate(context: vscode.ExtensionContext): void {
         }
         case 'webview/refreshTelemetry':
           await refreshTelemetry();
+          break;
+        case 'keepalive/togglePause':
+          keepalive.togglePaused();
+          broadcastKeepaliveStatuses();
           break;
         case 'webview/ready':
           void refreshTelemetry();
@@ -470,6 +540,7 @@ export function activate(context: vscode.ExtensionContext): void {
         quota: latestQuota,
         sessionConfig: runtime.backend.getSessionConfig(activeId),
         contextUsage: runtime.backend.getSessionUsage(activeId),
+        keepaliveStatus: keepalive.getSessionStatus(activeAgent, activeId),
         settings: currentSettings,
       };
     },
@@ -488,8 +559,72 @@ export function activate(context: vscode.ExtensionContext): void {
     });
   };
 
+  const runKeepaliveTick = () => {
+    const openMap = new Map<string, OpenSessionDescriptor>();
+    for (const view of webviewStates.values()) {
+      if (!view.activeSessionId) {
+        continue;
+      }
+      const runtime = runtimes[view.agentId];
+      if (!runtime.backend.hasLiveSession(view.activeSessionId)) {
+        continue;
+      }
+      const key = `${view.agentId}:${view.activeSessionId}`;
+      if (!openMap.has(key)) {
+        const session = runtime.store.getSessions().find((s) => s.id === view.activeSessionId);
+        openMap.set(key, {
+          agentId: view.agentId,
+          sessionId: view.activeSessionId,
+          title: session?.title ?? 'Thread',
+          isStreaming: runtime.store.isSessionStreaming(view.activeSessionId),
+        });
+      }
+    }
+
+    keepalive.syncOpenSessions(Array.from(openMap.values()));
+
+    const due = keepalive.dueSessions(Date.now());
+    for (const item of due) {
+      const runtime = runtimes[item.agentId];
+      if (
+        !runtime.backend.hasLiveSession(item.sessionId) ||
+        runtime.store.isSessionStreaming(item.sessionId)
+      ) {
+        continue;
+      }
+      const prompt = keepalive.markPingStarted(item.agentId, item.sessionId);
+      if (!prompt) {
+        continue;
+      }
+      output.appendLine(`[keepalive:${item.agentId}] ${item.sessionId} -> ${prompt}`);
+      runtime.store.appendUserTurn(item.sessionId, prompt);
+      broadcastSessionsForAgent(item.agentId);
+      broadcastKeepaliveStatuses();
+
+      void runtime.backend.sendPrompt(item.sessionId, prompt).then(
+        () => {
+          keepalive.markPingSent(item.agentId, item.sessionId);
+          notifyNewlyCappedKeepalive();
+          broadcastKeepaliveStatuses();
+        },
+        (err) => {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          output.appendLine(`[keepalive:${item.agentId}] failed (${item.sessionId}): ${errMsg}`);
+          keepalive.markPingFailed(item.agentId, item.sessionId, errMsg);
+          broadcastKeepaliveStatuses();
+        }
+      );
+    }
+
+    notifyNewlyCappedKeepalive();
+    broadcastKeepaliveStatuses();
+  };
+
+  const keepaliveTimer = setInterval(runKeepaliveTick, 10_000);
+
   context.subscriptions.push(
     output,
+    { dispose: () => clearInterval(keepaliveTimer) },
     { dispose: () => eventSubs.forEach((s) => s.unsubscribe()) },
     { dispose: () => agyBackend.dispose() },
     { dispose: () => piBackend.dispose() },
@@ -501,6 +636,13 @@ export function activate(context: vscode.ExtensionContext): void {
         agyBackend.setDefaultConfig(currentSettings);
         piBackend.setDefaultConfig({ defaultEffort: currentSettings.defaultEffort });
         piBackend.updateCommand(currentSettings.piCommand);
+        keepalive.updateConfig({
+          enabledAgents: currentSettings.keepaliveAgents,
+          intervalSeconds: currentSettings.keepaliveIntervalSeconds,
+          maxDurationMinutes: currentSettings.keepaliveMaxDurationMinutes,
+        });
+        notifyNewlyCappedKeepalive();
+        broadcastKeepaliveStatuses();
         broadcastAll({
           type: 'host/settingsUpdated',
           payload: { settings: currentSettings },
@@ -518,6 +660,13 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('vscodeChat.newSession', async () => {
       const runtime = runtimes[currentSettings.defaultAgent];
       await runtime.backend.createSession(workspaceCwd);
+    }),
+    vscode.commands.registerCommand('vscodeChat.toggleKeepalive', () => {
+      const paused = keepalive.togglePaused();
+      broadcastKeepaliveStatuses();
+      void vscode.window.showInformationMessage(
+        paused ? 'VSCode Chat: Keep-Alive paused.' : 'VSCode Chat: Keep-Alive resumed.'
+      );
     })
   );
 }

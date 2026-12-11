@@ -5,6 +5,7 @@ import type {
   ChatUiSettings,
   ContextUsageState,
   EditorSelectionContext,
+  KeepaliveSessionStatus,
   SessionConfigState,
   UsageQuotaState,
   WebviewPlacement,
@@ -67,5 +68,6 @@ export interface ChatRootState {
   quota: UsageQuotaState | null;
   sessionConfig: SessionConfigState | null;
   contextUsage: ContextUsageState | null;
+  keepaliveStatus: KeepaliveSessionStatus | null;
   settings: ChatUiSettings;
 }

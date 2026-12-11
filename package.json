@@ -40,6 +40,10 @@
       {
         "command": "vscodeChat.newSession",
         "title": "VSCode Chat: New Session"
+      },
+      {
+        "command": "vscodeChat.toggleKeepalive",
+        "title": "VSCode Chat: Toggle Keep-Alive Pause"
       }
     ],
     "configuration": {
@@ -133,6 +137,30 @@
           ],
           "default": "collapsed",
           "description": "Default display state for assistant thought process blocks."
+        },
+        "vscodeChat.keepaliveAgents": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["agy", "pi"]
+          },
+          "uniqueItems": true,
+          "default": ["agy"],
+          "description": "Agents that automatically send cache keep-alive pings while an active session is idle. Leave empty to disable."
+        },
+        "vscodeChat.keepaliveIntervalSeconds": {
+          "type": "number",
+          "default": 150,
+          "minimum": 30,
+          "maximum": 3600,
+          "description": "Interval in seconds between automatic cache keep-alive pings (default: 150s = 2m30s)."
+        },
+        "vscodeChat.keepaliveMaxDurationMinutes": {
+          "type": "number",
+          "default": 60,
+          "minimum": 5,
+          "maximum": 480,
+          "description": "Maximum idle duration in minutes to keep a session warm before stopping automatic pings (default: 60m)."
         }
       }
     }

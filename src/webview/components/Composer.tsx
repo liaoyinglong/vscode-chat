@@ -6,6 +6,7 @@ import type {
   AgentId,
   ContextUsageState,
   EditorSelectionContext,
+  KeepaliveSessionStatus,
   SessionConfigState,
   UsageQuotaState,
   WorkspaceFileItem,
@@ -568,6 +569,7 @@ export function Composer(props: {
   defaultEffort?: string;
   contextUsage: ContextUsageState | null;
   quota: UsageQuotaState | null;
+  keepaliveStatus: KeepaliveSessionStatus | null;
   selections: EditorSelectionContext[];
   workspaceFiles: WorkspaceFileItem[];
   onSend: (
@@ -582,6 +584,7 @@ export function Composer(props: {
   onSwitchAgent: (agentId: AgentId, ensureConfig?: boolean) => void;
   onSetConfigOption: (configId: string, value: string) => void;
   onBootstrapConfig: () => void;
+  onToggleKeepalivePause: () => void;
 }) {
   const [text, setText] = createSignal('');
   const [mentions, setMentions] = createSignal<string[]>([]);
@@ -1234,6 +1237,8 @@ export function Composer(props: {
         <TelemetryBar
           contextUsage={props.contextUsage}
           quota={props.quota}
+          keepaliveStatus={props.keepaliveStatus}
+          onToggleKeepalivePause={props.onToggleKeepalivePause}
         />
       </div>
 

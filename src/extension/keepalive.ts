@@ -1,0 +1,394 @@
+import type { AgentId, KeepaliveSessionStatus } from '../shared/protocol.js';
+
+export const DEFAULT_KEEPALIVE_AGENTS: AgentId[] = ['agy'];
+export const DEFAULT_KEEPALIVE_INTERVAL_SECONDS = 150;
+export const DEFAULT_KEEPALIVE_MAX_DURATION_MINUTES = 60;
+export const KEEPALIVE_RETRY_MS = 60_000;
+
+export interface KeepaliveConfig {
+  enabledAgents: AgentId[];
+  intervalSeconds: number;
+  maxDurationMinutes: number;
+}
+
+export interface OpenSessionDescriptor {
+  agentId: AgentId;
+  sessionId: string;
+  title: string;
+  isStreaming: boolean;
+}
+
+interface TrackedSession {
+  agentId: AgentId;
+  sessionId: string;
+  title: string;
+  hasActivity: boolean;
+  count: number;
+  capped: boolean;
+  idleSince: number | null;
+  lastPingAt: number | null;
+  nextPingAt: number | null;
+  sending: boolean;
+  inKeepaliveTurn: boolean;
+  lastError: string | null;
+}
+
+export interface CappedSessionNotice {
+  agentId: AgentId;
+  sessionId: string;
+  title: string;
+  count: number;
+  maxCount: number;
+  maxDurationMinutes: number;
+}
+
+function sessionKey(agentId: AgentId, sessionId: string): string {
+  return `${agentId}:${sessionId}`;
+}
+
+export function clampKeepaliveConfig(raw: Partial<KeepaliveConfig>): KeepaliveConfig {
+  const agents = Array.isArray(raw.enabledAgents)
+    ? Array.from(new Set(raw.enabledAgents.filter((a): a is AgentId => a === 'agy' || a === 'pi')))
+    : [...DEFAULT_KEEPALIVE_AGENTS];
+
+  const intervalSeconds =
+    typeof raw.intervalSeconds === 'number' && Number.isFinite(raw.intervalSeconds)
+      ? Math.min(3600, Math.max(30, Math.round(raw.intervalSeconds)))
+      : DEFAULT_KEEPALIVE_INTERVAL_SECONDS;
+
+  const maxDurationMinutes =
+    typeof raw.maxDurationMinutes === 'number' && Number.isFinite(raw.maxDurationMinutes)
+      ? Math.min(480, Math.max(5, Math.round(raw.maxDurationMinutes)))
+      : DEFAULT_KEEPALIVE_MAX_DURATION_MINUTES;
+
+  return {
+    enabledAgents: agents,
+    intervalSeconds,
+    maxDurationMinutes,
+  };
+}
+
+export function computeMaxKeepaliveCount(config: KeepaliveConfig): number {
+  return Math.max(1, Math.floor((config.maxDurationMinutes * 60) / config.intervalSeconds));
+}
+
+export function formatKeepalivePrompt(count: number, maxCount: number, now = Date.now()): string {
+  const nextCount = Math.min(maxCount, count + 1);
+  const d = new Date(now);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return `reply ok (${nextCount}/${maxCount} ${time})`;
+}
+
+export class KeepaliveManager {
+  private config: KeepaliveConfig;
+  private paused = false;
+  private readonly sessions = new Map<string, TrackedSession>();
+  private readonly notifiedCapped = new Set<string>();
+
+  constructor(config: Partial<KeepaliveConfig> = {}) {
+    this.config = clampKeepaliveConfig(config);
+  }
+
+  public getConfig(): KeepaliveConfig {
+    return this.config;
+  }
+
+  public getMaxCount(): number {
+    return computeMaxKeepaliveCount(this.config);
+  }
+
+  public getIntervalMs(): number {
+    return this.config.intervalSeconds * 1000;
+  }
+
+  public getMaxDurationMs(): number {
+    return this.config.maxDurationMinutes * 60 * 1000;
+  }
+
+  public isAgentEnabled(agentId: AgentId): boolean {
+    return this.config.enabledAgents.includes(agentId);
+  }
+
+  public isPaused(): boolean {
+    return this.paused;
+  }
+
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+  }
+
+  public togglePaused(): boolean {
+    this.paused = !this.paused;
+    return this.paused;
+  }
+
+  public updateConfig(raw: Partial<KeepaliveConfig>, now = Date.now()): void {
+    this.config = clampKeepaliveConfig(raw);
+    const maxCount = this.getMaxCount();
+    const intervalMs = this.getIntervalMs();
+    const maxDurationMs = this.getMaxDurationMs();
+
+    for (const [key, session] of this.sessions.entries()) {
+      if (!this.isAgentEnabled(session.agentId)) {
+        this.sessions.delete(key);
+        this.notifiedCapped.delete(key);
+        continue;
+      }
+
+      if (!session.hasActivity || session.idleSince === null) {
+        continue;
+      }
+
+      const elapsed = now - session.idleSince;
+      if (session.count >= maxCount || elapsed >= maxDurationMs + intervalMs) {
+        session.capped = true;
+        session.nextPingAt = null;
+      } else {
+        session.capped = false;
+        this.notifiedCapped.delete(key);
+        if (!session.sending && !session.inKeepaliveTurn) {
+          const anchor = session.lastPingAt ?? session.idleSince;
+          session.nextPingAt = anchor + intervalMs;
+        }
+      }
+    }
+  }
+
+  public syncOpenSessions(openSessions: OpenSessionDescriptor[]): void {
+    const openKeys = new Set<string>();
+    for (const item of openSessions) {
+      if (!this.isAgentEnabled(item.agentId)) {
+        continue;
+      }
+      const key = sessionKey(item.agentId, item.sessionId);
+      openKeys.add(key);
+      const existing = this.sessions.get(key);
+      if (existing) {
+        existing.title = item.title || existing.title;
+      }
+    }
+
+    for (const key of this.sessions.keys()) {
+      if (!openKeys.has(key)) {
+        this.sessions.delete(key);
+        this.notifiedCapped.delete(key);
+      }
+    }
+  }
+
+  public recordUserPrompt(
+    agentId: AgentId,
+    sessionId: string,
+    title: string,
+    _now = Date.now()
+  ): void {
+    if (!this.isAgentEnabled(agentId)) {
+      return;
+    }
+    const key = sessionKey(agentId, sessionId);
+    this.notifiedCapped.delete(key);
+    this.sessions.set(key, {
+      agentId,
+      sessionId,
+      title: title || 'Thread',
+      hasActivity: true,
+      count: 0,
+      capped: false,
+      idleSince: null,
+      lastPingAt: null,
+      nextPingAt: null,
+      sending: false,
+      inKeepaliveTurn: false,
+      lastError: null,
+    });
+  }
+
+  public recordTurnFinished(agentId: AgentId, sessionId: string, now = Date.now()): void {
+    if (!this.isAgentEnabled(agentId)) {
+      return;
+    }
+    const key = sessionKey(agentId, sessionId);
+    const session = this.sessions.get(key);
+    if (!session || !session.hasActivity) {
+      return;
+    }
+
+    const maxCount = this.getMaxCount();
+    const intervalMs = this.getIntervalMs();
+    const maxDurationMs = this.getMaxDurationMs();
+
+    if (session.inKeepaliveTurn) {
+      session.inKeepaliveTurn = false;
+      if (!session.sending) {
+        const exceededDuration =
+          session.idleSince !== null && now - session.idleSince >= maxDurationMs + intervalMs;
+        if (session.count >= maxCount || exceededDuration) {
+          session.capped = true;
+          session.nextPingAt = null;
+        } else {
+          session.nextPingAt = (session.lastPingAt ?? now) + intervalMs;
+        }
+      }
+      return;
+    }
+
+    // Normal user turn finished -> start a fresh idle streak.
+    session.count = 0;
+    session.capped = false;
+    session.idleSince = now;
+    session.lastPingAt = null;
+    session.lastError = null;
+    session.nextPingAt = now + intervalMs;
+    this.notifiedCapped.delete(key);
+  }
+
+  public recordTurnError(
+    agentId: AgentId,
+    sessionId: string,
+    error: string,
+    now = Date.now()
+  ): void {
+    const key = sessionKey(agentId, sessionId);
+    const session = this.sessions.get(key);
+    if (!session) {
+      return;
+    }
+    if (session.inKeepaliveTurn) {
+      session.inKeepaliveTurn = false;
+      session.sending = false;
+      session.lastError = error;
+      session.nextPingAt = session.capped ? null : now + KEEPALIVE_RETRY_MS;
+    } else if (session.hasActivity && session.idleSince === null) {
+      session.idleSince = now;
+      session.nextPingAt = now + this.getIntervalMs();
+    }
+  }
+
+  public dueSessions(now = Date.now()): Array<{ agentId: AgentId; sessionId: string }> {
+    if (this.paused) {
+      return [];
+    }
+    const maxCount = this.getMaxCount();
+    const maxDurationMs = this.getMaxDurationMs();
+    const due: Array<{ agentId: AgentId; sessionId: string }> = [];
+
+    for (const session of this.sessions.values()) {
+      if (!this.isAgentEnabled(session.agentId)) {
+        continue;
+      }
+      if (!session.hasActivity || session.capped || session.sending || session.inKeepaliveTurn) {
+        continue;
+      }
+      if (session.nextPingAt === null || now < session.nextPingAt) {
+        continue;
+      }
+      const exceededDuration =
+        session.idleSince !== null &&
+        now - session.idleSince >= maxDurationMs + this.getIntervalMs();
+      if (session.count >= maxCount || exceededDuration) {
+        session.capped = true;
+        session.nextPingAt = null;
+        continue;
+      }
+      due.push({ agentId: session.agentId, sessionId: session.sessionId });
+    }
+    return due;
+  }
+
+  public markPingStarted(agentId: AgentId, sessionId: string, now = Date.now()): string | null {
+    const session = this.sessions.get(sessionKey(agentId, sessionId));
+    if (!session) {
+      return null;
+    }
+    session.sending = true;
+    session.inKeepaliveTurn = true;
+    session.lastError = null;
+    return formatKeepalivePrompt(session.count, this.getMaxCount(), now);
+  }
+
+  public markPingSent(agentId: AgentId, sessionId: string, now = Date.now()): void {
+    const session = this.sessions.get(sessionKey(agentId, sessionId));
+    if (!session) {
+      return;
+    }
+    const maxCount = this.getMaxCount();
+    const maxDurationMs = this.getMaxDurationMs();
+    session.sending = false;
+    session.count += 1;
+    session.lastPingAt = now;
+    session.lastError = null;
+
+    const exceededDuration =
+      session.idleSince !== null &&
+      now - session.idleSince >= maxDurationMs + this.getIntervalMs();
+    if (session.count >= maxCount || exceededDuration) {
+      session.capped = true;
+      session.nextPingAt = null;
+    } else {
+      session.nextPingAt = now + this.getIntervalMs();
+    }
+  }
+
+  public markPingFailed(
+    agentId: AgentId,
+    sessionId: string,
+    error: string,
+    now = Date.now()
+  ): void {
+    const session = this.sessions.get(sessionKey(agentId, sessionId));
+    if (!session) {
+      return;
+    }
+    session.sending = false;
+    session.inKeepaliveTurn = false;
+    session.lastError = error;
+    session.nextPingAt = session.capped ? null : now + KEEPALIVE_RETRY_MS;
+  }
+
+  public consumeNewlyCapped(): CappedSessionNotice[] {
+    const notices: CappedSessionNotice[] = [];
+    const maxCount = this.getMaxCount();
+    for (const [key, session] of this.sessions.entries()) {
+      if (session.capped && !this.notifiedCapped.has(key)) {
+        this.notifiedCapped.add(key);
+        notices.push({
+          agentId: session.agentId,
+          sessionId: session.sessionId,
+          title: session.title,
+          count: session.count,
+          maxCount,
+          maxDurationMinutes: this.config.maxDurationMinutes,
+        });
+      }
+    }
+    return notices;
+  }
+
+  public getSessionStatus(
+    agentId: AgentId,
+    sessionId: string | null
+  ): KeepaliveSessionStatus | null {
+    if (!sessionId || !this.isAgentEnabled(agentId)) {
+      return null;
+    }
+    const session = this.sessions.get(sessionKey(agentId, sessionId));
+    if (!session || !session.hasActivity) {
+      return null;
+    }
+    return {
+      agentId: session.agentId,
+      sessionId: session.sessionId,
+      enabled: true,
+      paused: this.paused,
+      count: session.count,
+      maxCount: this.getMaxCount(),
+      maxDurationMinutes: this.config.maxDurationMinutes,
+      capped: session.capped,
+      nextPingAt: this.paused ? null : session.nextPingAt,
+      lastPingAt: session.lastPingAt,
+      sending: session.sending,
+      lastError: session.lastError,
+    };
+  }
+}

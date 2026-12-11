@@ -126,6 +126,24 @@ export interface ChatUiSettings {
   defaultEffort: string;
   toolCallsDefaultState: SectionDisplayMode;
   thoughtDefaultState: SectionDisplayMode;
+  keepaliveAgents: AgentId[];
+  keepaliveIntervalSeconds: number;
+  keepaliveMaxDurationMinutes: number;
+}
+
+export interface KeepaliveSessionStatus {
+  agentId: AgentId;
+  sessionId: string;
+  enabled: boolean;
+  paused: boolean;
+  count: number;
+  maxCount: number;
+  maxDurationMinutes: number;
+  capped: boolean;
+  nextPingAt: number | null;
+  lastPingAt: number | null;
+  sending: boolean;
+  lastError: string | null;
 }
 
 export interface HostInitPayload {
@@ -141,6 +159,7 @@ export interface HostInitPayload {
   quota?: UsageQuotaState | null;
   sessionConfig?: SessionConfigState | null;
   contextUsage?: ContextUsageState | null;
+  keepaliveStatus?: KeepaliveSessionStatus | null;
   settings?: ChatUiSettings;
 }
 
@@ -157,11 +176,13 @@ export type ExtensionToWebviewMessage =
         connectionError?: string;
         config?: SessionConfigState | null;
         usage?: ContextUsageState | null;
+        keepaliveStatus?: KeepaliveSessionStatus | null;
       };
     }
   | { type: 'host/selectionChanged'; payload: { selections: EditorSelectionContext[] } }
   | { type: 'host/workspaceFiles'; payload: { query: string; files: WorkspaceFileItem[] } }
   | { type: 'host/telemetry'; payload: { gitBranch?: string | null; quota?: UsageQuotaState | null } }
+  | { type: 'host/keepaliveStatus'; payload: { status: KeepaliveSessionStatus | null } }
   | { type: 'host/settingsUpdated'; payload: { settings: ChatUiSettings } }
   | { type: 'acp/connectionState'; payload: { agentId?: AgentId; state: AcpConnectionState; error?: string } }
   | { type: 'acp/sessionCreated'; payload: { sessionId: string } }
@@ -182,6 +203,7 @@ export type WebviewToExtensionMessage =
   | { type: 'webview/openFile'; payload: { path: string; line?: number | null; endLine?: number | null } }
   | { type: 'webview/searchFiles'; payload: { query: string } }
   | { type: 'webview/refreshTelemetry' }
+  | { type: 'keepalive/togglePause' }
   | { type: 'acp/switchAgent'; payload: { agentId: AgentId; ensureConfig?: boolean } }
   | { type: 'acp/newSession' }
   | { type: 'acp/switchSession'; payload: { sessionId: string } }
