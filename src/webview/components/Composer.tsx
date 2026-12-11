@@ -8,6 +8,7 @@ import type {
   EditorSelectionContext,
   KeepaliveSessionStatus,
   SessionConfigState,
+  SlashCommandItem,
   UsageQuotaState,
   WorkspaceFileItem,
 } from '../../shared/protocol';
@@ -18,6 +19,11 @@ import {
   removeImageTokenFromText,
   type PastedImageItem,
 } from '../utils/inlineImages';
+import {
+  detectSlashTrigger,
+  filterAndRankSlashItems,
+  type SlashTriggerMatch,
+} from '../utils/slashTrigger';
 import { postToExtension } from '../vscodeApi';
 import {
   AgyIcon,
@@ -86,6 +92,78 @@ const styles = stylex.create({
   },
   mentionItemActive: {
     backgroundColor: 'var(--vscode-list-activeSelectionBackground, rgba(59, 130, 246, 0.18))',
+  },
+  slashPopup: {
+    position: 'absolute',
+    bottom: '100%',
+    left: 0,
+    right: 0,
+    marginBottom: '8px',
+    maxHeight: '260px',
+    overflowY: 'auto',
+    borderRadius: '10px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 16%, transparent)',
+    backgroundColor: 'var(--vscode-editorWidget-background, var(--vscode-editor-background, #1e1e22))',
+    boxShadow: '0 10px 28px rgba(0, 0, 0, 0.22)',
+    padding: '4px',
+    zIndex: 30,
+  },
+  slashItem: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '10px',
+    width: '100%',
+    textAlign: 'left',
+    padding: '6px 9px',
+    borderRadius: '7px',
+    borderWidth: 0,
+    borderStyle: 'none',
+    backgroundColor: 'transparent',
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    fontSize: '12px',
+    cursor: 'pointer',
+  },
+  slashItemLeft: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '7px',
+    minWidth: 0,
+    flexShrink: 0,
+    maxWidth: '52%',
+  },
+  slashItemName: {
+    fontFamily: 'var(--vscode-editor-font-family, monospace)',
+    fontSize: '12px',
+    fontWeight: 500,
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+  },
+  slashBadge: {
+    fontSize: '10px',
+    lineHeight: 1.2,
+    padding: '1px 5px',
+    borderRadius: '999px',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 10%, transparent)',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    flexShrink: 0,
+  },
+  slashBadgeSkill: {
+    backgroundColor: 'color-mix(in srgb, var(--vscode-textLink-foreground, #3b82f6) 16%, transparent)',
+    color: 'var(--vscode-textLink-foreground, #3b82f6)',
+  },
+  slashItemDesc: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: '11px',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    textAlign: 'right',
   },
   card: {
     position: 'relative',
@@ -573,6 +651,7 @@ export function Composer(props: {
   selections: EditorSelectionContext[];
   pendingQuote?: { seq: number; text: string } | null;
   workspaceFiles: WorkspaceFileItem[];
+  slashItems: SlashCommandItem[];
   onSend: (
     text: string,
     options: {
@@ -595,7 +674,9 @@ export function Composer(props: {
   const [isDragging, setIsDragging] = createSignal(false);
   const [dismissedSelectionKeys, setDismissedSelectionKeys] = createSignal<string[]>([]);
   const [mentionMatch, setMentionMatch] = createSignal<MentionMatch | null>(null);
+  const [slashMatch, setSlashMatch] = createSignal<SlashTriggerMatch | null>(null);
   const [selectedIndex, setSelectedIndex] = createSignal(0);
+  const [slashSelectedIndex, setSlashSelectedIndex] = createSignal(0);
   const [pickerOpen, setPickerOpen] = createSignal(false);
   const [modelQuery, setModelQuery] = createSignal('');
   const [focused, setFocused] = createSignal(false);
@@ -603,6 +684,7 @@ export function Composer(props: {
   let textareaRef: HTMLTextAreaElement | undefined;
   let pickerGroupRef: HTMLDivElement | undefined;
   let searchInputRef: HTMLInputElement | undefined;
+  let slashPopupRef: HTMLDivElement | undefined;
 
   onMount(() => {
     const onPointerDown = (e: PointerEvent) => {
@@ -683,13 +765,24 @@ export function Composer(props: {
     textareaRef.style.height = `${Math.min(textareaRef.scrollHeight, 180)}px`;
   };
 
-  const updateMentionQuery = () => {
+  const updateTriggers = () => {
     if (!textareaRef) {
+      setMentionMatch(null);
+      setSlashMatch(null);
+      return;
+    }
+    const currentText = text();
+    const cursor = textareaRef.selectionStart ?? currentText.length;
+
+    const sMatch = detectSlashTrigger(currentText, cursor);
+    setSlashMatch(sMatch);
+    if (sMatch) {
+      setSlashSelectedIndex(0);
       setMentionMatch(null);
       return;
     }
-    const cursor = textareaRef.selectionStart ?? text().length;
-    const match = findMentionAtCursor(text(), cursor);
+
+    const match = findMentionAtCursor(currentText, cursor);
     setMentionMatch(match);
     if (match) {
       setSelectedIndex(0);
@@ -698,6 +791,50 @@ export function Composer(props: {
         payload: { query: match.query },
       });
     }
+  };
+
+  const matchedSlashItems = () => {
+    const match = slashMatch();
+    if (!match) {
+      return [];
+    }
+    return filterAndRankSlashItems(props.slashItems, match, 20);
+  };
+
+  const showSlashPopup = () => slashMatch() !== null && matchedSlashItems().length > 0;
+
+  createEffect(() => {
+    const idx = slashSelectedIndex();
+    if (!showSlashPopup() || !slashPopupRef) {
+      return;
+    }
+    const activeEl = slashPopupRef.querySelector<HTMLElement>(`[data-slash-idx="${idx}"]`);
+    activeEl?.scrollIntoView({ block: 'nearest' });
+  });
+
+  const applySlashItem = (item: SlashCommandItem) => {
+    const match = slashMatch();
+    if (!match) {
+      return;
+    }
+    const insertToken =
+      item.insertText ??
+      (item.kind === 'skill' ? `/skill:${item.name}` : `/${item.name}`);
+    const before = text().slice(0, match.rangeStart);
+    const after = text().slice(match.rangeEnd);
+    const trailingSpace = after.startsWith(' ') ? '' : ' ';
+    const nextText = `${before}${insertToken}${trailingSpace}${after}`;
+    const nextCursor = before.length + insertToken.length + trailingSpace.length;
+    setText(nextText);
+    setSlashMatch(null);
+    queueMicrotask(() => {
+      if (!textareaRef) {
+        return;
+      }
+      resize();
+      textareaRef.focus();
+      textareaRef.setSelectionRange(nextCursor, nextCursor);
+    });
   };
 
   const applyMention = (file: WorkspaceFileItem) => {
@@ -793,6 +930,7 @@ export function Composer(props: {
     setMentions([]);
     setImages([]);
     setMentionMatch(null);
+    setSlashMatch(null);
     if (textareaRef) {
       textareaRef.style.height = '40px';
     }
@@ -871,6 +1009,48 @@ export function Composer(props: {
   return (
     <div {...stylex.props(styles.wrapper, props.isHero && styles.wrapperHero)}>
       <div {...stylex.props(styles.container)}>
+        <Show when={showSlashPopup()}>
+          <div ref={slashPopupRef} {...stylex.props(styles.slashPopup)} role="listbox">
+            <For each={matchedSlashItems()}>
+              {(item, index) => (
+                <button
+                  type="button"
+                  role="option"
+                  data-slash-idx={index()}
+                  aria-selected={index() === slashSelectedIndex()}
+                  title={item.description || item.name}
+                  {...stylex.props(
+                    styles.slashItem,
+                    index() === slashSelectedIndex() && styles.mentionItemActive
+                  )}
+                  onMouseEnter={() => setSlashSelectedIndex(index())}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applySlashItem(item);
+                  }}
+                >
+                  <span {...stylex.props(styles.slashItemLeft)}>
+                    <span {...stylex.props(styles.slashItemName)}>
+                      {item.insertText ?? `/${item.name}`}
+                    </span>
+                    <span
+                      {...stylex.props(
+                        styles.slashBadge,
+                        item.kind === 'skill' && styles.slashBadgeSkill
+                      )}
+                    >
+                      {item.kind === 'skill' ? 'skill' : 'cmd'}
+                    </span>
+                  </span>
+                  <Show when={item.description}>
+                    <span {...stylex.props(styles.slashItemDesc)}>{item.description}</span>
+                  </Show>
+                </button>
+              )}
+            </For>
+          </div>
+        </Show>
+
         <Show when={showMentionPopup()}>
           <div {...stylex.props(styles.mentionPopup)}>
             <For each={props.workspaceFiles}>
@@ -1007,7 +1187,7 @@ export function Composer(props: {
             ref={textareaRef}
             rows={1}
             value={text()}
-            placeholder="Ask anything... @ to mention files, paste images"
+            placeholder="Ask anything... / commands & skills, @ files, paste images"
             {...stylex.props(styles.textarea)}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
@@ -1036,10 +1216,36 @@ export function Composer(props: {
             onInput={(e) => {
               setText(e.currentTarget.value);
               resize();
-              updateMentionQuery();
+              updateTriggers();
             }}
-            onClick={() => updateMentionQuery()}
+            onClick={() => updateTriggers()}
             onKeyDown={(e) => {
+              if (showSlashPopup()) {
+                const items = matchedSlashItems();
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setSlashSelectedIndex((i) => (i + 1) % items.length);
+                  return;
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setSlashSelectedIndex((i) => (i - 1 + items.length) % items.length);
+                  return;
+                }
+                if (e.key === 'Enter' || e.key === 'Tab') {
+                  const picked = items[slashSelectedIndex()];
+                  if (picked) {
+                    e.preventDefault();
+                    applySlashItem(picked);
+                    return;
+                  }
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setSlashMatch(null);
+                  return;
+                }
+              }
               if (showMentionPopup()) {
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();

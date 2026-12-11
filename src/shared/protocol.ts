@@ -66,6 +66,16 @@ export interface WorkspaceFileItem {
   fullPath: string;
 }
 
+export type SlashItemKind = 'command' | 'skill';
+
+export interface SlashCommandItem {
+  name: string;
+  description: string;
+  kind: SlashItemKind;
+  insertText?: string;
+  source?: string;
+}
+
 export interface ImageAttachment {
   id: string;
   token: string;
@@ -161,6 +171,7 @@ export interface HostInitPayload {
   sessionConfig?: SessionConfigState | null;
   contextUsage?: ContextUsageState | null;
   keepaliveStatus?: KeepaliveSessionStatus | null;
+  slashItems?: SlashCommandItem[];
   settings?: ChatUiSettings;
 }
 
@@ -178,14 +189,17 @@ export type ExtensionToWebviewMessage =
         config?: SessionConfigState | null;
         usage?: ContextUsageState | null;
         keepaliveStatus?: KeepaliveSessionStatus | null;
+        slashItems?: SlashCommandItem[];
       };
     }
   | { type: 'host/selectionChanged'; payload: { selections: EditorSelectionContext[] } }
   | { type: 'host/workspaceFiles'; payload: { query: string; files: WorkspaceFileItem[] } }
   | { type: 'host/telemetry'; payload: { gitBranch?: string | null; quota?: UsageQuotaState | null } }
   | { type: 'host/keepaliveStatus'; payload: { status: KeepaliveSessionStatus | null } }
+  | { type: 'host/slashItemsUpdated'; payload: { agentId?: AgentId; items: SlashCommandItem[] } }
   | { type: 'host/settingsUpdated'; payload: { settings: ChatUiSettings } }
   | { type: 'acp/connectionState'; payload: { agentId?: AgentId; state: AcpConnectionState; error?: string } }
+  | { type: 'acp/availableCommands'; payload: { agentId?: AgentId; items: SlashCommandItem[] } }
   | { type: 'acp/sessionCreated'; payload: { sessionId: string } }
   | { type: 'acp/sessionConfig'; payload: { agentId?: AgentId; sessionId?: string; config: SessionConfigState } }
   | { type: 'acp/usageUpdate'; payload: { agentId?: AgentId; sessionId: string; usage: ContextUsageState } }

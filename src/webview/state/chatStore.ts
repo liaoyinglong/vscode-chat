@@ -23,6 +23,7 @@ const [state, setState] = createStore<ChatRootState>({
   sessionOrder: [],
   editorSelections: [],
   workspaceFiles: [],
+  slashItems: [],
   gitBranch: null,
   quota: null,
   sessionConfig: null,
@@ -140,6 +141,7 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
           draft.sessionConfig = message.payload.sessionConfig ?? null;
           draft.contextUsage = message.payload.contextUsage ?? null;
           draft.keepaliveStatus = message.payload.keepaliveStatus ?? null;
+          draft.slashItems = message.payload.slashItems ?? [];
           if (message.payload.settings) {
             draft.settings = message.payload.settings;
           }
@@ -159,6 +161,7 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
             config,
             usage,
             keepaliveStatus,
+            slashItems,
           } = message.payload;
           if (agentId) {
             draft.agentId = agentId;
@@ -191,6 +194,9 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
           }
           draft.contextUsage = usage ?? null;
           draft.keepaliveStatus = keepaliveStatus ?? null;
+          if (slashItems !== undefined) {
+            draft.slashItems = slashItems;
+          }
           break;
         }
         case 'host/selectionChanged': {
@@ -212,6 +218,12 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
         }
         case 'host/keepaliveStatus': {
           draft.keepaliveStatus = message.payload.status ?? null;
+          break;
+        }
+        case 'host/slashItemsUpdated': {
+          if (!message.payload.agentId || message.payload.agentId === draft.agentId) {
+            draft.slashItems = message.payload.items ?? [];
+          }
           break;
         }
         case 'host/settingsUpdated': {

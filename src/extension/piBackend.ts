@@ -11,6 +11,7 @@ import type {
   ModelOptionItem,
   PersistedTurn,
   SessionConfigState,
+  SlashCommandItem,
 } from '../shared/protocol.js';
 import type { AgentBackend, AgentEvent, AgentSessionSummary } from './agentBackend.js';
 
@@ -76,6 +77,7 @@ export class PiBackend implements AgentBackend {
   private activeSessionId: string | null = null;
   private readonly sessionFiles = new Map<string, string>();
   private availableModels: PiModelInfo[] = [];
+  private availableCommands: SlashCommandItem[] = [];
   private currentModel: PiModelInfo | null = null;
   private currentThinkingLevel = 'medium';
   private lastSessionConfig: SessionConfigState | null = null;
@@ -125,6 +127,10 @@ export class PiBackend implements AgentBackend {
 
   public getSessionUsage(sessionId: string | null): ContextUsageState | null {
     return sessionId ? (this.sessionUsage.get(sessionId) ?? null) : null;
+  }
+
+  public getAvailableCommands(): SlashCommandItem[] {
+    return this.availableCommands;
   }
 
   public hasLiveSession(sessionId: string): boolean {
@@ -216,9 +222,10 @@ export class PiBackend implements AgentBackend {
   }
 
   private async refreshConfigFromPi(): Promise<void> {
-    const [stateData, modelsData] = await Promise.all([
+    const [stateData, modelsData, commandsData] = await Promise.all([
       this.sendRpc('get_state'),
       this.sendRpc('get_available_models'),
+      this.sendRpc('get_commands').catch((): Record<string, unknown> => ({})),
     ]);
 
     if (typeof stateData.sessionId === 'string' && stateData.sessionId) {
@@ -235,6 +242,34 @@ export class PiBackend implements AgentBackend {
     }
     if (Array.isArray(modelsData.models)) {
       this.availableModels = modelsData.models as PiModelInfo[];
+    }
+    if (Array.isArray(commandsData.commands)) {
+      const items: SlashCommandItem[] = [];
+      for (const raw of commandsData.commands as Array<Record<string, unknown>>) {
+        const rawName = typeof raw?.name === 'string' ? raw.name.trim().replace(/^\/+/, '') : '';
+        if (!rawName) continue;
+        const source = typeof raw.source === 'string' ? raw.source : 'pi';
+        const isSkill = source === 'skill' || rawName.toLowerCase().startsWith('skill:');
+        const displayName = rawName.toLowerCase().startsWith('skill:')
+          ? rawName.slice('skill:'.length)
+          : rawName;
+        items.push({
+          name: displayName,
+          description: typeof raw.description === 'string' ? raw.description.trim() : '',
+          kind: isSkill ? 'skill' : 'command',
+          insertText: isSkill
+            ? rawName.toLowerCase().startsWith('skill:')
+              ? `/${rawName}`
+              : `/skill:${displayName}`
+            : `/${rawName}`,
+          source,
+        });
+      }
+      this.availableCommands = items;
+      this.events$.next({
+        type: 'acp/availableCommands',
+        payload: { agentId: this.agentId, items },
+      });
     }
     this.emitConfigUpdate();
   }

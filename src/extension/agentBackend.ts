@@ -7,11 +7,13 @@ import type {
   ExtensionToWebviewMessage,
   PersistedTurn,
   SessionConfigState,
+  SlashCommandItem,
 } from '../shared/protocol.js';
 
 export type AgentEvent = Extract<
   ExtensionToWebviewMessage,
   | { type: 'acp/connectionState' }
+  | { type: 'acp/availableCommands' }
   | { type: 'acp/sessionCreated' }
   | { type: 'acp/sessionConfig' }
   | { type: 'acp/usageUpdate' }
@@ -42,6 +44,7 @@ export interface AgentBackend {
 
   getSessionConfig(sessionId: string | null): SessionConfigState | null;
   getSessionUsage(sessionId: string | null): ContextUsageState | null;
+  getAvailableCommands(): SlashCommandItem[];
   hasLiveSession(sessionId: string): boolean;
   setDefaultConfig(defaults: { defaultModel?: string; defaultEffort?: string }): void;
   listSessions(cwd?: string): Promise<AgentSessionSummary[]>;

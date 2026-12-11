@@ -11,6 +11,7 @@ import type {
   KeepaliveSessionStatus,
   PersistedSession,
   SessionConfigState,
+  SlashCommandItem,
   UsageQuotaState,
   WebviewPlacement,
   WebviewToExtensionMessage,
@@ -38,6 +39,7 @@ export interface WebviewHostOptions {
     sessionConfig?: SessionConfigState | null;
     contextUsage?: ContextUsageState | null;
     keepaliveStatus?: KeepaliveSessionStatus | null;
+    slashItems?: SlashCommandItem[];
     settings?: ChatUiSettings;
   };
   onMessage: (message: WebviewToExtensionMessage, post: (msg: ExtensionToWebviewMessage) => void) => void;
@@ -161,6 +163,7 @@ export function attachWebviewBridge(
           sessionConfig: initState.sessionConfig ?? null,
           contextUsage: initState.contextUsage ?? null,
           keepaliveStatus: initState.keepaliveStatus ?? null,
+          slashItems: initState.slashItems ?? [],
           settings: initState.settings,
         },
       });

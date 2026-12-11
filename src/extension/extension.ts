@@ -6,6 +6,7 @@ import type {
   ChatUiSettings,
   ExtensionToWebviewMessage,
   SectionDisplayMode,
+  SlashCommandItem,
   UsageQuotaState,
   WebviewToExtensionMessage,
 } from '../shared/protocol.js';
@@ -22,6 +23,7 @@ import {
 } from './keepalive.js';
 import { PiBackend } from './piBackend.js';
 import { SessionStore } from './sessionStore.js';
+import { mergeSlashItems, scanLocalSkills } from './skillScanner.js';
 import { readAgyUsageQuota, readGitBranch } from './usageService.js';
 import {
   ChatSidebarViewProvider,
@@ -77,6 +79,8 @@ interface AgentRuntime {
   backend: AgentBackend;
   store: SessionStore;
   sessionsSyncInFlight: Promise<void> | null;
+  localSkills: SlashCommandItem[];
+  skillsScanInFlight: Promise<void> | null;
 }
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -99,8 +103,20 @@ export function activate(context: vscode.ExtensionContext): void {
   piBackend.setDefaultConfig({ defaultEffort: currentSettings.defaultEffort });
 
   const runtimes: Record<AgentId, AgentRuntime> = {
-    agy: { backend: agyBackend, store: new SessionStore(), sessionsSyncInFlight: null },
-    pi: { backend: piBackend, store: new SessionStore(), sessionsSyncInFlight: null },
+    agy: {
+      backend: agyBackend,
+      store: new SessionStore(),
+      sessionsSyncInFlight: null,
+      localSkills: [],
+      skillsScanInFlight: null,
+    },
+    pi: {
+      backend: piBackend,
+      store: new SessionStore(),
+      sessionsSyncInFlight: null,
+      localSkills: [],
+      skillsScanInFlight: null,
+    },
   };
   const keepalive = new KeepaliveManager({
     enabledAgents: currentSettings.keepaliveAgents,
@@ -134,6 +150,43 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     }
   };
+
+  const getMergedSlashItems = (agentId: AgentId): SlashCommandItem[] => {
+    const runtime = runtimes[agentId];
+    return mergeSlashItems(runtime.backend.getAvailableCommands(), runtime.localSkills);
+  };
+
+  const broadcastSlashItemsForAgent = (agentId: AgentId): void => {
+    broadcastToAgent(agentId, {
+      type: 'host/slashItemsUpdated',
+      payload: {
+        agentId,
+        items: getMergedSlashItems(agentId),
+      },
+    });
+  };
+
+  const refreshLocalSkillsForAgent = async (agentId: AgentId): Promise<void> => {
+    const runtime = runtimes[agentId];
+    if (runtime.skillsScanInFlight) {
+      return runtime.skillsScanInFlight;
+    }
+    runtime.skillsScanInFlight = (async () => {
+      try {
+        runtime.localSkills = await scanLocalSkills(agentId, workspaceCwd);
+        broadcastSlashItemsForAgent(agentId);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        output.appendLine(`[${agentId}:scanLocalSkills] ${msg}`);
+      }
+    })().finally(() => {
+      runtime.skillsScanInFlight = null;
+    });
+    return runtime.skillsScanInFlight;
+  };
+
+  void refreshLocalSkillsForAgent('agy');
+  void refreshLocalSkillsForAgent('pi');
 
   const broadcastKeepaliveStatuses = (): void => {
     for (const [send, view] of webviewStates.entries()) {
@@ -196,6 +249,7 @@ export function activate(context: vscode.ExtensionContext): void {
         config: runtime.backend.getSessionConfig(sessionId),
         usage: runtime.backend.getSessionUsage(sessionId),
         keepaliveStatus: keepalive.getSessionStatus(agentId, sessionId),
+        slashItems: getMergedSlashItems(agentId),
       },
     });
   };
@@ -288,6 +342,9 @@ export function activate(context: vscode.ExtensionContext): void {
           }
           void refreshSessionsForAgent(agentId);
           break;
+        case 'acp/availableCommands':
+          broadcastSlashItemsForAgent(agentId);
+          return;
         case 'acp/sessionConfig':
           if (agentId === 'agy') {
             void refreshTelemetry();
@@ -383,6 +440,7 @@ export function activate(context: vscode.ExtensionContext): void {
             payload: { sessions: nextRuntime.store.getSessions() },
           });
           void refreshSessionsForAgent(nextAgent);
+          void refreshLocalSkillsForAgent(nextAgent);
           if (message.payload.ensureConfig && !nextRuntime.backend.sessionConfig) {
             const created = await nextRuntime.backend.createSession(workspaceCwd);
             nextRuntime.store.ensureSession(created, false);
@@ -474,6 +532,7 @@ export function activate(context: vscode.ExtensionContext): void {
         case 'webview/ready':
           void refreshTelemetry();
           void refreshSessionsForAgent(agentId);
+          void refreshLocalSkillsForAgent(agentId);
           break;
       }
     } catch (err) {
@@ -541,6 +600,7 @@ export function activate(context: vscode.ExtensionContext): void {
         sessionConfig: runtime.backend.getSessionConfig(activeId),
         contextUsage: runtime.backend.getSessionUsage(activeId),
         keepaliveStatus: keepalive.getSessionStatus(activeAgent, activeId),
+        slashItems: getMergedSlashItems(activeAgent),
         settings: currentSettings,
       };
     },

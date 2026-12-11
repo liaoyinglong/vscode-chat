@@ -212,6 +212,7 @@ export function App() {
       selections={chatState.editorSelections}
       pendingQuote={pendingQuote()}
       workspaceFiles={chatState.workspaceFiles}
+      slashItems={chatState.slashItems}
       onSend={(text, options) => sendUserPrompt(text, options)}
       onCancel={() => requestCancelTurn()}
       onSwitchAgent={(agentId, ensureConfig) => requestSwitchAgent(agentId, ensureConfig)}

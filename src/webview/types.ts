@@ -7,6 +7,7 @@ import type {
   EditorSelectionContext,
   KeepaliveSessionStatus,
   SessionConfigState,
+  SlashCommandItem,
   UsageQuotaState,
   WebviewPlacement,
   WorkspaceFileItem,
@@ -65,6 +66,7 @@ export interface ChatRootState {
   sessionOrder: string[];
   editorSelections: EditorSelectionContext[];
   workspaceFiles: WorkspaceFileItem[];
+  slashItems: SlashCommandItem[];
   gitBranch: string | null;
   quota: UsageQuotaState | null;
   sessionConfig: SessionConfigState | null;

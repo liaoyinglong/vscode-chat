@@ -19,11 +19,13 @@ import type {
   ModelOptionItem,
   PersistedTurn,
   SessionConfigState,
+  SlashCommandItem,
 } from '../shared/protocol.js';
 
 export type AcpEvent = Extract<
   ExtensionToWebviewMessage,
   | { type: 'acp/connectionState' }
+  | { type: 'acp/availableCommands' }
   | { type: 'acp/sessionCreated' }
   | { type: 'acp/sessionConfig' }
   | { type: 'acp/usageUpdate' }
@@ -67,6 +69,7 @@ export class AgyAcpClient {
   public readonly events$ = new Subject<AcpEvent>();
   private lastSessionConfig: SessionConfigState | null = null;
   private readonly sessionConfigs = new Map<string, SessionConfigState>();
+  private availableCommands: SlashCommandItem[] = [];
   private preferredConfig = new Map<string, string>();
   private configuredDefaults: { defaultModel?: string; defaultEffort?: string } = {};
   private readonly sessionUsage = new Map<string, ContextUsageState>();
@@ -119,6 +122,10 @@ export class AgyAcpClient {
 
   public getSessionUsage(sessionId: string | null): ContextUsageState | null {
     return sessionId ? (this.sessionUsage.get(sessionId) ?? null) : null;
+  }
+
+  public getAvailableCommands(): SlashCommandItem[] {
+    return this.availableCommands;
   }
 
   public hasLiveSession(sessionId: string): boolean {
@@ -542,6 +549,31 @@ export class AgyAcpClient {
         this.events$.next({
           type: 'acp/usageUpdate',
           payload: { sessionId, usage },
+        });
+        break;
+      }
+      case 'available_commands_update': {
+        const rawCommands = Array.isArray(update.availableCommands)
+          ? update.availableCommands
+          : [];
+        const items: SlashCommandItem[] = [];
+        for (const cmd of rawCommands) {
+          const rawName = typeof cmd?.name === 'string' ? cmd.name.trim().replace(/^\/+/, '') : '';
+          if (!rawName) continue;
+          const isSkill = rawName.toLowerCase().startsWith('skill:');
+          const displayName = isSkill ? rawName.slice('skill:'.length) : rawName;
+          items.push({
+            name: displayName,
+            description: typeof cmd.description === 'string' ? cmd.description.trim() : '',
+            kind: isSkill ? 'skill' : 'command',
+            insertText: `/${rawName}`,
+            source: 'acp',
+          });
+        }
+        this.availableCommands = items;
+        this.events$.next({
+          type: 'acp/availableCommands',
+          payload: { agentId: this.agentId, items },
         });
         break;
       }
