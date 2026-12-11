@@ -103,17 +103,19 @@ export function activate(context: vscode.ExtensionContext): void {
   agyBackend.setDefaultConfig(currentSettings);
   piBackend.setDefaultConfig({ defaultEffort: currentSettings.defaultEffort });
 
+  const hiddenKey = (agentId: AgentId) => `vscodeChat.hiddenSessions.${agentId}`;
+
   const runtimes: Record<AgentId, AgentRuntime> = {
     agy: {
       backend: agyBackend,
-      store: new SessionStore(),
+      store: new SessionStore(context.workspaceState.get<string[]>(hiddenKey('agy'), [])),
       sessionsSyncInFlight: null,
       localSkills: [],
       skillsScanInFlight: null,
     },
     pi: {
       backend: piBackend,
-      store: new SessionStore(),
+      store: new SessionStore(context.workspaceState.get<string[]>(hiddenKey('pi'), [])),
       sessionsSyncInFlight: null,
       localSkills: [],
       skillsScanInFlight: null,
@@ -502,8 +504,25 @@ export function activate(context: vscode.ExtensionContext): void {
           }
           break;
         }
-        case 'acp/deleteSession':
+        case 'acp/deleteSession': {
+          const targetId = message.payload.sessionId;
+          if (runtime.store.isSessionStreaming(targetId)) {
+            await runtime.backend.cancelTurn(targetId);
+          }
+          await runtime.backend.deleteSession?.(targetId);
+          runtime.store.removeSession(targetId);
+          await context.workspaceState.update(
+            hiddenKey(agentId),
+            runtime.store.getHiddenSessionIds().slice(-200)
+          );
+          for (const [send, view] of webviewStates.entries()) {
+            if (view.agentId === agentId && view.activeSessionId === targetId) {
+              setViewActiveSession(send, agentId, null);
+            }
+          }
+          broadcastSessionsForAgent(agentId);
           break;
+        }
         case 'acp/sendPrompt': {
           const { agentId: activeAgent, sessionId: liveSessionId } =
             await ensureLiveSessionForView(post, message.payload.sessionId);

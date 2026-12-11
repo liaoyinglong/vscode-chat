@@ -486,6 +486,25 @@ export class PiBackend implements AgentBackend {
     await this.sendRpc('abort');
   }
 
+  public async deleteSession(sessionId: string): Promise<void> {
+    const sessionFile = this.sessionFiles.get(sessionId);
+    this.sessionFiles.delete(sessionId);
+    if (this.activeSessionId === sessionId) {
+      this.activeSessionId = null;
+    }
+    if (!sessionFile) {
+      return;
+    }
+    try {
+      await fs.unlink(sessionFile);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code !== 'ENOENT') {
+        throw err;
+      }
+    }
+  }
+
   public dispose(): void {
     this.setState('disconnected');
     this.cleanupProcess();

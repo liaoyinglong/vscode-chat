@@ -15,6 +15,30 @@ export class SessionStore {
   private sessions: PersistedSession[] = [];
   private activeSessionId: string | null = null;
   private readonly loadedSessions = new Set<string>();
+  private readonly hiddenSessionIds = new Set<string>();
+
+  constructor(initialHiddenIds?: string[]) {
+    if (initialHiddenIds) {
+      for (const id of initialHiddenIds) {
+        if (id) {
+          this.hiddenSessionIds.add(id);
+        }
+      }
+    }
+  }
+
+  public getHiddenSessionIds(): string[] {
+    return Array.from(this.hiddenSessionIds);
+  }
+
+  public removeSession(sessionId: string): void {
+    this.hiddenSessionIds.add(sessionId);
+    this.sessions = this.sessions.filter((s) => s.id !== sessionId);
+    this.loadedSessions.delete(sessionId);
+    if (this.activeSessionId === sessionId) {
+      this.activeSessionId = null;
+    }
+  }
 
   public getActiveSessionId(): string | null {
     return this.activeSessionId;
@@ -43,6 +67,9 @@ export class SessionStore {
     const seen = new Set<string>();
 
     for (const item of acpSessions.slice(0, MAX_SESSIONS)) {
+      if (this.hiddenSessionIds.has(item.sessionId)) {
+        continue;
+      }
       const prev = existingById.get(item.sessionId);
       next.push({
         id: item.sessionId,

@@ -53,5 +53,6 @@ export interface AgentBackend {
   setConfigOption(sessionId: string, configId: string, value: string): Promise<void>;
   sendPrompt(sessionId: string, prompt: string | ContentBlock[]): Promise<void>;
   cancelTurn(sessionId: string): Promise<void>;
+  deleteSession?(sessionId: string): Promise<void>;
   dispose(): void;
 }
