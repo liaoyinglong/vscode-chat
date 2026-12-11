@@ -2,8 +2,95 @@ import * as stylex from '@stylexjs/stylex';
 import { createSignal, For, Show } from 'solid-js';
 import type { ToolCallItem } from '../types';
 import { postToExtension } from '../vscodeApi';
+import { ChevronDownIcon } from './Icons';
 
 const styles = stylex.create({
+  group: {
+    borderRadius: '10px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 14%, transparent)',
+    backgroundColor: 'rgba(128, 128, 128, 0.04)',
+    overflow: 'hidden',
+    fontSize: '12px',
+  },
+  groupToggle: {
+    width: '100%',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '8px',
+    padding: '6px 10px',
+    borderWidth: 0,
+    borderStyle: 'none',
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 6%, transparent)',
+    },
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    fontSize: '12px',
+    cursor: 'pointer',
+    textAlign: 'left',
+    transition: 'background-color 120ms ease',
+  },
+  groupLeft: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '7px',
+    minWidth: 0,
+    flex: 1,
+  },
+  groupDot: {
+    width: '6px',
+    height: '6px',
+    borderRadius: '999px',
+    flexShrink: 0,
+    backgroundColor: 'var(--vscode-descriptionForeground, #71717a)',
+  },
+  dotDone: {
+    backgroundColor: 'var(--vscode-testing-iconPassed, #10b981)',
+  },
+  dotRunning: {
+    backgroundColor: 'var(--vscode-textLink-foreground, #3b82f6)',
+  },
+  dotFailed: {
+    backgroundColor: 'var(--vscode-errorForeground, #ef4444)',
+  },
+  groupTitle: {
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    fontWeight: 500,
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+  },
+  groupMeta: {
+    fontSize: '11px',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    whiteSpace: 'nowrap',
+    flexShrink: 0,
+  },
+  groupRight: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '4px',
+    fontSize: '11px',
+    flexShrink: 0,
+  },
+  chevron: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    transition: 'transform 140ms ease',
+  },
+  chevronOpen: {
+    transform: 'rotate(180deg)',
+  },
+  groupList: {
+    borderTopWidth: '1px',
+    borderTopStyle: 'solid',
+    borderTopColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent)',
+    display: 'flex',
+    flexDirection: 'column',
+  },
   card: {
     borderRadius: '10px',
     borderWidth: '1px',
@@ -13,12 +100,23 @@ const styles = stylex.create({
     overflow: 'hidden',
     fontSize: '12px',
   },
+  cardEmbedded: {
+    borderRadius: 0,
+    borderWidth: 0,
+    borderStyle: 'none',
+    backgroundColor: 'transparent',
+  },
+  cardDivider: {
+    borderTopWidth: '1px',
+    borderTopStyle: 'solid',
+    borderTopColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 10%, transparent)',
+  },
   header: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: '8px',
-    padding: '7px 10px',
+    padding: '6px 10px',
     cursor: 'pointer',
   },
   left: {
@@ -34,7 +132,7 @@ const styles = stylex.create({
     borderRadius: '999px',
     borderWidth: '1px',
     borderStyle: 'solid',
-    borderColor: 'var(--vscode-panel-border, rgba(128, 128, 128, 0.22))',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 16%, transparent)',
     color: 'var(--vscode-descriptionForeground, #71717a)',
     flexShrink: 0,
   },
@@ -78,7 +176,7 @@ const styles = stylex.create({
   body: {
     borderTopWidth: '1px',
     borderTopStyle: 'solid',
-    borderTopColor: 'var(--vscode-panel-border, rgba(128, 128, 128, 0.16))',
+    borderTopColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent)',
     padding: '8px 10px',
     display: 'flex',
     flexDirection: 'column',
@@ -123,7 +221,11 @@ function formatJson(value: unknown): string {
   }
 }
 
-export function ToolCallCard(props: { item: ToolCallItem }) {
+export function ToolCallCard(props: {
+  item: ToolCallItem;
+  embedded?: boolean;
+  showDivider?: boolean;
+}) {
   const [expanded, setExpanded] = createSignal(false);
 
   const statusStyle = () => {
@@ -141,7 +243,13 @@ export function ToolCallCard(props: { item: ToolCallItem }) {
   };
 
   return (
-    <div {...stylex.props(styles.card)}>
+    <div
+      {...stylex.props(
+        styles.card,
+        props.embedded && styles.cardEmbedded,
+        props.showDivider && styles.cardDivider
+      )}
+    >
       <div
         {...stylex.props(styles.header)}
         onClick={() => setExpanded((prev) => !prev)}
@@ -210,6 +318,82 @@ export function ToolCallCard(props: { item: ToolCallItem }) {
           <Show when={props.item.rawOutput !== undefined}>
             <pre {...stylex.props(styles.pre)}>{formatJson(props.item.rawOutput)}</pre>
           </Show>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+export function ToolCallGroup(props: { items: ToolCallItem[]; isStreaming?: boolean }) {
+  const [open, setOpen] = createSignal(false);
+
+  const runningItem = () =>
+    props.items.find((item) => item.status === 'in_progress' || item.status === 'pending');
+
+  const failedCount = () => props.items.filter((item) => item.status === 'failed').length;
+  const completedCount = () => props.items.filter((item) => item.status === 'completed').length;
+  const diffCount = () => props.items.filter((item) => Boolean(item.diff)).length;
+
+  const dotStyle = () => {
+    if (runningItem()) return styles.dotRunning;
+    if (failedCount() > 0) return styles.dotFailed;
+    if (completedCount() > 0) return styles.dotDone;
+    return undefined;
+  };
+
+  const summaryTitle = () => {
+    const active = runningItem();
+    if (active) {
+      return `Running ${active.title}`;
+    }
+    const count = props.items.length;
+    return `Used ${count} ${count === 1 ? 'tool' : 'tools'}`;
+  };
+
+  const summaryMeta = () => {
+    const parts: string[] = [];
+    if (runningItem()) {
+      parts.push(`${completedCount()}/${props.items.length}`);
+    }
+    if (failedCount() > 0) {
+      parts.push(`${failedCount()} failed`);
+    }
+    if (diffCount() > 0) {
+      parts.push(`${diffCount()} ${diffCount() === 1 ? 'diff' : 'diffs'}`);
+    }
+    return parts.join(' · ');
+  };
+
+  return (
+    <div {...stylex.props(styles.group)}>
+      <button
+        type="button"
+        aria-expanded={open()}
+        {...stylex.props(styles.groupToggle)}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <div {...stylex.props(styles.groupLeft)}>
+          <span {...stylex.props(styles.groupDot, dotStyle())} />
+          <span {...stylex.props(styles.groupTitle)}>{summaryTitle()}</span>
+          <Show when={summaryMeta()}>
+            <span {...stylex.props(styles.groupMeta)}>{summaryMeta()}</span>
+          </Show>
+        </div>
+        <span {...stylex.props(styles.groupRight)}>
+          <span>{open() ? 'Hide' : 'Show'}</span>
+          <span {...stylex.props(styles.chevron, open() && styles.chevronOpen)}>
+            <ChevronDownIcon size={12} />
+          </span>
+        </span>
+      </button>
+
+      <Show when={open()}>
+        <div {...stylex.props(styles.groupList)}>
+          <For each={props.items}>
+            {(toolCall, idx) => (
+              <ToolCallCard item={toolCall} embedded showDivider={idx() > 0} />
+            )}
+          </For>
         </div>
       </Show>
     </div>

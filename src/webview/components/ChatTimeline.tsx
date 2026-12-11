@@ -3,7 +3,7 @@ import { createEffect, createSignal, For, Show } from 'solid-js';
 import type { ChatTurn } from '../types';
 import { ImagePreviewModal, type PreviewImageItem } from './ImagePreviewModal';
 import { MarkdownRenderer } from './MarkdownRenderer';
-import { ToolCallCard } from './ToolCallCard';
+import { ToolCallGroup } from './ToolCallCard';
 
 const styles = stylex.create({
   scroller: {
@@ -150,9 +150,7 @@ function AssistantTurnView(props: { turn: ChatTurn }) {
       </Show>
 
       <Show when={props.turn.toolCalls && props.turn.toolCalls.length > 0}>
-        <For each={props.turn.toolCalls}>
-          {(toolCall) => <ToolCallCard item={toolCall} />}
-        </For>
+        <ToolCallGroup items={props.turn.toolCalls!} isStreaming={props.turn.isStreaming} />
       </Show>
 
       <Show when={props.turn.text.length > 0}>

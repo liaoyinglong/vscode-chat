@@ -197,12 +197,30 @@ const styles = stylex.create({
     paddingTop: '2px',
   },
   footerLeft: {
-    position: 'relative',
     display: 'flex',
     alignItems: 'center',
-    gap: '6px',
+    gap: '2px',
     minWidth: 0,
     flex: 1,
+  },
+  pickerWrap: {
+    position: 'relative',
+    display: 'inline-flex',
+    alignItems: 'center',
+    minWidth: 0,
+  },
+  effortPickerWrap: {
+    position: 'relative',
+    display: 'inline-flex',
+    alignItems: 'center',
+    flexShrink: 0,
+  },
+  footerDivider: {
+    width: '1px',
+    height: '12px',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 16%, transparent)',
+    margin: '0 2px',
+    flexShrink: 0,
   },
   footerRight: {
     display: 'flex',
@@ -215,16 +233,17 @@ const styles = stylex.create({
     alignItems: 'center',
     gap: '5px',
     maxWidth: '100%',
-    padding: '4px 8px',
-    borderRadius: '8px',
+    height: '26px',
+    padding: '0 8px',
+    borderRadius: '7px',
     borderWidth: 0,
     borderStyle: 'none',
     backgroundColor: {
       default: 'transparent',
-      ':hover': 'rgba(128, 128, 128, 0.12)',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 9%, transparent)',
     },
     color: {
-      default: 'var(--vscode-descriptionForeground, #71717a)',
+      default: 'var(--vscode-foreground, #e4e4e7)',
       ':hover': 'var(--vscode-foreground, #e4e4e7)',
     },
     fontSize: '12px',
@@ -235,9 +254,38 @@ const styles = stylex.create({
     overflow: 'hidden',
     textOverflow: 'ellipsis',
   },
-  modelBtnOpen: {
-    backgroundColor: 'rgba(128, 128, 128, 0.14)',
+  effortBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '4px',
+    height: '26px',
+    padding: '0 7px',
+    borderRadius: '7px',
+    borderWidth: 0,
+    borderStyle: 'none',
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 9%, transparent)',
+    },
+    color: {
+      default: 'var(--vscode-descriptionForeground, #71717a)',
+      ':hover': 'var(--vscode-foreground, #e4e4e7)',
+    },
+    fontSize: '12px',
+    fontWeight: 500,
+    cursor: 'pointer',
+    transition: 'background-color 120ms ease, color 120ms ease',
+    whiteSpace: 'nowrap',
+    flexShrink: 0,
+  },
+  pickerBtnOpen: {
+    backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent)',
     color: 'var(--vscode-foreground, #e4e4e7)',
+  },
+  modelNameText: {
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
   },
   sparkIcon: {
     color: 'var(--vscode-textLink-foreground, #3b82f6)',
@@ -245,17 +293,13 @@ const styles = stylex.create({
     alignItems: 'center',
     flexShrink: 0,
   },
-  effortMuted: {
-    opacity: 0.78,
-    fontWeight: 400,
-  },
   modelMenu: {
     position: 'absolute',
     bottom: 'calc(100% + 8px)',
     left: 0,
-    minWidth: '230px',
-    maxWidth: '300px',
-    maxHeight: '280px',
+    minWidth: '220px',
+    maxWidth: '280px',
+    maxHeight: '260px',
     overflowY: 'auto',
     borderRadius: '10px',
     borderWidth: '1px',
@@ -263,11 +307,29 @@ const styles = stylex.create({
     borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 16%, transparent)',
     backgroundColor: 'var(--vscode-editorWidget-background, var(--vscode-editor-background, #1e1e22))',
     boxShadow: '0 10px 28px rgba(0, 0, 0, 0.22)',
-    padding: '6px',
+    padding: '5px',
     zIndex: 40,
     display: 'flex',
     flexDirection: 'column',
-    gap: '4px',
+    gap: '2px',
+  },
+  effortMenu: {
+    position: 'absolute',
+    bottom: 'calc(100% + 8px)',
+    left: 0,
+    minWidth: '148px',
+    maxWidth: '200px',
+    borderRadius: '10px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 16%, transparent)',
+    backgroundColor: 'var(--vscode-editorWidget-background, var(--vscode-editor-background, #1e1e22))',
+    boxShadow: '0 10px 28px rgba(0, 0, 0, 0.22)',
+    padding: '5px',
+    zIndex: 40,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '2px',
   },
   menuSectionLabel: {
     fontSize: '11px',
@@ -432,21 +494,21 @@ export function Composer(props: {
   const [includeSelection, setIncludeSelection] = createSignal(true);
   const [mentionMatch, setMentionMatch] = createSignal<MentionMatch | null>(null);
   const [selectedIndex, setSelectedIndex] = createSignal(0);
-  const [modelMenuOpen, setModelMenuOpen] = createSignal(false);
+  const [openMenu, setOpenMenu] = createSignal<'model' | 'effort' | null>(null);
   const [focused, setFocused] = createSignal(false);
 
   let textareaRef: HTMLTextAreaElement | undefined;
-  let modelMenuWrapRef: HTMLDivElement | undefined;
+  let pickerGroupRef: HTMLDivElement | undefined;
 
   onMount(() => {
     const onPointerDown = (e: PointerEvent) => {
-      if (modelMenuOpen() && modelMenuWrapRef && !modelMenuWrapRef.contains(e.target as Node)) {
-        setModelMenuOpen(false);
+      if (openMenu() && pickerGroupRef && !pickerGroupRef.contains(e.target as Node)) {
+        setOpenMenu(null);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && modelMenuOpen()) {
-        setModelMenuOpen(false);
+      if (e.key === 'Escape' && openMenu()) {
+        setOpenMenu(null);
       }
     };
     document.addEventListener('pointerdown', onPointerDown);
@@ -590,16 +652,28 @@ export function Composer(props: {
   const showMentionPopup = () =>
     Boolean(mentionMatch()) && props.workspaceFiles.length > 0;
 
-  const modelLabel = () => props.sessionConfig?.modelName ?? 'Gemini 4 Hydrogen';
+  const modelLabel = () => props.sessionConfig?.modelName ?? 'Default model';
   const effortLabel = () => {
-    const raw = props.sessionConfig?.effortLabel ?? props.sessionConfig?.effortId ?? 'med';
+    const raw = props.sessionConfig?.effortLabel ?? props.sessionConfig?.effortId;
+    if (!raw) {
+      return 'Default';
+    }
     return raw.toLowerCase() === 'medium' ? 'med' : raw;
   };
-  const hasConfigMenu = () =>
+  const hasModels = () =>
+    Boolean(props.sessionConfig?.availableModels && props.sessionConfig.availableModels.length > 0);
+  const hasEfforts = () =>
     Boolean(
-      (props.sessionConfig?.availableModels && props.sessionConfig.availableModels.length > 0) ||
-        (props.sessionConfig?.availableEfforts && props.sessionConfig.availableEfforts.length > 0)
+      props.sessionConfig?.availableEfforts && props.sessionConfig.availableEfforts.length > 0
     );
+
+  const toggleMenu = (target: 'model' | 'effort') => {
+    const next = openMenu() === target ? null : target;
+    setOpenMenu(next);
+    if (next && !hasModels() && !hasEfforts() && props.connectionState !== 'connecting') {
+      props.onBootstrapConfig();
+    }
+  };
 
   return (
     <div {...stylex.props(styles.wrapper, props.isHero && styles.wrapperHero)}>
@@ -799,56 +873,44 @@ export function Composer(props: {
           />
 
           <div {...stylex.props(styles.footer)}>
-            <div ref={modelMenuWrapRef} {...stylex.props(styles.footerLeft)}>
-              <button
-                type="button"
-                aria-haspopup="menu"
-                aria-expanded={modelMenuOpen()}
-                {...stylex.props(styles.modelBtn, modelMenuOpen() && styles.modelBtnOpen)}
-                title="Switch model or reasoning effort"
-                onClick={() => {
-                  const nextOpen = !modelMenuOpen();
-                  setModelMenuOpen(nextOpen);
-                  if (nextOpen && !hasConfigMenu() && props.connectionState !== 'connecting') {
-                    props.onBootstrapConfig();
-                  }
-                }}
-              >
-                <span {...stylex.props(styles.sparkIcon)}>
-                  <SparkleIcon size={12} />
-                </span>
-                <span>{modelLabel()}</span>
-                <span {...stylex.props(styles.effortMuted)}>· {effortLabel()}</span>
-                <ChevronDownIcon size={12} />
-              </button>
+            <div ref={pickerGroupRef} {...stylex.props(styles.footerLeft)}>
+              <div {...stylex.props(styles.pickerWrap)}>
+                <button
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={openMenu() === 'model'}
+                  {...stylex.props(styles.modelBtn, openMenu() === 'model' && styles.pickerBtnOpen)}
+                  title="Switch model"
+                  onClick={() => toggleMenu('model')}
+                >
+                  <span {...stylex.props(styles.sparkIcon)}>
+                    <SparkleIcon size={12} />
+                  </span>
+                  <span {...stylex.props(styles.modelNameText)}>{modelLabel()}</span>
+                  <ChevronDownIcon size={11} />
+                </button>
 
-              <Show when={modelMenuOpen()}>
-                <div role="menu" {...stylex.props(styles.modelMenu)}>
-                  <Show
-                    when={hasConfigMenu()}
-                    fallback={
-                      <div {...stylex.props(styles.menuStatus)}>
-                        <span>
-                          {props.connectionState === 'error'
-                            ? props.connectionError ?? 'Failed to load models'
-                            : 'Loading models & effort…'}
-                        </span>
-                        <Show when={props.connectionState === 'error'}>
-                          <button
-                            type="button"
-                            {...stylex.props(styles.menuRetryBtn)}
-                            onClick={() => props.onBootstrapConfig()}
-                          >
-                            Retry
-                          </button>
-                        </Show>
-                      </div>
-                    }
-                  >
+                <Show when={openMenu() === 'model'}>
+                  <div role="menu" aria-label="Model" {...stylex.props(styles.modelMenu)}>
                     <Show
-                      when={
-                        props.sessionConfig?.availableModels &&
-                        props.sessionConfig.availableModels.length > 0
+                      when={hasModels()}
+                      fallback={
+                        <div {...stylex.props(styles.menuStatus)}>
+                          <span>
+                            {props.connectionState === 'error'
+                              ? props.connectionError ?? 'Failed to load models'
+                              : 'Loading models…'}
+                          </span>
+                          <Show when={props.connectionState === 'error'}>
+                            <button
+                              type="button"
+                              {...stylex.props(styles.menuRetryBtn)}
+                              onClick={() => props.onBootstrapConfig()}
+                            >
+                              Retry
+                            </button>
+                          </Show>
+                        </div>
                       }
                     >
                       <div {...stylex.props(styles.menuSectionLabel)}>Model</div>
@@ -867,7 +929,7 @@ export function Composer(props: {
                               onClick={() => {
                                 const cfgId = props.sessionConfig?.modelConfigId ?? 'model';
                                 props.onSetConfigOption(cfgId, m.value);
-                                setModelMenuOpen(false);
+                                setOpenMenu(null);
                               }}
                             >
                               <span>{m.name}</span>
@@ -879,44 +941,83 @@ export function Composer(props: {
                         }}
                       </For>
                     </Show>
+                  </div>
+                </Show>
+              </div>
 
+              <span {...stylex.props(styles.footerDivider)} />
+
+              <div {...stylex.props(styles.effortPickerWrap)}>
+                <button
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={openMenu() === 'effort'}
+                  {...stylex.props(
+                    styles.effortBtn,
+                    openMenu() === 'effort' && styles.pickerBtnOpen
+                  )}
+                  title="Switch reasoning effort"
+                  onClick={() => toggleMenu('effort')}
+                >
+                  <span>{effortLabel()}</span>
+                  <ChevronDownIcon size={11} />
+                </button>
+
+                <Show when={openMenu() === 'effort'}>
+                  <div role="menu" aria-label="Reasoning effort" {...stylex.props(styles.effortMenu)}>
                     <Show
-                      when={
-                        props.sessionConfig?.availableEfforts &&
-                        props.sessionConfig.availableEfforts.length > 0
+                      when={hasEfforts()}
+                      fallback={
+                        <div {...stylex.props(styles.menuStatus)}>
+                          <span>
+                            {props.connectionState === 'error'
+                              ? props.connectionError ?? 'Failed to load options'
+                              : 'Loading effort…'}
+                          </span>
+                          <Show when={props.connectionState === 'error'}>
+                            <button
+                              type="button"
+                              {...stylex.props(styles.menuRetryBtn)}
+                              onClick={() => props.onBootstrapConfig()}
+                            >
+                              Retry
+                            </button>
+                          </Show>
+                        </div>
                       }
                     >
                       <div {...stylex.props(styles.menuSectionLabel)}>Reasoning</div>
-                      <div {...stylex.props(styles.effortPills)}>
-                        <For each={props.sessionConfig!.availableEfforts}>
-                          {(eff) => {
-                            const isSelected = () => eff.value === props.sessionConfig?.effortId;
-                            return (
-                              <button
-                                type="button"
-                                role="menuitemradio"
-                                aria-checked={isSelected()}
-                                {...stylex.props(
-                                  styles.effortPill,
-                                  isSelected() && styles.effortPillActive
-                                )}
-                                onClick={() => {
-                                  const cfgId =
-                                    props.sessionConfig?.effortConfigId ?? 'thought_level';
-                                  props.onSetConfigOption(cfgId, eff.value);
-                                  setModelMenuOpen(false);
-                                }}
-                              >
-                                {eff.name}
-                              </button>
-                            );
-                          }}
-                        </For>
-                      </div>
+                      <For each={props.sessionConfig!.availableEfforts}>
+                        {(eff) => {
+                          const isSelected = () => eff.value === props.sessionConfig?.effortId;
+                          return (
+                            <button
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={isSelected()}
+                              {...stylex.props(
+                                styles.menuItem,
+                                isSelected() && styles.menuItemSelected
+                              )}
+                              onClick={() => {
+                                const cfgId =
+                                  props.sessionConfig?.effortConfigId ?? 'thought_level';
+                                props.onSetConfigOption(cfgId, eff.value);
+                                setOpenMenu(null);
+                              }}
+                            >
+                              <span>{eff.name}</span>
+                              <Show when={isSelected()}>
+                                <CheckIcon size={12} />
+                              </Show>
+                            </button>
+                          );
+                        }}
+                      </For>
                     </Show>
-                  </Show>
-                </div>
-              </Show>
+                  </div>
+                </Show>
+              </div>
             </div>
 
             <div {...stylex.props(styles.footerRight)}>
