@@ -1,7 +1,8 @@
 import * as stylex from '@stylexjs/stylex';
-import { createEffect, createSignal, For, Show } from 'solid-js';
+import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
 import type { SectionDisplayMode } from '../../shared/protocol';
 import type { ChatTurn } from '../types';
+import { CheckIcon, CopyIcon } from './Icons';
 import { ImagePreviewModal, type PreviewImageItem } from './ImagePreviewModal';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ToolCallGroup } from './ToolCallCard';
@@ -24,7 +25,9 @@ const styles = stylex.create({
   },
   userRow: {
     display: 'flex',
-    justifyContent: 'flex-end',
+    flexDirection: 'column',
+    alignItems: 'flex-end',
+    gap: '4px',
   },
   userBubble: {
     maxWidth: '86%',
@@ -127,7 +130,175 @@ const styles = stylex.create({
     color: 'var(--vscode-errorForeground, #ef4444)',
     fontSize: '12px',
   },
+  turnMeta: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    fontSize: '11px',
+    lineHeight: 1.3,
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    fontVariantNumeric: 'tabular-nums',
+    userSelect: 'none',
+  },
+  turnMetaRight: {
+    justifyContent: 'flex-end',
+    paddingRight: '2px',
+  },
+  turnTime: {
+    opacity: 0.78,
+  },
+  turnDuration: {
+    opacity: 0.78,
+  },
+  copyBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '3px',
+    height: '20px',
+    padding: '0 5px',
+    borderRadius: '5px',
+    borderWidth: 0,
+    borderStyle: 'none',
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 10%, transparent)',
+    },
+    color: {
+      default: 'var(--vscode-descriptionForeground, #71717a)',
+      ':hover': 'var(--vscode-foreground, #e4e4e7)',
+    },
+    fontSize: '11px',
+    cursor: 'pointer',
+    transition: 'background-color 120ms ease, color 120ms ease',
+  },
+  copyBtnCopied: {
+    color: 'var(--vscode-testing-iconPassed, #10b981)',
+  },
 });
+
+function formatTurnTime(ts: number): string {
+  if (!Number.isFinite(ts) || ts <= 0) {
+    return '';
+  }
+  const d = new Date(ts);
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (sameDay) {
+    return time;
+  }
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${time}`;
+}
+
+async function copyToClipboard(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below.
+    }
+  }
+  try {
+    const el = document.createElement('textarea');
+    el.value = text;
+    el.setAttribute('readonly', '');
+    el.style.position = 'fixed';
+    el.style.opacity = '0';
+    document.body.appendChild(el);
+    el.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(el);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function formatTurnDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) {
+    return '';
+  }
+  if (ms < 60_000) {
+    return `${(ms / 1000).toFixed(1)}s`;
+  }
+  const totalSec = Math.floor(ms / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}m ${secs}s`;
+}
+
+function TurnMetaBar(props: {
+  createdAt: number;
+  durationMs?: number;
+  copyText?: string;
+  alignRight?: boolean;
+}) {
+  const [copied, setCopied] = createSignal(false);
+  let resetTimer: ReturnType<typeof setTimeout> | undefined;
+
+  onCleanup(() => {
+    if (resetTimer) {
+      clearTimeout(resetTimer);
+    }
+  });
+
+  const handleCopy = async () => {
+    const text = props.copyText ?? '';
+    if (!text) {
+      return;
+    }
+    const ok = await copyToClipboard(text);
+    if (!ok) {
+      return;
+    }
+    setCopied(true);
+    if (resetTimer) {
+      clearTimeout(resetTimer);
+    }
+    resetTimer = setTimeout(() => setCopied(false), 1500);
+  };
+
+  const formattedTime = () => formatTurnTime(props.createdAt);
+  const formattedDuration = () =>
+    props.durationMs !== undefined ? formatTurnDuration(props.durationMs) : '';
+
+  return (
+    <div {...stylex.props(styles.turnMeta, props.alignRight && styles.turnMetaRight)}>
+      <Show when={formattedTime()}>
+        <time
+          {...stylex.props(styles.turnTime)}
+          title={new Date(props.createdAt).toLocaleString()}
+        >
+          {formattedTime()}
+        </time>
+      </Show>
+      <Show when={formattedDuration()}>
+        <span {...stylex.props(styles.turnDuration)} title="Turn duration">
+          · {formattedDuration()}
+        </span>
+      </Show>
+      <Show when={props.copyText && props.copyText.length > 0}>
+        <button
+          type="button"
+          title={copied() ? 'Copied' : 'Copy message'}
+          aria-label={copied() ? 'Copied' : 'Copy message'}
+          {...stylex.props(styles.copyBtn, copied() && styles.copyBtnCopied)}
+          onClick={() => void handleCopy()}
+        >
+          <Show when={copied()} fallback={<CopyIcon size={11} />}>
+            <CheckIcon size={11} />
+          </Show>
+          <span>{copied() ? 'Copied' : 'Copy'}</span>
+        </button>
+      </Show>
+    </div>
+  );
+}
 
 function AssistantTurnView(props: {
   turn: ChatTurn;
@@ -135,6 +306,16 @@ function AssistantTurnView(props: {
   thoughtDefaultState: SectionDisplayMode;
 }) {
   const [thoughtOpen, setThoughtOpen] = createSignal(props.thoughtDefaultState === 'expanded');
+  const [nowMs, setNowMs] = createSignal(Date.now());
+
+  createEffect(() => {
+    if (!props.turn.isStreaming) {
+      return;
+    }
+    setNowMs(Date.now());
+    const timer = setInterval(() => setNowMs(Date.now()), 200);
+    onCleanup(() => clearInterval(timer));
+  });
 
   createEffect(() => {
     if (props.thoughtDefaultState === 'expanded') {
@@ -143,6 +324,12 @@ function AssistantTurnView(props: {
       setThoughtOpen(false);
     }
   });
+
+  const liveElapsedText = () => formatTurnDuration(Math.max(0, nowMs() - props.turn.createdAt));
+  const completedDurationMs = () =>
+    props.turn.completedAt !== undefined && props.turn.completedAt >= props.turn.createdAt
+      ? props.turn.completedAt - props.turn.createdAt
+      : undefined;
 
   return (
     <div {...stylex.props(styles.assistantRow)}>
@@ -190,8 +377,23 @@ function AssistantTurnView(props: {
         <div {...stylex.props(styles.errorBanner)}>{props.turn.error}</div>
       </Show>
 
-      <Show when={props.turn.isStreaming && props.turn.text.length === 0}>
-        <div {...stylex.props(styles.streamingBadge)}>Thinking...</div>
+      <Show when={props.turn.isStreaming}>
+        <div {...stylex.props(styles.turnMeta)}>
+          <Show when={props.turn.text.length === 0}>
+            <span {...stylex.props(styles.streamingBadge)}>Thinking...</span>
+          </Show>
+          <span {...stylex.props(styles.turnDuration)} title="Elapsed time">
+            {liveElapsedText()}
+          </span>
+        </div>
+      </Show>
+
+      <Show when={!props.turn.isStreaming}>
+        <TurnMetaBar
+          createdAt={props.turn.completedAt ?? props.turn.createdAt}
+          durationMs={completedDurationMs()}
+          copyText={props.turn.text || props.turn.error || ''}
+        />
       </Show>
     </div>
   );
@@ -268,6 +470,7 @@ export function ChatTimeline(props: {
                   </Show>
                   <div>{turn.text}</div>
                 </div>
+                <TurnMetaBar createdAt={turn.createdAt} copyText={turn.text} alignRight />
               </div>
             </Show>
           )}

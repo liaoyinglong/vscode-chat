@@ -42,6 +42,7 @@ export interface PersistedTurn {
   stopReason?: string;
   error?: string;
   createdAt: number;
+  completedAt?: number;
 }
 
 export interface PersistedSession {

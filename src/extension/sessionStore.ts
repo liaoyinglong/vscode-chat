@@ -161,6 +161,7 @@ export class SessionStore {
     if (last && last.role === 'assistant') {
       last.isStreaming = false;
       last.stopReason = stopReason;
+      last.completedAt = Date.now();
     }
     session.updatedAt = Date.now();
   }
@@ -178,6 +179,7 @@ export class SessionStore {
     if (last && last.role === 'assistant' && last.isStreaming) {
       last.isStreaming = false;
       last.error = message;
+      last.completedAt = Date.now();
     } else {
       session.turns.push({
         id: `err-${Date.now()}`,

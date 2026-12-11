@@ -302,6 +302,7 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
             if (last && last.role === 'assistant') {
               last.isStreaming = false;
               last.stopReason = message.payload.stopReason;
+              last.completedAt = Date.now();
             }
             session.updatedAt = Date.now();
           }
@@ -315,6 +316,7 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
             if (last && last.role === 'assistant' && last.isStreaming) {
               last.isStreaming = false;
               last.error = message.payload.message;
+              last.completedAt = Date.now();
             } else {
               session.turns.push({
                 id: `err-${Date.now()}`,

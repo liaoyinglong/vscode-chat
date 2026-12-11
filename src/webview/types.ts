@@ -42,6 +42,7 @@ export interface ChatTurn {
   stopReason?: string;
   error?: string;
   createdAt: number;
+  completedAt?: number;
 }
 
 export interface ChatSessionState {
