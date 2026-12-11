@@ -230,7 +230,7 @@ export function App() {
       connectionState={chatState.connectionState}
       connectionError={chatState.connectionError}
       sessionConfig={chatState.sessionConfig}
-      defaultModel={chatState.agentId === 'agy' ? chatState.settings.defaultModel : ''}
+      defaultModel={chatState.settings.defaultModel}
       defaultEffort={chatState.settings.defaultEffort}
       contextUsage={chatState.contextUsage}
       quota={chatState.agentId === 'agy' ? chatState.quota : null}

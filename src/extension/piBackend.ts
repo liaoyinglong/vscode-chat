@@ -395,6 +395,7 @@ export class PiBackend implements AgentBackend {
       await this.sendRpc('switch_session', { sessionPath: sessionFile });
     }
     await this.refreshConfigFromPi();
+    await this.applyPreferredConfig();
     const res = await this.sendRpc('get_messages');
     const rawMessages = Array.isArray(res.messages) ? res.messages : [];
     return this.convertPiMessagesToTurns(sessionId, rawMessages as Array<Record<string, unknown>>);
@@ -404,13 +405,7 @@ export class PiBackend implements AgentBackend {
     await this.ensureConnected();
     await this.sendRpc('new_session');
     await this.refreshConfigFromPi();
-    if (this.configuredDefaults.defaultEffort && this.configuredDefaults.defaultEffort !== this.currentThinkingLevel) {
-      try {
-        await this.setConfigOption(this.activeSessionId ?? '', 'thought_level', this.configuredDefaults.defaultEffort);
-      } catch {
-        // Ignore unsupported level on current pi model.
-      }
-    }
+    await this.applyPreferredConfig();
     const sid = this.activeSessionId ?? `pi-${Date.now()}`;
     this.activeSessionId = sid;
     this.events$.next({
@@ -418,6 +413,41 @@ export class PiBackend implements AgentBackend {
       payload: { sessionId: sid },
     });
     return sid;
+  }
+
+  private async applyPreferredConfig(): Promise<void> {
+    const currentModelKey = this.currentModel
+      ? `${this.currentModel.provider}/${this.currentModel.id}`
+      : undefined;
+    if (
+      this.configuredDefaults.defaultModel &&
+      this.configuredDefaults.defaultModel !== currentModelKey &&
+      this.configuredDefaults.defaultModel !== this.currentModel?.id
+    ) {
+      try {
+        await this.setConfigOption(
+          this.activeSessionId ?? '',
+          'model',
+          this.configuredDefaults.defaultModel
+        );
+      } catch {
+        // Ignore unavailable model on current pi backend.
+      }
+    }
+    if (
+      this.configuredDefaults.defaultEffort &&
+      this.configuredDefaults.defaultEffort !== this.currentThinkingLevel
+    ) {
+      try {
+        await this.setConfigOption(
+          this.activeSessionId ?? '',
+          'thought_level',
+          this.configuredDefaults.defaultEffort
+        );
+      } catch {
+        // Ignore unsupported level on current pi model.
+      }
+    }
   }
 
   public async setConfigOption(sessionId: string, configId: string, value: string): Promise<void> {

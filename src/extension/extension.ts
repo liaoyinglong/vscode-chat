@@ -90,6 +90,39 @@ export function activate(context: vscode.ExtensionContext): void {
   const diffProvider = registerDiffProvider(context);
   let currentSettings = readChatSettings();
 
+  interface LastUsedAgentConfig {
+    model?: string;
+    effort?: string;
+  }
+
+  const lastUsedConfigKey = (agentId: AgentId) => `vscodeChat.lastUsedConfig.${agentId}`;
+  const lastUsedConfigs: Record<AgentId, LastUsedAgentConfig> = {
+    agy: context.globalState.get<LastUsedAgentConfig>(lastUsedConfigKey('agy'), {}),
+    pi: context.globalState.get<LastUsedAgentConfig>(lastUsedConfigKey('pi'), {}),
+  };
+
+  const resolveEffectiveDefaults = (
+    agentId: AgentId
+  ): { defaultModel?: string; defaultEffort?: string } => {
+    const saved = lastUsedConfigs[agentId];
+    return {
+      defaultModel:
+        saved.model?.trim() ||
+        (agentId === 'agy' ? currentSettings.defaultModel : '') ||
+        undefined,
+      defaultEffort: saved.effort?.trim() || currentSettings.defaultEffort || undefined,
+    };
+  };
+
+  const getEffectiveSettingsForAgent = (agentId: AgentId): ChatUiSettings => {
+    const eff = resolveEffectiveDefaults(agentId);
+    return {
+      ...currentSettings,
+      defaultModel: eff.defaultModel ?? '',
+      defaultEffort: eff.defaultEffort ?? '',
+    };
+  };
+
   const agyBackend = new AgyAcpClient({
     agentId: 'agy',
     cwd: workspaceCwd,
@@ -100,8 +133,8 @@ export function activate(context: vscode.ExtensionContext): void {
     cwd: workspaceCwd,
     onLog: (line) => output.appendLine(line),
   });
-  agyBackend.setDefaultConfig(currentSettings);
-  piBackend.setDefaultConfig({ defaultEffort: currentSettings.defaultEffort });
+  agyBackend.setDefaultConfig(resolveEffectiveDefaults('agy'));
+  piBackend.setDefaultConfig(resolveEffectiveDefaults('pi'));
 
   const hiddenKey = (agentId: AgentId) => `vscodeChat.hiddenSessions.${agentId}`;
 
@@ -473,6 +506,10 @@ export function activate(context: vscode.ExtensionContext): void {
           const nextRuntime = runtimes[nextAgent];
           setViewActiveSession(post, nextAgent, null);
           post({
+            type: 'host/settingsUpdated',
+            payload: { settings: getEffectiveSettingsForAgent(nextAgent) },
+          });
+          post({
             type: 'host/sessionsUpdated',
             payload: { sessions: nextRuntime.store.getSessions() },
           });
@@ -579,11 +616,38 @@ export function activate(context: vscode.ExtensionContext): void {
             post,
             message.payload.sessionId
           );
-          await runtimes[activeAgent].backend.setConfigOption(
+          const backend = runtimes[activeAgent].backend;
+          await backend.setConfigOption(
             sid,
             message.payload.configId,
             message.payload.value
           );
+          const cfg = backend.getSessionConfig(sid);
+          const lowerCfgId = message.payload.configId.toLowerCase();
+          const isModel =
+            message.payload.configId === (cfg?.modelConfigId ?? 'model') ||
+            lowerCfgId === 'model';
+          const isEffort =
+            message.payload.configId === (cfg?.effortConfigId ?? 'thought_level') ||
+            lowerCfgId.includes('thought') ||
+            lowerCfgId.includes('effort') ||
+            lowerCfgId.includes('thinking');
+          if (isModel || isEffort) {
+            lastUsedConfigs[activeAgent] = {
+              ...lastUsedConfigs[activeAgent],
+              ...(isModel ? { model: message.payload.value } : {}),
+              ...(isEffort ? { effort: message.payload.value } : {}),
+            };
+            await context.globalState.update(
+              lastUsedConfigKey(activeAgent),
+              lastUsedConfigs[activeAgent]
+            );
+            backend.setDefaultConfig(resolveEffectiveDefaults(activeAgent));
+            broadcastToAgent(activeAgent, {
+              type: 'host/settingsUpdated',
+              payload: { settings: getEffectiveSettingsForAgent(activeAgent) },
+            });
+          }
           break;
         }
         case 'webview/refreshTelemetry':
@@ -682,7 +746,7 @@ export function activate(context: vscode.ExtensionContext): void {
         contextUsage: runtime.backend.getSessionUsage(activeId),
         keepaliveStatus: keepalive.getSessionStatus(activeAgent, activeId),
         slashItems: getMergedSlashItems(activeAgent),
-        settings: currentSettings,
+        settings: getEffectiveSettingsForAgent(activeAgent),
       };
     },
     onMessage: (msg: WebviewToExtensionMessage, post: WebviewSender) => {
@@ -767,8 +831,18 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('vscodeChat')) {
         currentSettings = readChatSettings();
-        agyBackend.setDefaultConfig(currentSettings);
-        piBackend.setDefaultConfig({ defaultEffort: currentSettings.defaultEffort });
+        if (e.affectsConfiguration('vscodeChat.defaultModel')) {
+          lastUsedConfigs.agy = { ...lastUsedConfigs.agy, model: undefined };
+          void context.globalState.update(lastUsedConfigKey('agy'), lastUsedConfigs.agy);
+        }
+        if (e.affectsConfiguration('vscodeChat.defaultEffort')) {
+          lastUsedConfigs.agy = { ...lastUsedConfigs.agy, effort: undefined };
+          lastUsedConfigs.pi = { ...lastUsedConfigs.pi, effort: undefined };
+          void context.globalState.update(lastUsedConfigKey('agy'), lastUsedConfigs.agy);
+          void context.globalState.update(lastUsedConfigKey('pi'), lastUsedConfigs.pi);
+        }
+        agyBackend.setDefaultConfig(resolveEffectiveDefaults('agy'));
+        piBackend.setDefaultConfig(resolveEffectiveDefaults('pi'));
         piBackend.updateCommand(currentSettings.piCommand);
         keepalive.updateConfig({
           enabledAgents: currentSettings.keepaliveAgents,
@@ -777,10 +851,12 @@ export function activate(context: vscode.ExtensionContext): void {
         });
         notifyNewlyCappedKeepalive();
         broadcastKeepaliveStatuses();
-        broadcastAll({
-          type: 'host/settingsUpdated',
-          payload: { settings: currentSettings },
-        });
+        for (const [send, view] of webviewStates.entries()) {
+          send({
+            type: 'host/settingsUpdated',
+            payload: { settings: getEffectiveSettingsForAgent(view.agentId) },
+          });
+        }
       }
     }),
     vscode.window.registerWebviewViewProvider(

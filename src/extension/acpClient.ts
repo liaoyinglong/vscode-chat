@@ -276,6 +276,7 @@ export class AgyAcpClient {
           payload: { sessionId, config },
         });
       }
+      await this.applyPreferredConfig(sessionId, config);
       return replayTurns;
     } finally {
       this.replayBuffers.delete(sessionId);
@@ -294,7 +295,7 @@ export class AgyAcpClient {
       type: 'acp/sessionCreated',
       payload: { sessionId },
     });
-    let config = this.extractConfigFromOptions(res.configOptions);
+    const config = this.extractConfigFromOptions(res.configOptions);
     if (config) {
       this.lastSessionConfig = config;
       this.sessionConfigs.set(sessionId, config);
@@ -303,7 +304,16 @@ export class AgyAcpClient {
         payload: { sessionId, config },
       });
     }
-    // Apply configured defaults first, then override with user's explicit in-session picks.
+    await this.applyPreferredConfig(sessionId, config);
+    return sessionId;
+  }
+
+  private async applyPreferredConfig(
+    sessionId: string,
+    initialConfig: SessionConfigState | null
+  ): Promise<void> {
+    let config = initialConfig;
+    // Apply configured/persisted defaults first, then override with explicit in-session picks.
     const desired = new Map<string, string>();
     if (this.configuredDefaults.defaultModel) {
       desired.set(config?.modelConfigId ?? 'model', this.configuredDefaults.defaultModel);
@@ -324,14 +334,13 @@ export class AgyAcpClient {
       if (currentVal !== value) {
         try {
           await this.setConfigOption(sessionId, configId, value);
-          config = this.lastSessionConfig;
+          config = this.sessionConfigs.get(sessionId) ?? this.lastSessionConfig;
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           this.onLog?.(`[preferredConfig] failed to apply ${configId}=${value}: ${msg}`);
         }
       }
     }
-    return sessionId;
   }
 
   public async setConfigOption(sessionId: string, configId: string, value: string): Promise<void> {
