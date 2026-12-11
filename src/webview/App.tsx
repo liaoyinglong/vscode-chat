@@ -19,6 +19,7 @@ import { onExtensionMessage, postToExtension } from './vscodeApi';
 
 const styles = stylex.create({
   shell: {
+    position: 'relative',
     display: 'flex',
     flexDirection: 'column',
     height: '100vh',
@@ -153,6 +154,7 @@ const styles = stylex.create({
 
 export function App() {
   const [historyOpen, setHistoryOpen] = createSignal(false);
+  let historyBtnRef: HTMLButtonElement | undefined;
 
   onMount(() => {
     const dispose = onExtensionMessage((message) => {
@@ -217,8 +219,11 @@ export function App() {
 
         <div {...stylex.props(styles.headerActions)}>
           <button
+            ref={historyBtnRef}
             type="button"
             title="Session history"
+            aria-haspopup="menu"
+            aria-expanded={historyOpen()}
             {...stylex.props(styles.ghostBtn, historyOpen() && styles.ghostBtnActive)}
             onClick={() => setHistoryOpen((prev) => !prev)}
           >
@@ -255,6 +260,8 @@ export function App() {
         <SessionDrawer
           sessions={orderedSessions()}
           activeSessionId={chatState.activeSessionId}
+          triggerRef={historyBtnRef}
+          onClose={() => setHistoryOpen(false)}
           onSelect={(sid) => {
             requestSwitchSession(sid);
             setHistoryOpen(false);

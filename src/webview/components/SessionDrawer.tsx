@@ -1,24 +1,31 @@
 import * as stylex from '@stylexjs/stylex';
-import { For, Show } from 'solid-js';
+import { For, onCleanup, onMount, Show } from 'solid-js';
 import type { ChatSessionState } from '../types';
 
 const styles = stylex.create({
-  drawer: {
-    borderBottomWidth: '1px',
-    borderBottomStyle: 'solid',
-    borderBottomColor: 'var(--vscode-panel-border, rgba(128, 128, 128, 0.18))',
-    backgroundColor: 'var(--vscode-sideBarSectionHeader-background, rgba(128, 128, 128, 0.06))',
-    maxHeight: '240px',
+  popover: {
+    position: 'absolute',
+    top: '40px',
+    right: '10px',
+    width: 'min(300px, calc(100% - 20px))',
+    maxHeight: 'min(320px, calc(100vh - 60px))',
     overflowY: 'auto',
-    padding: '8px 12px',
+    zIndex: 50,
+    borderRadius: '10px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 16%, transparent)',
+    backgroundColor: 'var(--vscode-editorWidget-background, var(--vscode-editor-background, #1e1e22))',
+    boxShadow: '0 10px 28px rgba(0, 0, 0, 0.22)',
+    padding: '6px',
     display: 'flex',
     flexDirection: 'column',
-    gap: '4px',
+    gap: '2px',
   },
   empty: {
     fontSize: '12px',
     color: 'var(--vscode-descriptionForeground, #71717a)',
-    padding: '4px 0',
+    padding: '8px 10px',
   },
   row: {
     display: 'flex',
@@ -35,7 +42,7 @@ const styles = stylex.create({
     borderColor: 'transparent',
     backgroundColor: {
       default: 'transparent',
-      ':hover': 'rgba(128, 128, 128, 0.08)',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 9%, transparent)',
     },
     transition: 'background-color 120ms ease',
   },
@@ -79,10 +86,37 @@ function formatUpdatedAt(timestamp: number): string {
 export function SessionDrawer(props: {
   sessions: ChatSessionState[];
   activeSessionId: string | null;
+  triggerRef?: HTMLElement;
   onSelect: (sessionId: string) => void;
+  onClose: () => void;
 }) {
+  let popoverRef: HTMLDivElement | undefined;
+
+  onMount(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (popoverRef?.contains(target) || props.triggerRef?.contains(target)) {
+        return;
+      }
+      props.onClose();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        props.onClose();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    onCleanup(() => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    });
+  });
+
   return (
-    <div {...stylex.props(styles.drawer)}>
+    <div ref={popoverRef} role="menu" aria-label="Session history" {...stylex.props(styles.popover)}>
       <Show
         when={props.sessions.length > 0}
         fallback={<div {...stylex.props(styles.empty)}>No ACP sessions found for this workspace.</div>}
@@ -93,6 +127,7 @@ export function SessionDrawer(props: {
             return (
               <button
                 type="button"
+                role="menuitem"
                 {...stylex.props(styles.row, isActive() && styles.rowActive)}
                 onClick={() => props.onSelect(session.id)}
               >
