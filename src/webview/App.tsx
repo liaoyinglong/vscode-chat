@@ -156,7 +156,17 @@ const styles = stylex.create({
 
 export function App() {
   const [historyOpen, setHistoryOpen] = createSignal(false);
+  const [pendingQuote, setPendingQuote] = createSignal<{ seq: number; text: string } | null>(null);
+  let quoteSeq = 0;
   let historyBtnRef: HTMLButtonElement | undefined;
+
+  const insertQuote = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      return;
+    }
+    setPendingQuote({ seq: ++quoteSeq, text: trimmed });
+  };
 
   onMount(() => {
     const dispose = onExtensionMessage((message) => {
@@ -200,6 +210,7 @@ export function App() {
       quota={chatState.agentId === 'agy' ? chatState.quota : null}
       keepaliveStatus={chatState.keepaliveStatus}
       selections={chatState.editorSelections}
+      pendingQuote={pendingQuote()}
       workspaceFiles={chatState.workspaceFiles}
       onSend={(text, options) => sendUserPrompt(text, options)}
       onCancel={() => requestCancelTurn()}
@@ -303,6 +314,7 @@ export function App() {
           turns={activeTurns()}
           toolCallsDefaultState={chatState.settings.toolCallsDefaultState}
           thoughtDefaultState={chatState.settings.thoughtDefaultState}
+          onQuote={insertQuote}
         />
         {renderComposer(false)}
       </Show>

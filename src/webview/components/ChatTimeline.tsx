@@ -1,8 +1,8 @@
 import * as stylex from '@stylexjs/stylex';
-import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import type { SectionDisplayMode } from '../../shared/protocol';
 import type { ChatTurn } from '../types';
-import { CheckIcon, CopyIcon } from './Icons';
+import { CheckIcon, CopyIcon, QuoteIcon } from './Icons';
 import { ImagePreviewModal, type PreviewImageItem } from './ImagePreviewModal';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ToolCallGroup } from './ToolCallCard';
@@ -77,6 +77,46 @@ const styles = stylex.create({
     fontFamily: 'var(--vscode-editor-font-family, monospace)',
     fontSize: '11px',
     color: 'var(--vscode-descriptionForeground, #71717a)',
+  },
+  userQuoteBlock: {
+    padding: '5px 9px',
+    borderRadius: '6px',
+    borderLeftWidth: '2px',
+    borderLeftStyle: 'solid',
+    borderLeftColor: 'var(--vscode-textLink-foreground, #3b82f6)',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 6%, transparent)',
+    fontSize: '12px',
+    lineHeight: 1.45,
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    whiteSpace: 'pre-wrap',
+    wordBreak: 'break-word',
+  },
+  userContentStack: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '6px',
+  },
+  selectionFloatBtn: {
+    position: 'fixed',
+    zIndex: 50,
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '5px',
+    height: '28px',
+    padding: '0 10px',
+    borderRadius: '8px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 18%, transparent)',
+    backgroundColor:
+      'var(--vscode-editorWidget-background, var(--vscode-editor-background, #1e1e22))',
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    boxShadow: '0 6px 18px rgba(0, 0, 0, 0.24)',
+    fontSize: '12px',
+    fontWeight: 500,
+    cursor: 'pointer',
+    transform: 'translate(-50%, -100%)',
+    transition: 'background-color 120ms ease',
   },
   assistantRow: {
     display: 'flex',
@@ -236,6 +276,7 @@ function TurnMetaBar(props: {
   createdAt: number;
   durationMs?: number;
   copyText?: string;
+  onQuote?: () => void;
   alignRight?: boolean;
 }) {
   const [copied, setCopied] = createSignal(false);
@@ -296,14 +337,57 @@ function TurnMetaBar(props: {
           <span>{copied() ? 'Copied' : 'Copy'}</span>
         </button>
       </Show>
+      <Show when={props.onQuote && props.copyText && props.copyText.length > 0}>
+        <button
+          type="button"
+          title="Quote in reply"
+          aria-label="Quote in reply"
+          {...stylex.props(styles.copyBtn)}
+          onClick={() => props.onQuote?.()}
+        >
+          <QuoteIcon size={11} />
+          <span>Quote</span>
+        </button>
+      </Show>
     </div>
   );
+}
+
+function parseUserMessageSegments(
+  text: string
+): Array<{ kind: 'quote' | 'text'; content: string }> {
+  const lines = text.split('\n');
+  const segments: Array<{ kind: 'quote' | 'text'; content: string }> = [];
+  let currentKind: 'quote' | 'text' | null = null;
+  let buffer: string[] = [];
+
+  const flush = () => {
+    if (!currentKind) return;
+    const joined = buffer.join('\n').trim();
+    if (joined) {
+      segments.push({ kind: currentKind, content: joined });
+    }
+    buffer = [];
+  };
+
+  for (const line of lines) {
+    const isQuote = /^>\s?/.test(line);
+    const nextKind: 'quote' | 'text' = isQuote ? 'quote' : 'text';
+    if (currentKind && currentKind !== nextKind) {
+      flush();
+    }
+    currentKind = nextKind;
+    buffer.push(isQuote ? line.replace(/^>\s?/, '') : line);
+  }
+  flush();
+  return segments;
 }
 
 function AssistantTurnView(props: {
   turn: ChatTurn;
   toolCallsDefaultState: SectionDisplayMode;
   thoughtDefaultState: SectionDisplayMode;
+  onQuote: (text: string) => void;
 }) {
   const [thoughtOpen, setThoughtOpen] = createSignal(props.thoughtDefaultState === 'expanded');
   const [nowMs, setNowMs] = createSignal(Date.now());
@@ -332,7 +416,7 @@ function AssistantTurnView(props: {
       : undefined;
 
   return (
-    <div {...stylex.props(styles.assistantRow)}>
+    <div {...stylex.props(styles.assistantRow)} data-turn-role="assistant">
       <Show
         when={
           props.thoughtDefaultState !== 'hidden' &&
@@ -393,6 +477,12 @@ function AssistantTurnView(props: {
           createdAt={props.turn.completedAt ?? props.turn.createdAt}
           durationMs={completedDurationMs()}
           copyText={props.turn.text || props.turn.error || ''}
+          onQuote={() => {
+            const content = (props.turn.text || props.turn.error || '').trim();
+            if (content) {
+              props.onQuote(content);
+            }
+          }}
         />
       </Show>
     </div>
@@ -403,12 +493,64 @@ export function ChatTimeline(props: {
   turns: ChatTurn[];
   toolCallsDefaultState: SectionDisplayMode;
   thoughtDefaultState: SectionDisplayMode;
+  onQuote: (text: string) => void;
 }) {
   let scrollerRef: HTMLDivElement | undefined;
   const [previewState, setPreviewState] = createSignal<{
     images: PreviewImageItem[];
     index: number;
   } | null>(null);
+  const [selectionQuote, setSelectionQuote] = createSignal<{
+    role: 'user' | 'assistant';
+    text: string;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  const updateSelectionPopup = () => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !scrollerRef) {
+      setSelectionQuote(null);
+      return;
+    }
+    const text = sel.toString().trim();
+    if (!text) {
+      setSelectionQuote(null);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    const common = range.commonAncestorContainer;
+    const el = common.nodeType === Node.ELEMENT_NODE ? (common as Element) : common.parentElement;
+    if (!el || !scrollerRef.contains(el)) {
+      setSelectionQuote(null);
+      return;
+    }
+    const turnEl = el.closest('[data-turn-role]');
+    const roleAttr = turnEl?.getAttribute('data-turn-role');
+    if (roleAttr !== 'user' && roleAttr !== 'assistant') {
+      setSelectionQuote(null);
+      return;
+    }
+    const rect = range.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) {
+      setSelectionQuote(null);
+      return;
+    }
+    const x = Math.min(Math.max(rect.left + rect.width / 2, 56), window.innerWidth - 56);
+    const y = Math.max(rect.top - 8, 44);
+    setSelectionQuote({ role: roleAttr, text, x, y });
+  };
+
+  onMount(() => {
+    const onSelectionChange = () => updateSelectionPopup();
+    const onScroll = () => setSelectionQuote(null);
+    document.addEventListener('selectionchange', onSelectionChange);
+    scrollerRef?.addEventListener('scroll', onScroll, { passive: true });
+    onCleanup(() => {
+      document.removeEventListener('selectionchange', onSelectionChange);
+      scrollerRef?.removeEventListener('scroll', onScroll);
+    });
+  });
 
   createEffect(() => {
     const count = props.turns.length;
@@ -436,10 +578,11 @@ export function ChatTimeline(props: {
                   turn={turn}
                   toolCallsDefaultState={props.toolCallsDefaultState}
                   thoughtDefaultState={props.thoughtDefaultState}
+                  onQuote={props.onQuote}
                 />
               }
             >
-              <div {...stylex.props(styles.userRow)}>
+              <div {...stylex.props(styles.userRow)} data-turn-role="user">
                 <div {...stylex.props(styles.userBubble)}>
                   <Show when={turn.images && turn.images.length > 0}>
                     <div {...stylex.props(styles.userImages)}>
@@ -468,14 +611,57 @@ export function ChatTimeline(props: {
                       </For>
                     </div>
                   </Show>
-                  <div>{turn.text}</div>
+                  <Show when={turn.text.length > 0}>
+                    <div {...stylex.props(styles.userContentStack)}>
+                      <For each={parseUserMessageSegments(turn.text)}>
+                        {(seg) => (
+                          <Show
+                            when={seg.kind === 'quote'}
+                            fallback={<div>{seg.content}</div>}
+                          >
+                            <div {...stylex.props(styles.userQuoteBlock)}>{seg.content}</div>
+                          </Show>
+                        )}
+                      </For>
+                    </div>
+                  </Show>
                 </div>
-                <TurnMetaBar createdAt={turn.createdAt} copyText={turn.text} alignRight />
+                <TurnMetaBar
+                  createdAt={turn.createdAt}
+                  copyText={turn.text}
+                  onQuote={() => {
+                    const content = turn.text.trim();
+                    if (content) {
+                      props.onQuote(content);
+                    }
+                  }}
+                  alignRight
+                />
               </div>
             </Show>
           )}
         </For>
       </div>
+
+      <Show when={selectionQuote()}>
+        {(sel) => (
+          <button
+            type="button"
+            title="Quote selected text"
+            {...stylex.props(styles.selectionFloatBtn)}
+            style={{ left: `${sel().x}px`, top: `${sel().y}px` }}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              props.onQuote(sel().text);
+              window.getSelection()?.removeAllRanges();
+              setSelectionQuote(null);
+            }}
+          >
+            <QuoteIcon size={12} />
+            <span>Quote</span>
+          </button>
+        )}
+      </Show>
 
       <Show when={previewState()}>
         {(state) => (

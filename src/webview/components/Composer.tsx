@@ -571,6 +571,7 @@ export function Composer(props: {
   quota: UsageQuotaState | null;
   keepaliveStatus: KeepaliveSessionStatus | null;
   selections: EditorSelectionContext[];
+  pendingQuote?: { seq: number; text: string } | null;
   workspaceFiles: WorkspaceFileItem[];
   onSend: (
     text: string,
@@ -628,6 +629,45 @@ export function Composer(props: {
   createEffect(() => {
     void props.selections;
     setDismissedSelectionKeys([]);
+  });
+
+  let lastHandledQuoteSeq = 0;
+  createEffect(() => {
+    const incoming = props.pendingQuote;
+    if (!incoming || incoming.seq === lastHandledQuoteSeq) {
+      return;
+    }
+    lastHandledQuoteSeq = incoming.seq;
+    const quotedBlock = incoming.text
+      .split('\n')
+      .map((line) => `> ${line}`)
+      .join('\n');
+    const current = text();
+    const start =
+      textareaRef && document.activeElement === textareaRef
+        ? (textareaRef.selectionStart ?? current.length)
+        : current.length;
+    const end =
+      textareaRef && document.activeElement === textareaRef
+        ? (textareaRef.selectionEnd ?? start)
+        : current.length;
+    const before = current.slice(0, start);
+    const after = current.slice(end);
+    const leadingSep =
+      before.length === 0 ? '' : before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+    const inserted = `${leadingSep}${quotedBlock}\n\n`;
+    const nextValue = `${before}${inserted}${after}`;
+    const nextCursor = before.length + inserted.length;
+    setText(nextValue);
+    queueMicrotask(() => {
+      if (!textareaRef) {
+        return;
+      }
+      resize();
+      textareaRef.focus();
+      textareaRef.setSelectionRange(nextCursor, nextCursor);
+      textareaRef.scrollTop = textareaRef.scrollHeight;
+    });
   });
 
   const activeSelections = () =>
