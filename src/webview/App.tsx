@@ -190,6 +190,8 @@ export function App() {
       connectionState={chatState.connectionState}
       connectionError={chatState.connectionError}
       sessionConfig={chatState.sessionConfig}
+      defaultModel={chatState.settings.defaultModel}
+      defaultEffort={chatState.settings.defaultEffort}
       contextUsage={chatState.contextUsage}
       quota={chatState.quota}
       selections={chatState.editorSelections}

@@ -469,6 +469,8 @@ export function Composer(props: {
   connectionState: AcpConnectionState;
   connectionError?: string;
   sessionConfig: SessionConfigState | null;
+  defaultModel?: string;
+  defaultEffort?: string;
   contextUsage: ContextUsageState | null;
   quota: UsageQuotaState | null;
   selections: EditorSelectionContext[];
@@ -658,13 +660,41 @@ export function Composer(props: {
   const showMentionPopup = () =>
     Boolean(mentionMatch()) && props.workspaceFiles.length > 0;
 
-  const modelLabel = () => props.sessionConfig?.modelName ?? 'Default model';
+  const MODEL_DISPLAY_NAMES: Record<string, string> = {
+    'gemini-4-neon': 'Gemini 4 Neon',
+    'gemini-4-carbon': 'Gemini 4 Carbon',
+    'gemini-4-hydrogen': 'Gemini 4 Hydrogen',
+    'gemini-pro-orchestrator-neon': 'Orchestrator (Neon)',
+    'gemini-pro-orchestrator': 'Orchestrator (Carbon)',
+    'gemini-pro-orchestrator-argon': 'Orchestrator (Argon)',
+    'claude-opus-5-5': 'Claude Opus 5.5',
+    'claude-sonnet-5-5': 'Claude Sonnet 5.5',
+  };
+
+  const modelLabel = () => {
+    if (props.sessionConfig?.modelName) {
+      return props.sessionConfig.modelName;
+    }
+    const configured = props.defaultModel?.trim();
+    if (configured) {
+      return MODEL_DISPLAY_NAMES[configured] ?? configured;
+    }
+    return 'Default model';
+  };
   const effortLabel = () => {
-    const raw = props.sessionConfig?.effortLabel ?? props.sessionConfig?.effortId;
+    const raw =
+      props.sessionConfig?.effortLabel ??
+      props.sessionConfig?.effortId ??
+      props.defaultEffort?.trim();
     if (!raw) {
       return 'Default';
     }
-    return raw.toLowerCase() === 'medium' ? 'med' : raw;
+    const lower = raw.toLowerCase();
+    if (lower === 'medium') return 'med';
+    if (lower === 'low') return 'Low';
+    if (lower === 'high') return 'High';
+    if (lower === 'xhigh') return 'Extra';
+    return raw;
   };
   const hasModels = () =>
     Boolean(props.sessionConfig?.availableModels && props.sessionConfig.availableModels.length > 0);
