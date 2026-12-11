@@ -53,12 +53,16 @@ export interface PersistedSession {
   updatedAt: number;
 }
 
-export interface EditorSelectionContext {
+export interface ReviewCommentItem {
+  id: string;
   path: string;
   relativePath: string;
   startLine: number;
   endLine: number;
-  text: string;
+  diffSide?: 'before' | 'after';
+  codeSnippet: string;
+  body: string;
+  createdAt: number;
 }
 
 export interface WorkspaceFileItem {
@@ -165,7 +169,7 @@ export interface HostInitPayload {
   connectionState: AcpConnectionState;
   activeSessionId: string | null;
   sessions: PersistedSession[];
-  selections: EditorSelectionContext[];
+  reviewComments: ReviewCommentItem[];
   gitBranch?: string | null;
   quota?: UsageQuotaState | null;
   sessionConfig?: SessionConfigState | null;
@@ -192,7 +196,7 @@ export type ExtensionToWebviewMessage =
         slashItems?: SlashCommandItem[];
       };
     }
-  | { type: 'host/selectionChanged'; payload: { selections: EditorSelectionContext[] } }
+  | { type: 'host/reviewCommentsUpdated'; payload: { comments: ReviewCommentItem[] } }
   | { type: 'host/workspaceFiles'; payload: { query: string; files: WorkspaceFileItem[] } }
   | { type: 'host/telemetry'; payload: { gitBranch?: string | null; quota?: UsageQuotaState | null } }
   | { type: 'host/keepaliveStatus'; payload: { status: KeepaliveSessionStatus | null } }
@@ -217,6 +221,9 @@ export type WebviewToExtensionMessage =
   | { type: 'webview/openDiff'; payload: { path: string; oldText?: string | null; newText: string; title?: string } }
   | { type: 'webview/openFile'; payload: { path: string; line?: number | null; endLine?: number | null } }
   | { type: 'webview/searchFiles'; payload: { query: string } }
+  | { type: 'webview/removeReviewComment'; payload: { id: string } }
+  | { type: 'webview/clearReviewComments' }
+  | { type: 'webview/revealReviewComment'; payload: { id: string } }
   | { type: 'webview/refreshTelemetry' }
   | { type: 'keepalive/togglePause' }
   | { type: 'acp/switchAgent'; payload: { agentId: AgentId; ensureConfig?: boolean } }
@@ -230,7 +237,7 @@ export type WebviewToExtensionMessage =
         sessionId?: string;
         text: string;
         mentions?: string[];
-        selections?: EditorSelectionContext[];
+        reviewCommentIds?: string[];
         images?: ImageAttachment[];
       };
     }

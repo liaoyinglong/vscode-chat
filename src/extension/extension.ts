@@ -22,6 +22,7 @@ import {
   type OpenSessionDescriptor,
 } from './keepalive.js';
 import { PiBackend } from './piBackend.js';
+import { ReviewCommentManager } from './reviewComments.js';
 import { SessionStore } from './sessionStore.js';
 import { mergeSlashItems, scanLocalSkills } from './skillScanner.js';
 import { readAgyUsageQuota, readGitBranch } from './usageService.js';
@@ -32,7 +33,7 @@ import {
 } from './webviewHost.js';
 import {
   buildPromptWithContext,
-  getActiveSelectionContexts,
+  formatReviewCommentsSection,
   searchWorkspaceFiles,
 } from './workspaceContext.js';
 
@@ -133,9 +134,43 @@ export function activate(context: vscode.ExtensionContext): void {
   }
 
   const webviewStates = new Map<WebviewSender, WebviewViewState>();
+  let lastActiveWebview: WebviewSender | null = null;
   let latestGitBranch: string | null = null;
   let latestQuota: UsageQuotaState | null = null;
   let telemetryInFlight: Promise<void> | null = null;
+
+  const resolveReviewTargetWebview = (): WebviewSender | null => {
+    if (lastActiveWebview && webviewStates.has(lastActiveWebview)) {
+      return lastActiveWebview;
+    }
+    const first = webviewStates.keys().next();
+    return first.done ? null : first.value;
+  };
+
+  let reviewComments: ReviewCommentManager;
+
+  const syncReviewCommentsToViews = (): void => {
+    const comments = reviewComments.getComments();
+    const target = resolveReviewTargetWebview();
+    for (const send of webviewStates.keys()) {
+      send({
+        type: 'host/reviewCommentsUpdated',
+        payload: { comments: send === target ? comments : [] },
+      });
+    }
+  };
+
+  reviewComments = new ReviewCommentManager(workspaceCwd, () => {
+    syncReviewCommentsToViews();
+  });
+
+  const markWebviewActive = (post: WebviewSender): void => {
+    if (!webviewStates.has(post) || lastActiveWebview === post) {
+      return;
+    }
+    lastActiveWebview = post;
+    syncReviewCommentsToViews();
+  };
 
   const broadcastAll = (msg: ExtensionToWebviewMessage): void => {
     for (const send of webviewStates.keys()) {
@@ -473,7 +508,17 @@ export function activate(context: vscode.ExtensionContext): void {
           const { agentId: activeAgent, sessionId: liveSessionId } =
             await ensureLiveSessionForView(post, message.payload.sessionId);
           const activeRuntime = runtimes[activeAgent];
-          activeRuntime.store.appendUserTurn(liveSessionId, message.payload.text);
+          const attachedReviews = message.payload.reviewCommentIds?.length
+            ? reviewComments.consumeComments(message.payload.reviewCommentIds)
+            : [];
+          const rawUserText = message.payload.text.trim();
+          const storedUserText =
+            attachedReviews.length > 0
+              ? rawUserText
+                ? `${formatReviewCommentsSection(attachedReviews)}\n\n${rawUserText}`
+                : formatReviewCommentsSection(attachedReviews)
+              : message.payload.text;
+          activeRuntime.store.appendUserTurn(liveSessionId, storedUserText);
           const activeSession = activeRuntime.store
             .getSessions()
             .find((s) => s.id === liveSessionId);
@@ -485,9 +530,9 @@ export function activate(context: vscode.ExtensionContext): void {
           broadcastKeepaliveStatuses();
           broadcastSessionsForAgent(activeAgent);
           const promptText = buildPromptWithContext(
-            message.payload.text,
+            rawUserText,
             message.payload.mentions,
-            message.payload.selections
+            attachedReviews
           );
           const images = message.payload.images ?? [];
           if (images.length > 0) {
@@ -525,6 +570,15 @@ export function activate(context: vscode.ExtensionContext): void {
         case 'webview/refreshTelemetry':
           await refreshTelemetry();
           break;
+        case 'webview/removeReviewComment':
+          reviewComments.removeComment(message.payload.id);
+          break;
+        case 'webview/clearReviewComments':
+          reviewComments.clearAll();
+          break;
+        case 'webview/revealReviewComment':
+          await reviewComments.revealComment(message.payload.id);
+          break;
         case 'keepalive/togglePause':
           keepalive.togglePaused();
           broadcastKeepaliveStatuses();
@@ -550,10 +604,17 @@ export function activate(context: vscode.ExtensionContext): void {
       setTitle: meta.setTitle,
     };
     webviewStates.set(send, viewState);
+    if (!lastActiveWebview) {
+      lastActiveWebview = send;
+    }
     updateTabTitleForView(viewState);
     return () => {
       const closedState = webviewStates.get(send);
       webviewStates.delete(send);
+      if (lastActiveWebview === send) {
+        lastActiveWebview = null;
+        syncReviewCommentsToViews();
+      }
       if (closedState?.placement === 'tab' && closedState.activeSessionId) {
         const sid = closedState.activeSessionId;
         const closedRuntime = runtimes[closedState.agentId];
@@ -594,7 +655,8 @@ export function activate(context: vscode.ExtensionContext): void {
         connectionState: runtime.backend.connectionState,
         activeSessionId: activeId,
         sessions: runtime.store.getSessions(),
-        selections: getActiveSelectionContexts(workspaceCwd),
+        reviewComments:
+          resolveReviewTargetWebview() === post ? reviewComments.getComments() : [],
         gitBranch: latestGitBranch,
         quota: latestQuota,
         sessionConfig: runtime.backend.getSessionConfig(activeId),
@@ -608,16 +670,10 @@ export function activate(context: vscode.ExtensionContext): void {
       void handleWebviewMessage(msg, post);
     },
     onWebviewRegistered: registerSender,
+    onWebviewActivated: markWebviewActive,
   };
 
   const sidebarProvider = new ChatSidebarViewProvider(sharedHostOptions);
-
-  const broadcastSelection = () => {
-    broadcastAll({
-      type: 'host/selectionChanged',
-      payload: { selections: getActiveSelectionContexts(workspaceCwd) },
-    });
-  };
 
   const runKeepaliveTick = () => {
     const openMap = new Map<string, OpenSessionDescriptor>();
@@ -684,12 +740,11 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(
     output,
+    reviewComments,
     { dispose: () => clearInterval(keepaliveTimer) },
     { dispose: () => eventSubs.forEach((s) => s.unsubscribe()) },
     { dispose: () => agyBackend.dispose() },
     { dispose: () => piBackend.dispose() },
-    vscode.window.onDidChangeTextEditorSelection(() => broadcastSelection()),
-    vscode.window.onDidChangeActiveTextEditor(() => broadcastSelection()),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('vscodeChat')) {
         currentSettings = readChatSettings();

@@ -1,7 +1,6 @@
 import { createStore, produce } from 'solid-js/store';
 import type {
   AgentId,
-  EditorSelectionContext,
   ExtensionToWebviewMessage,
   ImageAttachment,
   PersistedSession,
@@ -21,7 +20,7 @@ const [state, setState] = createStore<ChatRootState>({
   activeSessionId: null,
   sessions: {},
   sessionOrder: [],
-  editorSelections: [],
+  reviewComments: [],
   workspaceFiles: [],
   slashItems: [],
   gitBranch: null,
@@ -135,7 +134,7 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
             draft.availableAgents = message.payload.availableAgents;
           }
           draft.connectionState = message.payload.connectionState;
-          draft.editorSelections = message.payload.selections ?? [];
+          draft.reviewComments = message.payload.reviewComments ?? [];
           draft.gitBranch = message.payload.gitBranch ?? null;
           draft.quota = message.payload.quota ?? null;
           draft.sessionConfig = message.payload.sessionConfig ?? null;
@@ -199,8 +198,8 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
           }
           break;
         }
-        case 'host/selectionChanged': {
-          draft.editorSelections = message.payload.selections ?? [];
+        case 'host/reviewCommentsUpdated': {
+          draft.reviewComments = message.payload.comments ?? [];
           break;
         }
         case 'host/workspaceFiles': {
@@ -355,16 +354,21 @@ export function sendUserPrompt(
   text: string,
   options?: {
     mentions?: string[];
-    selections?: EditorSelectionContext[];
+    reviewCommentIds?: string[];
     images?: Array<ImageAttachment & { dataUrl: string }>;
   }
 ): void {
   const trimmed = text.trim();
   const attachedImages = options?.images ?? [];
-  if (!trimmed && attachedImages.length === 0) {
+  const reviewCommentIds = options?.reviewCommentIds ?? [];
+  if (!trimmed && attachedImages.length === 0 && reviewCommentIds.length === 0) {
     return;
   }
-  const displayText = trimmed || attachedImages.map((img) => img.token).join(' ');
+  const displayText =
+    trimmed ||
+    (attachedImages.length > 0
+      ? attachedImages.map((img) => img.token).join(' ')
+      : `Review comments (${reviewCommentIds.length})`);
   const turnImages: ChatTurnImage[] | undefined =
     attachedImages.length > 0
       ? attachedImages.map((img) => ({
@@ -413,9 +417,9 @@ export function sendUserPrompt(
     type: 'acp/sendPrompt',
     payload: {
       sessionId: sessionIdForSend,
-      text: displayText,
+      text: trimmed,
       mentions: options?.mentions,
-      selections: options?.selections && options.selections.length > 0 ? options.selections : undefined,
+      reviewCommentIds: reviewCommentIds.length > 0 ? reviewCommentIds : undefined,
       images:
         attachedImages.length > 0
           ? attachedImages.map(({ id, token, mimeType, data, name }) => ({
@@ -472,6 +476,18 @@ export function requestRefreshTelemetry(): void {
 
 export function requestToggleKeepalivePause(): void {
   postToExtension({ type: 'keepalive/togglePause' });
+}
+
+export function requestRemoveReviewComment(id: string): void {
+  postToExtension({ type: 'webview/removeReviewComment', payload: { id } });
+}
+
+export function requestClearReviewComments(): void {
+  postToExtension({ type: 'webview/clearReviewComments' });
+}
+
+export function requestRevealReviewComment(id: string): void {
+  postToExtension({ type: 'webview/revealReviewComment', payload: { id } });
 }
 
 export function requestSetConfigOption(configId: string, value: string): void {

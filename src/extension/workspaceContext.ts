@@ -1,51 +1,6 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import type { EditorSelectionContext, WorkspaceFileItem } from '../shared/protocol.js';
-
-const MAX_SELECTION_CHARS = 8000;
-
-export function getActiveSelectionContexts(workspaceCwd: string): EditorSelectionContext[] {
-  const editor = vscode.window.activeTextEditor;
-  if (!editor) {
-    return [];
-  }
-  const doc = editor.document;
-  if (doc.uri.scheme !== 'file') {
-    return [];
-  }
-  const nonEmpty = editor.selections
-    .filter((sel) => !sel.isEmpty)
-    .sort((a, b) => a.start.line - b.start.line || a.start.character - b.start.character);
-  if (nonEmpty.length === 0) {
-    return [];
-  }
-
-  const fullPath = doc.uri.fsPath;
-  const relativePath = path.relative(workspaceCwd, fullPath) || path.basename(fullPath);
-  const contexts: EditorSelectionContext[] = [];
-  let remainingChars = MAX_SELECTION_CHARS;
-
-  for (const sel of nonEmpty) {
-    const rawText = doc.getText(sel);
-    if (!rawText.trim() || remainingChars <= 0) {
-      continue;
-    }
-    const text =
-      rawText.length > remainingChars
-        ? `${rawText.slice(0, remainingChars)}\n... [truncated]`
-        : rawText;
-    remainingChars -= rawText.length;
-    contexts.push({
-      path: fullPath,
-      relativePath,
-      startLine: sel.start.line + 1,
-      endLine: sel.end.line + 1,
-      text,
-    });
-  }
-
-  return contexts;
-}
+import type { ReviewCommentItem, WorkspaceFileItem } from '../shared/protocol.js';
 
 export async function searchWorkspaceFiles(
   query: string,
@@ -71,10 +26,24 @@ export async function searchWorkspaceFiles(
   return items.slice(0, 15);
 }
 
+export function formatReviewCommentsSection(comments: ReviewCommentItem[]): string {
+  const blocks = comments.map((item, idx) => {
+    const lineRange =
+      item.startLine === item.endLine ? `${item.startLine}` : `${item.startLine}-${item.endLine}`;
+    const sideTag = item.diffSide ? ` (${item.diffSide})` : '';
+    const header = `${idx + 1}. ${item.relativePath}:${lineRange}${sideTag}`;
+    const snippet = item.codeSnippet.trim()
+      ? `\n\`\`\`\n${item.codeSnippet}\n\`\`\``
+      : '';
+    return `${header}${snippet}\nComment: ${item.body}`;
+  });
+  return `Code review comments:\n\n${blocks.join('\n\n')}`;
+}
+
 export function buildPromptWithContext(
   text: string,
   mentions?: string[],
-  selections?: EditorSelectionContext[] | null
+  reviewComments?: ReviewCommentItem[] | null
 ): string {
   const sections: string[] = [];
   if (mentions && mentions.length > 0) {
@@ -82,15 +51,15 @@ export function buildPromptWithContext(
       `Referenced workspace files:\n${mentions.map((m) => `- ${m}`).join('\n')}`
     );
   }
-  if (selections && selections.length > 0) {
-    for (const selection of selections) {
-      sections.push(
-        `Active editor selection (${selection.relativePath}:${selection.startLine}-${selection.endLine}):\n\`\`\`\n${selection.text}\n\`\`\``
-      );
-    }
+  if (reviewComments && reviewComments.length > 0) {
+    sections.push(formatReviewCommentsSection(reviewComments));
   }
   if (sections.length === 0) {
     return text;
   }
-  return `${sections.join('\n\n')}\n\n${text}`;
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return sections.join('\n\n');
+  }
+  return `${sections.join('\n\n')}\n\n${trimmed}`;
 }

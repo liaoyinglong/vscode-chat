@@ -10,7 +10,10 @@ import {
   handleExtensionMessage,
   isTurnStreaming,
   requestCancelTurn,
+  requestClearReviewComments,
   requestNewSession,
+  requestRemoveReviewComment,
+  requestRevealReviewComment,
   requestSetConfigOption,
   requestSwitchAgent,
   requestSwitchSession,
@@ -209,7 +212,7 @@ export function App() {
       contextUsage={chatState.contextUsage}
       quota={chatState.agentId === 'agy' ? chatState.quota : null}
       keepaliveStatus={chatState.keepaliveStatus}
-      selections={chatState.editorSelections}
+      reviewComments={chatState.reviewComments}
       pendingQuote={pendingQuote()}
       workspaceFiles={chatState.workspaceFiles}
       slashItems={chatState.slashItems}
@@ -219,6 +222,9 @@ export function App() {
       onSetConfigOption={(configId, value) => requestSetConfigOption(configId, value)}
       onBootstrapConfig={() => requestNewSession()}
       onToggleKeepalivePause={() => requestToggleKeepalivePause()}
+      onRemoveReviewComment={(id) => requestRemoveReviewComment(id)}
+      onClearReviewComments={() => requestClearReviewComments()}
+      onRevealReviewComment={(id) => requestRevealReviewComment(id)}
     />
   );
 

@@ -44,8 +44,72 @@
       {
         "command": "vscodeChat.toggleKeepalive",
         "title": "VSCode Chat: Toggle Keep-Alive Pause"
+      },
+      {
+        "command": "vscodeChat.review.addPending",
+        "title": "加入待发"
+      },
+      {
+        "command": "vscodeChat.review.editComment",
+        "title": "编辑",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "vscodeChat.review.saveComment",
+        "title": "保存"
+      },
+      {
+        "command": "vscodeChat.review.cancelEdit",
+        "title": "取消"
+      },
+      {
+        "command": "vscodeChat.review.deleteComment",
+        "title": "删除",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "vscodeChat.review.deleteThread",
+        "title": "删除批注",
+        "icon": "$(trash)"
       }
     ],
+    "menus": {
+      "comments/commentThread/context": [
+        {
+          "command": "vscodeChat.review.addPending",
+          "when": "commentController == vscodeChat.reviewComments && !commentIsEmpty"
+        }
+      ],
+      "comments/commentThread/title": [
+        {
+          "command": "vscodeChat.review.deleteThread",
+          "group": "navigation",
+          "when": "commentController == vscodeChat.reviewComments"
+        }
+      ],
+      "comments/comment/title": [
+        {
+          "command": "vscodeChat.review.editComment",
+          "group": "inline@1",
+          "when": "commentController == vscodeChat.reviewComments && comment == pendingReview"
+        },
+        {
+          "command": "vscodeChat.review.deleteComment",
+          "group": "inline@2",
+          "when": "commentController == vscodeChat.reviewComments && comment == pendingReview"
+        }
+      ],
+      "comments/comment/context": [
+        {
+          "command": "vscodeChat.review.saveComment",
+          "when": "commentController == vscodeChat.reviewComments && comment == pendingReview"
+        },
+        {
+          "command": "vscodeChat.review.cancelEdit",
+          "when": "commentController == vscodeChat.reviewComments && comment == pendingReview"
+        }
+      ]
+    },
     "configuration": {
       "title": "VSCode Chat",
       "properties": {

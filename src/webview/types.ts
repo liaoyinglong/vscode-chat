@@ -4,8 +4,8 @@ import type {
   AgentId,
   ChatUiSettings,
   ContextUsageState,
-  EditorSelectionContext,
   KeepaliveSessionStatus,
+  ReviewCommentItem,
   SessionConfigState,
   SlashCommandItem,
   UsageQuotaState,
@@ -64,7 +64,7 @@ export interface ChatRootState {
   activeSessionId: string | null;
   sessions: Record<string, ChatSessionState>;
   sessionOrder: string[];
-  editorSelections: EditorSelectionContext[];
+  reviewComments: ReviewCommentItem[];
   workspaceFiles: WorkspaceFileItem[];
   slashItems: SlashCommandItem[];
   gitBranch: string | null;

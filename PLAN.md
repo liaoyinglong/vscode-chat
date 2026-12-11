@@ -1,26 +1,22 @@
 ### What we're doing
 
-We are building a VSCode extension (`vscode-chat`) that hosts an AI chat interface inside both the VSCode Sidebar and Editor Tabs, powered by `agy acp` over stdio. The webview UI is built with SolidJS + StyleX (borrowing `t3code`'s chat timeline, Markdown, and tool-card rendering patterns) and uses RxJS to manage streaming ACP events, while delegating diffing, file opening, and editor selection to native VSCode APIs so no separate Electron app is needed.
+Replace the automatic active-editor selection context in `vscode-chat` with native VSCode inline review comments (`CommentController`) so users can annotate multiple lines across normal files, ACP diffs (`vscode-chat-diff`), and Git diffs (`git`), queue them into the most recently active Chat pane (Sidebar or Tab), and send them together to the agent.
 
 ### Steps
 
-1. [x] Initialize the VSCode extension and SolidJS + StyleX + Vite webview build setup, registering both a Sidebar `WebviewViewProvider` and an Editor Tab `WebviewPanel` with a typed extension-to-webview message bridge.
-2. [x] Implement the Extension Host `agy acp` stdio client (`@agentclientprotocol/sdk` + RxJS) supporting process lifecycle, session creation, multi-turn streaming prompts, and cancellation.
-3. [x] Build the SolidJS + StyleX chat timeline and Markdown/code-block renderer (adapted from `t3code/apps/web/src/components/chat` and `ChatMarkdown.tsx`) with streaming assistant output.
-4. [x] Add tool-call cards to the chat timeline and wire file-edit/diff actions to open VSCode's native `vscode.diff` viewer.
-5. [x] Implement session list management (create, switch, and persist conversation metadata/history in VSCode extension state).
-6. [x] Add composer `@` workspace file mentions, automatic active-editor selection attachment, and clickable file-path links in messages that jump to the file and line in VSCode.
-7. [x] Run typecheck, build, and manual verification in the VSCode Extension Development Host across both Sidebar and Editor Tab views.
+1. [x] Remove automatic active-editor selection context (`EditorSelectionContext` / `host/selectionChanged`) and add `ReviewCommentItem` protocol types and messages (`host/reviewCommentsUpdated`, `webview/removeReviewComment`, `webview/clearReviewComments`, `webview/revealReviewComment`).
+2. [x] Implement the native VSCode `CommentController` (`src/extension/reviewComments.ts` + `package.json` comment menus/commands) supporting `file`, `vscode-chat-diff`, and `git` documents with "Add to Pending" (`加入待发`), edit, delete, and code-snippet extraction.
+3. [x] Track the most recently active Chat view (Sidebar or Tab) in `webviewHost.ts` and `extension.ts`, route pending review comments to it, assemble them into the outgoing prompt on send, and auto-clear sent comments/threads.
+4. [x] Render the pending review comments list above the `Composer` input (with jump-to-location, per-item delete, clear-all, and send-without-body support) and verify with `pnpm run typecheck && pnpm run build`.
 
 ### What we're NOT doing
 
-- No standalone Electron or desktop app wrapper
-- No other agent backends beyond `agy acp` in Phase 1 (e.g., no direct Claude/Codex/OpenAI API adapters)
-- No interactive tool-permission approval modal in Phase 1 (use default/non-interactive or existing ACP session behavior)
-- No multi-window workspace sync, cloud auth, voice input, or git branch/PR management UI
+- No auto-sending comments to the agent before the user clicks Send in Chat
+- No keeping or hiding the old automatic active-editor selection chip behind a setting
+- No remote PR / GitHub / GitLab comment sync
 
 ### How we'll know it works
 
-1. Open the extension in both the Sidebar and an Editor Tab, start an `agy acp` session, send a multi-turn prompt, and observe streaming Markdown responses and tool-call cards.
-2. Click a file-change diff action on a tool card to open VSCode's native diff view, and click a file path in an assistant message to jump to that file in the editor.
-3. Type `@` in the composer to pick a workspace file, select code in an active editor so it attaches as context, switch between saved sessions, and confirm history/context work end-to-end.
+1. In a normal file, an ACP diff (`vscode-chat-diff`), and a Git diff, click `+` in the gutter (single or multi-line), write comments, and click "Add to Pending"; verify they appear in the most recently active Chat pane's composer header.
+2. Click a pending comment in Chat to jump back to its file/diff line, delete a single item or clear all, and confirm the inline comment thread updates accordingly.
+3. Send from Chat (with or without extra summary text), verify the agent receives structured `path:lines + code snippet + comment` blocks and all pending comments clear, and verify old auto-selection chips no longer appear.

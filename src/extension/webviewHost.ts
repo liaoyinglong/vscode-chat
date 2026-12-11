@@ -6,10 +6,10 @@ import type {
   AgentId,
   ChatUiSettings,
   ContextUsageState,
-  EditorSelectionContext,
   ExtensionToWebviewMessage,
   KeepaliveSessionStatus,
   PersistedSession,
+  ReviewCommentItem,
   SessionConfigState,
   SlashCommandItem,
   UsageQuotaState,
@@ -33,7 +33,7 @@ export interface WebviewHostOptions {
     connectionState: AcpConnectionState;
     activeSessionId: string | null;
     sessions: PersistedSession[];
-    selections: EditorSelectionContext[];
+    reviewComments: ReviewCommentItem[];
     gitBranch?: string | null;
     quota?: UsageQuotaState | null;
     sessionConfig?: SessionConfigState | null;
@@ -47,6 +47,7 @@ export interface WebviewHostOptions {
     post: (msg: ExtensionToWebviewMessage) => void,
     meta: WebviewRegistrationMeta
   ) => () => void;
+  onWebviewActivated?: (post: (msg: ExtensionToWebviewMessage) => void) => void;
 }
 
 export function buildWebviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri): string {
@@ -121,7 +122,7 @@ export function attachWebviewBridge(
     initialAgentId?: AgentId;
     initialSessionId?: string | null;
   }
-): vscode.Disposable {
+): { post: (msg: ExtensionToWebviewMessage) => void; dispose: () => void } {
   webview.options = {
     enableScripts: true,
     localResourceRoots: [vscode.Uri.joinPath(options.extensionUri, 'dist', 'webview')],
@@ -144,6 +145,9 @@ export function attachWebviewBridge(
       return;
     }
     const message = raw as WebviewToExtensionMessage;
+    if (message.type !== 'webview/ping') {
+      options.onWebviewActivated?.(post);
+    }
     if (message.type === 'webview/ready') {
       const workspaceName = vscode.workspace.workspaceFolders?.[0]?.name ?? null;
       const initState = options.getInitState(post);
@@ -157,7 +161,7 @@ export function attachWebviewBridge(
           connectionState: initState.connectionState,
           activeSessionId: initState.activeSessionId,
           sessions: initState.sessions,
-          selections: initState.selections,
+          reviewComments: initState.reviewComments,
           gitBranch: initState.gitBranch ?? null,
           quota: initState.quota ?? null,
           sessionConfig: initState.sessionConfig ?? null,
@@ -172,6 +176,7 @@ export function attachWebviewBridge(
   });
 
   return {
+    post,
     dispose: () => {
       msgDisposable.dispose();
       unregister?.();
@@ -185,11 +190,22 @@ export class ChatSidebarViewProvider implements vscode.WebviewViewProvider {
   constructor(private readonly options: Omit<WebviewHostOptions, 'placement'>) {}
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
-    const disposable = attachWebviewBridge(webviewView.webview, {
+    const bridge = attachWebviewBridge(webviewView.webview, {
       ...this.options,
       placement: 'sidebar',
     });
-    webviewView.onDidDispose(() => disposable.dispose());
+    if (webviewView.visible) {
+      this.options.onWebviewActivated?.(bridge.post);
+    }
+    const visibilitySub = webviewView.onDidChangeVisibility(() => {
+      if (webviewView.visible) {
+        this.options.onWebviewActivated?.(bridge.post);
+      }
+    });
+    webviewView.onDidDispose(() => {
+      visibilitySub.dispose();
+      bridge.dispose();
+    });
   }
 }
 
@@ -208,7 +224,7 @@ export function openChatTabPanel(
     }
   );
 
-  const disposable = attachWebviewBridge(
+  const bridge = attachWebviewBridge(
     panel.webview,
     {
       ...options,
@@ -222,6 +238,15 @@ export function openChatTabPanel(
       },
     }
   );
-  panel.onDidDispose(() => disposable.dispose());
+  options.onWebviewActivated?.(bridge.post);
+  const viewStateSub = panel.onDidChangeViewState((e) => {
+    if (e.webviewPanel.active) {
+      options.onWebviewActivated?.(bridge.post);
+    }
+  });
+  panel.onDidDispose(() => {
+    viewStateSub.dispose();
+    bridge.dispose();
+  });
   return panel;
 }

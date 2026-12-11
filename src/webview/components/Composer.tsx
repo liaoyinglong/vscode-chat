@@ -5,8 +5,8 @@ import type {
   AgentDescriptor,
   AgentId,
   ContextUsageState,
-  EditorSelectionContext,
   KeepaliveSessionStatus,
+  ReviewCommentItem,
   SessionConfigState,
   SlashCommandItem,
   UsageQuotaState,
@@ -255,6 +255,93 @@ const styles = stylex.create({
     cursor: 'pointer',
     padding: '1px',
     borderRadius: '4px',
+  },
+  reviewBox: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '4px',
+    padding: '6px 8px',
+    borderRadius: '10px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 14%, transparent)',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 5%, transparent)',
+  },
+  reviewHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '8px',
+  },
+  reviewTitle: {
+    fontSize: '11px',
+    fontWeight: 600,
+    color: 'var(--vscode-descriptionForeground, #a1a1aa)',
+  },
+  reviewClearBtn: {
+    fontSize: '11px',
+    padding: '1px 6px',
+    borderRadius: '5px',
+    borderWidth: 0,
+    borderStyle: 'none',
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 10%, transparent)',
+    },
+    color: {
+      default: 'var(--vscode-descriptionForeground, #a1a1aa)',
+      ':hover': 'var(--vscode-foreground, #e4e4e7)',
+    },
+    cursor: 'pointer',
+  },
+  reviewList: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '3px',
+    maxHeight: '132px',
+    overflowY: 'auto',
+  },
+  reviewItem: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    minWidth: 0,
+    borderRadius: '6px',
+    padding: '3px 5px',
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 8%, transparent)',
+    },
+  },
+  reviewJumpBtn: {
+    flex: 1,
+    minWidth: 0,
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    textAlign: 'left',
+    padding: 0,
+    borderWidth: 0,
+    borderStyle: 'none',
+    backgroundColor: 'transparent',
+    color: 'inherit',
+    cursor: 'pointer',
+  },
+  reviewLoc: {
+    fontFamily: 'var(--vscode-editor-font-family, monospace)',
+    fontSize: '11px',
+    color: 'var(--vscode-textLink-foreground, #60a5fa)',
+    whiteSpace: 'nowrap',
+    flexShrink: 0,
+  },
+  reviewBody: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: '12px',
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
   },
   textarea: {
     width: '100%',
@@ -648,7 +735,7 @@ export function Composer(props: {
   contextUsage: ContextUsageState | null;
   quota: UsageQuotaState | null;
   keepaliveStatus: KeepaliveSessionStatus | null;
-  selections: EditorSelectionContext[];
+  reviewComments: ReviewCommentItem[];
   pendingQuote?: { seq: number; text: string } | null;
   workspaceFiles: WorkspaceFileItem[];
   slashItems: SlashCommandItem[];
@@ -656,7 +743,7 @@ export function Composer(props: {
     text: string,
     options: {
       mentions: string[];
-      selections: EditorSelectionContext[];
+      reviewCommentIds?: string[];
       images: PastedImageItem[];
     }
   ) => void;
@@ -665,6 +752,9 @@ export function Composer(props: {
   onSetConfigOption: (configId: string, value: string) => void;
   onBootstrapConfig: () => void;
   onToggleKeepalivePause: () => void;
+  onRemoveReviewComment: (id: string) => void;
+  onClearReviewComments: () => void;
+  onRevealReviewComment: (id: string) => void;
 }) {
   const [text, setText] = createSignal('');
   const [mentions, setMentions] = createSignal<string[]>([]);
@@ -672,7 +762,6 @@ export function Composer(props: {
   const [previewIndex, setPreviewIndex] = createSignal<number | null>(null);
   const [pasteError, setPasteError] = createSignal<string | null>(null);
   const [isDragging, setIsDragging] = createSignal(false);
-  const [dismissedSelectionKeys, setDismissedSelectionKeys] = createSignal<string[]>([]);
   const [mentionMatch, setMentionMatch] = createSignal<MentionMatch | null>(null);
   const [slashMatch, setSlashMatch] = createSignal<SlashTriggerMatch | null>(null);
   const [selectedIndex, setSelectedIndex] = createSignal(0);
@@ -703,14 +792,6 @@ export function Composer(props: {
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     });
-  });
-
-  const selectionKey = (sel: EditorSelectionContext, idx: number) =>
-    `${sel.path}:${sel.startLine}-${sel.endLine}:${idx}`;
-
-  createEffect(() => {
-    void props.selections;
-    setDismissedSelectionKeys([]);
   });
 
   let lastHandledQuoteSeq = 0;
@@ -751,11 +832,6 @@ export function Composer(props: {
       textareaRef.scrollTop = textareaRef.scrollHeight;
     });
   });
-
-  const activeSelections = () =>
-    props.selections.filter(
-      (sel, idx) => !dismissedSelectionKeys().includes(selectionKey(sel, idx))
-    );
 
   const resize = () => {
     if (!textareaRef) {
@@ -915,15 +991,19 @@ export function Composer(props: {
     resize();
   };
 
+  const canSend = () =>
+    text().trim().length > 0 || images().length > 0 || props.reviewComments.length > 0;
+
   const submit = () => {
     const value = text().trim();
     const attachedImages = images();
-    if ((!value && attachedImages.length === 0) || props.isStreaming) {
+    const reviewCommentIds = props.reviewComments.map((item) => item.id);
+    if ((!value && attachedImages.length === 0 && reviewCommentIds.length === 0) || props.isStreaming) {
       return;
     }
     props.onSend(value, {
       mentions: mentions(),
-      selections: activeSelections(),
+      reviewCommentIds,
       images: attachedImages,
     });
     setText('');
@@ -1100,9 +1180,60 @@ export function Composer(props: {
             }
           }}
         >
+          <Show when={props.reviewComments.length > 0}>
+            <div {...stylex.props(styles.reviewBox)}>
+              <div {...stylex.props(styles.reviewHeader)}>
+                <span {...stylex.props(styles.reviewTitle)}>
+                  待发批注 ({props.reviewComments.length})
+                </span>
+                <button
+                  type="button"
+                  {...stylex.props(styles.reviewClearBtn)}
+                  onClick={() => props.onClearReviewComments()}
+                >
+                  清空
+                </button>
+              </div>
+              <div {...stylex.props(styles.reviewList)}>
+                <For each={props.reviewComments}>
+                  {(item) => {
+                    const loc = () => {
+                      const range =
+                        item.startLine === item.endLine
+                          ? `${item.startLine}`
+                          : `${item.startLine}-${item.endLine}`;
+                      const side = item.diffSide ? ` (${item.diffSide})` : '';
+                      return `${item.relativePath}:${range}${side}`;
+                    };
+                    return (
+                      <div {...stylex.props(styles.reviewItem)}>
+                        <button
+                          type="button"
+                          title={`${loc()}\n${item.body}`}
+                          {...stylex.props(styles.reviewJumpBtn)}
+                          onClick={() => props.onRevealReviewComment(item.id)}
+                        >
+                          <span {...stylex.props(styles.reviewLoc)}>{loc()}</span>
+                          <span {...stylex.props(styles.reviewBody)}>{item.body}</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remove review comment ${loc()}`}
+                          {...stylex.props(styles.chipDismiss)}
+                          onClick={() => props.onRemoveReviewComment(item.id)}
+                        >
+                          <CloseIcon size={10} />
+                        </button>
+                      </div>
+                    );
+                  }}
+                </For>
+              </div>
+            </div>
+          </Show>
+
           <Show
             when={
-              activeSelections().length > 0 ||
               mentions().length > 0 ||
               images().length > 0
             }
@@ -1130,32 +1261,6 @@ export function Composer(props: {
                     </button>
                   </span>
                 )}
-              </For>
-              <For each={props.selections}>
-                {(sel, idx) => {
-                  const key = () => selectionKey(sel, idx());
-                  return (
-                    <Show when={!dismissedSelectionKeys().includes(key())}>
-                      <span {...stylex.props(styles.chip)}>
-                        <span>
-                          {sel.relativePath}:{sel.startLine}-{sel.endLine}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label={`Remove selection ${sel.relativePath}:${sel.startLine}-${sel.endLine}`}
-                          {...stylex.props(styles.chipDismiss)}
-                          onClick={() =>
-                            setDismissedSelectionKeys((prev) =>
-                              prev.includes(key()) ? prev : [...prev, key()]
-                            )
-                          }
-                        >
-                          <CloseIcon size={10} />
-                        </button>
-                      </span>
-                    </Show>
-                  );
-                }}
               </For>
               <For each={mentions()}>
                 {(file) => (
@@ -1466,10 +1571,13 @@ export function Composer(props: {
                   type="button"
                   title="Send (Enter)"
                   aria-label="Send message"
-                  disabled={text().trim().length === 0 && images().length === 0}
+                  disabled={!canSend()}
                   {...stylex.props(
                     styles.sendBtn,
-                    text().trim().length === 0 && images().length === 0 && styles.sendBtnDisabled
+                    text().trim().length === 0 &&
+                      images().length === 0 &&
+                      props.reviewComments.length === 0 &&
+                      styles.sendBtnDisabled
                   )}
                   onClick={submit}
                 >
