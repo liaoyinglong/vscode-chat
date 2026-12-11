@@ -2,6 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { ChatTimeline } from './components/ChatTimeline';
 import { Composer } from './components/Composer';
+import { HistoryIcon, OpenTabIcon, PlusIcon } from './components/Icons';
 import { SessionDrawer } from './components/SessionDrawer';
 import {
   chatState,
@@ -11,6 +12,8 @@ import {
   requestCancelTurn,
   requestDeleteSession,
   requestNewSession,
+  requestRefreshTelemetry,
+  requestSetConfigOption,
   requestSwitchSession,
   sendUserPrompt,
 } from './state/chatStore';
@@ -32,15 +35,37 @@ const styles = stylex.create({
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: '8px 12px',
+    height: '36px',
+    padding: '0 10px 0 12px',
     gap: '8px',
-    borderBottom: '1px solid var(--vscode-panel-border, #27272a)',
+    borderBottomWidth: '1px',
+    borderBottomStyle: 'solid',
+    borderBottomColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 10%, transparent)',
+    flexShrink: 0,
   },
   headerLeft: {
     display: 'flex',
     alignItems: 'center',
     gap: '8px',
     minWidth: 0,
+  },
+  statusDot: {
+    width: '7px',
+    height: '7px',
+    borderRadius: '999px',
+    flexShrink: 0,
+  },
+  dotReady: {
+    backgroundColor: 'var(--vscode-testing-iconPassed, #10b981)',
+  },
+  dotConnecting: {
+    backgroundColor: 'var(--vscode-editorWarning-foreground, #f59e0b)',
+  },
+  dotDisconnected: {
+    backgroundColor: 'var(--vscode-descriptionForeground, rgba(128, 128, 128, 0.45))',
+  },
+  dotError: {
+    backgroundColor: 'var(--vscode-errorForeground, #ef4444)',
   },
   title: {
     fontWeight: 600,
@@ -49,27 +74,82 @@ const styles = stylex.create({
     overflow: 'hidden',
     textOverflow: 'ellipsis',
   },
-  badge: {
-    fontSize: '10px',
-    padding: '1px 6px',
+  workspaceTag: {
+    fontSize: '11px',
+    padding: '1px 7px',
     borderRadius: '999px',
-    border: '1px solid var(--vscode-panel-border, #3f3f46)',
-    color: 'var(--vscode-descriptionForeground, #a1a1aa)',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 7%, transparent)',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    maxWidth: '110px',
+    flexShrink: 1,
   },
   headerActions: {
     display: 'flex',
     alignItems: 'center',
-    gap: '6px',
+    gap: '2px',
     flexShrink: 0,
   },
-  iconBtn: {
-    padding: '3px 8px',
-    borderRadius: '4px',
-    border: '1px solid var(--vscode-panel-border, #3f3f46)',
-    backgroundColor: 'transparent',
-    color: 'var(--vscode-foreground, #e4e4e7)',
-    fontSize: '11px',
+  ghostBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '4px',
+    height: '26px',
+    padding: '0 7px',
+    borderRadius: '6px',
+    borderWidth: 0,
+    borderStyle: 'none',
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 9%, transparent)',
+    },
+    color: {
+      default: 'var(--vscode-descriptionForeground, #71717a)',
+      ':hover': 'var(--vscode-foreground, #e4e4e7)',
+    },
+    fontSize: '12px',
+    fontWeight: 500,
     cursor: 'pointer',
+    transition: 'background-color 120ms ease, color 120ms ease',
+  },
+  ghostIconBtn: {
+    width: '26px',
+    padding: 0,
+  },
+  ghostBtnActive: {
+    backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent)',
+    color: 'var(--vscode-foreground, #e4e4e7)',
+  },
+  heroStage: {
+    flex: 1,
+    display: 'flex',
+    flexDirection: 'column',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingBottom: '14vh',
+    overflowY: 'auto',
+  },
+  heroHeader: {
+    width: '100%',
+    maxWidth: '740px',
+    padding: '0 20px 14px 20px',
+    boxSizing: 'border-box',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '4px',
+  },
+  heroTitle: {
+    fontSize: '20px',
+    fontWeight: 600,
+    letterSpacing: '-0.02em',
+    color: 'var(--vscode-foreground, #e4e4e7)',
+  },
+  heroSubtitle: {
+    fontSize: 'var(--vscode-font-size, 13px)',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
   },
 });
 
@@ -90,40 +170,85 @@ export function App() {
       .map((id) => chatState.sessions[id])
       .filter((s): s is NonNullable<typeof s> => Boolean(s));
 
+  const dotStyle = () => {
+    switch (chatState.connectionState) {
+      case 'ready':
+        return styles.dotReady;
+      case 'connecting':
+        return styles.dotConnecting;
+      case 'error':
+        return styles.dotError;
+      default:
+        return styles.dotDisconnected;
+    }
+  };
+
+  const renderComposer = (isHero: boolean) => (
+    <Composer
+      isHero={isHero}
+      isStreaming={isTurnStreaming()}
+      connectionState={chatState.connectionState}
+      connectionError={chatState.connectionError}
+      sessionConfig={chatState.sessionConfig}
+      contextUsage={chatState.contextUsage}
+      quota={chatState.quota}
+      selection={chatState.editorSelection}
+      workspaceFiles={chatState.workspaceFiles}
+      onSend={(text, options) => sendUserPrompt(text, options)}
+      onCancel={() => requestCancelTurn()}
+      onSetConfigOption={(configId, value) => requestSetConfigOption(configId, value)}
+      onBootstrapConfig={() => requestNewSession()}
+      onRefreshTelemetry={() => requestRefreshTelemetry()}
+    />
+  );
+
   return (
     <div {...stylex.props(styles.shell)}>
       <header {...stylex.props(styles.header)}>
         <div {...stylex.props(styles.headerLeft)}>
+          <span
+            {...stylex.props(styles.statusDot, dotStyle())}
+            title={`ACP: ${chatState.connectionState}`}
+          />
           <span {...stylex.props(styles.title)}>
-            {getActiveSession()?.title ?? 'VSCode Chat'}
+            {getActiveSession()?.title ?? 'New Thread'}
           </span>
-          <span {...stylex.props(styles.badge)}>{chatState.connectionState}</span>
+          <Show when={chatState.workspaceName}>
+            <span {...stylex.props(styles.workspaceTag)}>{chatState.workspaceName}</span>
+          </Show>
         </div>
+
         <div {...stylex.props(styles.headerActions)}>
           <button
             type="button"
-            {...stylex.props(styles.iconBtn)}
+            title="Session history"
+            {...stylex.props(styles.ghostBtn, historyOpen() && styles.ghostBtnActive)}
             onClick={() => setHistoryOpen((prev) => !prev)}
           >
-            History ({orderedSessions().length})
+            <HistoryIcon size={13} />
+            <span>{orderedSessions().length}</span>
           </button>
           <button
             type="button"
-            {...stylex.props(styles.iconBtn)}
+            title="New thread"
+            {...stylex.props(styles.ghostBtn)}
             onClick={() => {
               requestNewSession();
               setHistoryOpen(false);
             }}
           >
-            New
+            <PlusIcon size={13} />
+            <span>New</span>
           </button>
           <Show when={chatState.placement === 'sidebar'}>
             <button
               type="button"
-              {...stylex.props(styles.iconBtn)}
+              title="Open in editor tab"
+              aria-label="Open in editor tab"
+              {...stylex.props(styles.ghostBtn, styles.ghostIconBtn)}
               onClick={() => postToExtension({ type: 'webview/openTab' })}
             >
-              Open Tab
+              <OpenTabIcon size={13} />
             </button>
           </Show>
         </div>
@@ -141,15 +266,23 @@ export function App() {
         />
       </Show>
 
-      <ChatTimeline turns={activeTurns()} />
-
-      <Composer
-        isStreaming={isTurnStreaming()}
-        selection={chatState.editorSelection}
-        workspaceFiles={chatState.workspaceFiles}
-        onSend={(text, options) => sendUserPrompt(text, options)}
-        onCancel={() => requestCancelTurn()}
-      />
+      <Show
+        when={activeTurns().length > 0}
+        fallback={
+          <div {...stylex.props(styles.heroStage)}>
+            <div {...stylex.props(styles.heroHeader)}>
+              <div {...stylex.props(styles.heroTitle)}>What can I help you build?</div>
+              <div {...stylex.props(styles.heroSubtitle)}>
+                Ask about your workspace, edit files, or inspect diffs directly in VSCode.
+              </div>
+            </div>
+            {renderComposer(true)}
+          </div>
+        }
+      >
+        <ChatTimeline turns={activeTurns()} />
+        {renderComposer(false)}
+      </Show>
     </div>
   );
 }

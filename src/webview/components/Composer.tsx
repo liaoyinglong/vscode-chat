@@ -1,20 +1,48 @@
 import * as stylex from '@stylexjs/stylex';
-import { createEffect, createSignal, For, Show } from 'solid-js';
-import type { EditorSelectionContext, WorkspaceFileItem } from '../../shared/protocol';
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import type {
+  AcpConnectionState,
+  ContextUsageState,
+  EditorSelectionContext,
+  SessionConfigState,
+  UsageQuotaState,
+  WorkspaceFileItem,
+} from '../../shared/protocol';
+import {
+  insertImageTokenAtCursor,
+  nextImageTokenLabel,
+  readImageFile,
+  removeImageTokenFromText,
+  type PastedImageItem,
+} from '../utils/inlineImages';
 import { postToExtension } from '../vscodeApi';
+import {
+  ArrowUpIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  CloseIcon,
+  SparkleIcon,
+  StopSquareIcon,
+} from './Icons';
+import { ImagePreviewModal } from './ImagePreviewModal';
+import { TelemetryBar } from './TelemetryBar';
 
 const styles = stylex.create({
   wrapper: {
     position: 'relative',
-    padding: '8px 12px 12px 12px',
+    width: '100%',
+    padding: '8px 16px 12px 16px',
     display: 'flex',
     justifyContent: 'center',
-    borderTop: '1px solid var(--vscode-panel-border, #27272a)',
+    boxSizing: 'border-box',
+  },
+  wrapperHero: {
+    padding: '0 16px',
   },
   container: {
     position: 'relative',
     width: '100%',
-    maxWidth: '780px',
+    maxWidth: '740px',
     display: 'flex',
     flexDirection: 'column',
     gap: '6px',
@@ -24,24 +52,27 @@ const styles = stylex.create({
     bottom: '100%',
     left: 0,
     right: 0,
-    marginBottom: '6px',
-    maxHeight: '200px',
+    marginBottom: '8px',
+    maxHeight: '220px',
     overflowY: 'auto',
-    borderRadius: '8px',
-    border: '1px solid var(--vscode-panel-border, #3f3f46)',
-    backgroundColor: 'var(--vscode-editorWidget-background, #202024)',
-    boxShadow: '0 6px 20px rgba(0, 0, 0, 0.35)',
+    borderRadius: '10px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 16%, transparent)',
+    backgroundColor: 'var(--vscode-editorWidget-background, var(--vscode-editor-background, #1e1e22))',
+    boxShadow: '0 10px 28px rgba(0, 0, 0, 0.22)',
     padding: '4px',
-    zIndex: 20,
+    zIndex: 30,
   },
   mentionItem: {
     display: 'flex',
     alignItems: 'center',
     width: '100%',
     textAlign: 'left',
-    padding: '5px 8px',
-    borderRadius: '5px',
-    border: 'none',
+    padding: '6px 10px',
+    borderRadius: '7px',
+    borderWidth: 0,
+    borderStyle: 'none',
     backgroundColor: 'transparent',
     color: 'var(--vscode-foreground, #e4e4e7)',
     fontFamily: 'var(--vscode-editor-font-family, monospace)',
@@ -49,56 +80,113 @@ const styles = stylex.create({
     cursor: 'pointer',
   },
   mentionItemActive: {
-    backgroundColor: 'var(--vscode-list-activeSelectionBackground, rgba(37,99,235,0.28))',
+    backgroundColor: 'var(--vscode-list-activeSelectionBackground, rgba(59, 130, 246, 0.18))',
+  },
+  card: {
+    position: 'relative',
+    width: '100%',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '8px',
+    padding: '12px 14px 10px 14px',
+    borderRadius: '14px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 14%, transparent)',
+    backgroundColor: 'var(--vscode-input-background, var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.06)))',
+    boxShadow: '0 2px 12px rgba(0, 0, 0, 0.05)',
+    boxSizing: 'border-box',
+    transition: 'border-color 140ms ease, box-shadow 140ms ease',
+  },
+  cardFocused: {
+    borderColor: 'var(--vscode-focusBorder, #3b82f6)',
+    boxShadow: '0 4px 16px rgba(0, 0, 0, 0.08)',
+  },
+  cardDragging: {
+    borderColor: 'var(--vscode-focusBorder, #3b82f6)',
+    borderStyle: 'dashed',
   },
   contextRow: {
     display: 'flex',
     flexWrap: 'wrap',
+    alignItems: 'center',
     gap: '6px',
+  },
+  imageChip: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '6px',
+    padding: '2px 6px 2px 3px',
+    borderRadius: '8px',
+    fontSize: '11px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 16%, transparent)',
+    backgroundColor: 'rgba(128, 128, 128, 0.08)',
+    color: 'var(--vscode-foreground, #e4e4e7)',
+  },
+  imagePreviewTrigger: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '6px',
+    padding: 0,
+    borderWidth: 0,
+    borderStyle: 'none',
+    backgroundColor: 'transparent',
+    color: 'inherit',
+    cursor: 'pointer',
+  },
+  imageThumb: {
+    width: '22px',
+    height: '22px',
+    borderRadius: '5px',
+    objectFit: 'cover',
+    display: 'block',
+    flexShrink: 0,
+  },
+  imageTokenLabel: {
+    fontFamily: 'var(--vscode-editor-font-family, monospace)',
+    fontSize: '11px',
   },
   chip: {
     display: 'inline-flex',
     alignItems: 'center',
-    gap: '6px',
+    gap: '5px',
     padding: '2px 8px',
     borderRadius: '999px',
     fontSize: '11px',
-    border: '1px solid var(--vscode-panel-border, #3f3f46)',
-    backgroundColor: 'rgba(96, 165, 250, 0.12)',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 16%, transparent)',
+    backgroundColor: 'rgba(128, 128, 128, 0.08)',
     color: 'var(--vscode-foreground, #e4e4e7)',
   },
   chipDismiss: {
-    border: 'none',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 0,
+    borderStyle: 'none',
     backgroundColor: 'transparent',
-    color: 'var(--vscode-descriptionForeground, #a1a1aa)',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
     cursor: 'pointer',
-    padding: 0,
-    fontSize: '12px',
-    lineHeight: 1,
-  },
-  card: {
-    width: '100%',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '6px',
-    padding: '8px 10px',
-    borderRadius: '10px',
-    border: '1px solid var(--vscode-input-border, #3f3f46)',
-    backgroundColor: 'var(--vscode-input-background, rgba(128,128,128,0.12))',
-    boxSizing: 'border-box',
+    padding: '1px',
+    borderRadius: '4px',
   },
   textarea: {
     width: '100%',
     resize: 'none',
-    border: 'none',
+    borderWidth: 0,
+    borderStyle: 'none',
     outline: 'none',
     backgroundColor: 'transparent',
-    color: 'var(--vscode-input-foreground, #e4e4e7)',
+    color: 'var(--vscode-input-foreground, var(--vscode-foreground, #e4e4e7))',
     fontFamily: 'var(--vscode-font-family, system-ui, sans-serif)',
     fontSize: 'var(--vscode-font-size, 13px)',
-    lineHeight: 1.45,
-    minHeight: '38px',
-    maxHeight: '160px',
+    lineHeight: 1.5,
+    minHeight: '40px',
+    maxHeight: '180px',
+    padding: 0,
     boxSizing: 'border-box',
   },
   footer: {
@@ -106,30 +194,192 @@ const styles = stylex.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: '8px',
+    paddingTop: '2px',
   },
-  hint: {
+  footerLeft: {
+    position: 'relative',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    minWidth: 0,
+    flex: 1,
+  },
+  footerRight: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    flexShrink: 0,
+  },
+  modelBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '5px',
+    maxWidth: '100%',
+    padding: '4px 8px',
+    borderRadius: '8px',
+    borderWidth: 0,
+    borderStyle: 'none',
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': 'rgba(128, 128, 128, 0.12)',
+    },
+    color: {
+      default: 'var(--vscode-descriptionForeground, #71717a)',
+      ':hover': 'var(--vscode-foreground, #e4e4e7)',
+    },
+    fontSize: '12px',
+    fontWeight: 500,
+    cursor: 'pointer',
+    transition: 'background-color 120ms ease, color 120ms ease',
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+  },
+  modelBtnOpen: {
+    backgroundColor: 'rgba(128, 128, 128, 0.14)',
+    color: 'var(--vscode-foreground, #e4e4e7)',
+  },
+  sparkIcon: {
+    color: 'var(--vscode-textLink-foreground, #3b82f6)',
+    display: 'inline-flex',
+    alignItems: 'center',
+    flexShrink: 0,
+  },
+  effortMuted: {
+    opacity: 0.78,
+    fontWeight: 400,
+  },
+  modelMenu: {
+    position: 'absolute',
+    bottom: 'calc(100% + 8px)',
+    left: 0,
+    minWidth: '230px',
+    maxWidth: '300px',
+    maxHeight: '280px',
+    overflowY: 'auto',
+    borderRadius: '10px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 16%, transparent)',
+    backgroundColor: 'var(--vscode-editorWidget-background, var(--vscode-editor-background, #1e1e22))',
+    boxShadow: '0 10px 28px rgba(0, 0, 0, 0.22)',
+    padding: '6px',
+    zIndex: 40,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '4px',
+  },
+  menuSectionLabel: {
     fontSize: '11px',
-    color: 'var(--vscode-descriptionForeground, #a1a1aa)',
+    fontWeight: 600,
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    padding: '4px 8px 2px 8px',
+  },
+  menuStatus: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '8px',
+    padding: '6px 8px',
+    fontSize: '12px',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+  },
+  menuRetryBtn: {
+    padding: '2px 8px',
+    borderRadius: '6px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 18%, transparent)',
+    backgroundColor: 'transparent',
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    fontSize: '11px',
+    cursor: 'pointer',
+  },
+  menuItem: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
+    textAlign: 'left',
+    padding: '5px 8px',
+    borderRadius: '7px',
+    borderWidth: 0,
+    borderStyle: 'none',
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': 'rgba(128, 128, 128, 0.12)',
+    },
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    fontSize: '12px',
+    cursor: 'pointer',
+  },
+  menuItemSelected: {
+    backgroundColor: 'var(--vscode-list-activeSelectionBackground, rgba(59, 130, 246, 0.18))',
+    fontWeight: 600,
+  },
+  effortPills: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: '4px',
+    padding: '2px 6px 4px 6px',
+  },
+  effortPill: {
+    padding: '3px 9px',
+    borderRadius: '999px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 18%, transparent)',
+    backgroundColor: 'transparent',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    fontSize: '11px',
+    cursor: 'pointer',
+  },
+  effortPillActive: {
+    backgroundColor: 'var(--vscode-button-background, #2563eb)',
+    borderColor: 'transparent',
+    color: 'var(--vscode-button-foreground, #ffffff)',
   },
   sendBtn: {
-    padding: '4px 12px',
-    borderRadius: '6px',
-    border: 'none',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '28px',
+    height: '28px',
+    padding: 0,
+    borderRadius: '999px',
+    borderWidth: 0,
+    borderStyle: 'none',
     cursor: 'pointer',
-    fontSize: '12px',
-    fontWeight: 500,
     color: 'var(--vscode-button-foreground, #ffffff)',
     backgroundColor: 'var(--vscode-button-background, #2563eb)',
+    opacity: {
+      default: 1,
+      ':hover': 0.88,
+    },
+    transition: 'opacity 120ms ease, background-color 120ms ease',
+  },
+  sendBtnDisabled: {
+    backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 14%, transparent)',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    opacity: 1,
+    cursor: 'default',
   },
   stopBtn: {
-    padding: '4px 12px',
-    borderRadius: '6px',
-    border: '1px solid var(--vscode-panel-border, #3f3f46)',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '5px',
+    height: '28px',
+    padding: '0 10px',
+    borderRadius: '999px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'var(--vscode-errorForeground, rgba(239, 68, 68, 0.4))',
     cursor: 'pointer',
     fontSize: '12px',
     fontWeight: 500,
-    color: 'var(--vscode-foreground, #e4e4e7)',
-    backgroundColor: 'rgba(239, 68, 68, 0.2)',
+    color: 'var(--vscode-errorForeground, #ef4444)',
+    backgroundColor: 'var(--vscode-inputValidation-errorBackground, rgba(239, 68, 68, 0.12))',
   },
 });
 
@@ -152,22 +402,61 @@ function findMentionAtCursor(value: string, cursorPos: number): MentionMatch | n
 }
 
 export function Composer(props: {
+  isHero?: boolean;
   isStreaming: boolean;
+  connectionState: AcpConnectionState;
+  connectionError?: string;
+  sessionConfig: SessionConfigState | null;
+  contextUsage: ContextUsageState | null;
+  quota: UsageQuotaState | null;
   selection: EditorSelectionContext | null;
   workspaceFiles: WorkspaceFileItem[];
   onSend: (
     text: string,
-    options: { mentions: string[]; selection: EditorSelectionContext | null }
+    options: {
+      mentions: string[];
+      selection: EditorSelectionContext | null;
+      images: PastedImageItem[];
+    }
   ) => void;
   onCancel: () => void;
+  onSetConfigOption: (configId: string, value: string) => void;
+  onBootstrapConfig: () => void;
+  onRefreshTelemetry: () => void;
 }) {
   const [text, setText] = createSignal('');
   const [mentions, setMentions] = createSignal<string[]>([]);
+  const [images, setImages] = createSignal<PastedImageItem[]>([]);
+  const [previewIndex, setPreviewIndex] = createSignal<number | null>(null);
+  const [pasteError, setPasteError] = createSignal<string | null>(null);
+  const [isDragging, setIsDragging] = createSignal(false);
   const [includeSelection, setIncludeSelection] = createSignal(true);
   const [mentionMatch, setMentionMatch] = createSignal<MentionMatch | null>(null);
   const [selectedIndex, setSelectedIndex] = createSignal(0);
+  const [modelMenuOpen, setModelMenuOpen] = createSignal(false);
+  const [focused, setFocused] = createSignal(false);
 
   let textareaRef: HTMLTextAreaElement | undefined;
+  let modelMenuWrapRef: HTMLDivElement | undefined;
+
+  onMount(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      if (modelMenuOpen() && modelMenuWrapRef && !modelMenuWrapRef.contains(e.target as Node)) {
+        setModelMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && modelMenuOpen()) {
+        setModelMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    onCleanup(() => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    });
+  });
 
   createEffect(() => {
     if (props.selection) {
@@ -180,7 +469,7 @@ export function Composer(props: {
       return;
     }
     textareaRef.style.height = 'auto';
-    textareaRef.style.height = `${Math.min(textareaRef.scrollHeight, 160)}px`;
+    textareaRef.style.height = `${Math.min(textareaRef.scrollHeight, 180)}px`;
   };
 
   const updateMentionQuery = () => {
@@ -226,29 +515,95 @@ export function Composer(props: {
     });
   };
 
+  const attachImageFiles = async (files: File[]) => {
+    const imageFiles = files.filter((f) => f.type.startsWith('image/'));
+    if (imageFiles.length === 0) {
+      return;
+    }
+
+    let currentText = text();
+    let cursorStart = textareaRef?.selectionStart ?? currentText.length;
+    let cursorEnd = textareaRef?.selectionEnd ?? currentText.length;
+    let currentImages = [...images()];
+
+    setPasteError(null);
+    for (const file of imageFiles) {
+      try {
+        const encoded = await readImageFile(file);
+        const token = nextImageTokenLabel(currentImages);
+        const item: PastedImageItem = {
+          id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          token,
+          mimeType: encoded.mimeType,
+          data: encoded.data,
+          dataUrl: encoded.dataUrl,
+          name: encoded.name,
+        };
+        const inserted = insertImageTokenAtCursor(currentText, cursorStart, cursorEnd, token);
+        currentText = inserted.nextValue;
+        cursorStart = inserted.nextCursor;
+        cursorEnd = inserted.nextCursor;
+        currentImages = [...currentImages, item];
+      } catch (err) {
+        setPasteError(err instanceof Error ? err.message : 'Failed to read pasted image');
+      }
+    }
+
+    setImages(currentImages);
+    setText(currentText);
+    resize();
+    queueMicrotask(() => {
+      if (!textareaRef) {
+        return;
+      }
+      textareaRef.focus();
+      textareaRef.setSelectionRange(cursorStart, cursorEnd);
+    });
+  };
+
+  const removeImage = (item: PastedImageItem) => {
+    setImages((prev) => prev.filter((img) => img.id !== item.id));
+    setText((prev) => removeImageTokenFromText(prev, item.token));
+    resize();
+  };
+
   const submit = () => {
     const value = text().trim();
-    if (!value || props.isStreaming) {
+    const attachedImages = images();
+    if ((!value && attachedImages.length === 0) || props.isStreaming) {
       return;
     }
     const activeSelection = includeSelection() ? props.selection : null;
     props.onSend(value, {
       mentions: mentions(),
       selection: activeSelection,
+      images: attachedImages,
     });
     setText('');
     setMentions([]);
+    setImages([]);
     setMentionMatch(null);
     if (textareaRef) {
-      textareaRef.style.height = '38px';
+      textareaRef.style.height = '40px';
     }
   };
 
   const showMentionPopup = () =>
     Boolean(mentionMatch()) && props.workspaceFiles.length > 0;
 
+  const modelLabel = () => props.sessionConfig?.modelName ?? 'Gemini 4 Hydrogen';
+  const effortLabel = () => {
+    const raw = props.sessionConfig?.effortLabel ?? props.sessionConfig?.effortId ?? 'med';
+    return raw.toLowerCase() === 'medium' ? 'med' : raw;
+  };
+  const hasConfigMenu = () =>
+    Boolean(
+      (props.sessionConfig?.availableModels && props.sessionConfig.availableModels.length > 0) ||
+        (props.sessionConfig?.availableEfforts && props.sessionConfig.availableEfforts.length > 0)
+    );
+
   return (
-    <div {...stylex.props(styles.wrapper)}>
+    <div {...stylex.props(styles.wrapper, props.isHero && styles.wrapperHero)}>
       <div {...stylex.props(styles.container)}>
         <Show when={showMentionPopup()}>
           <div {...stylex.props(styles.mentionPopup)}>
@@ -272,50 +627,137 @@ export function Composer(props: {
           </div>
         </Show>
 
-        <Show when={(includeSelection() && props.selection) || mentions().length > 0}>
-          <div {...stylex.props(styles.contextRow)}>
-            <Show when={includeSelection() && props.selection}>
-              {(sel) => (
-                <span {...stylex.props(styles.chip)}>
-                  <span>
-                    Selection: {sel().relativePath}:{sel().startLine}-{sel().endLine}
+        <div
+          {...stylex.props(
+            styles.card,
+            focused() && styles.cardFocused,
+            isDragging() && styles.cardDragging
+          )}
+          onDragOver={(e) => {
+            if (e.dataTransfer?.types.includes('Files')) {
+              e.preventDefault();
+              setIsDragging(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setIsDragging(false);
+            }
+          }}
+          onDrop={(e) => {
+            setIsDragging(false);
+            const dropped = Array.from(e.dataTransfer?.files ?? []);
+            const hasImage = dropped.some((f) => f.type.startsWith('image/'));
+            if (hasImage) {
+              e.preventDefault();
+              void attachImageFiles(dropped);
+            }
+          }}
+        >
+          <Show
+            when={
+              (includeSelection() && props.selection) ||
+              mentions().length > 0 ||
+              images().length > 0
+            }
+          >
+            <div {...stylex.props(styles.contextRow)}>
+              <For each={images()}>
+                {(img, index) => (
+                  <span {...stylex.props(styles.imageChip)} title={img.name ?? img.token}>
+                    <button
+                      type="button"
+                      aria-label={`Preview ${img.token}`}
+                      {...stylex.props(styles.imagePreviewTrigger)}
+                      onClick={() => setPreviewIndex(index())}
+                    >
+                      <img src={img.dataUrl} alt={img.token} {...stylex.props(styles.imageThumb)} />
+                      <span {...stylex.props(styles.imageTokenLabel)}>{img.token}</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${img.token}`}
+                      {...stylex.props(styles.chipDismiss)}
+                      onClick={() => removeImage(img)}
+                    >
+                      <CloseIcon size={10} />
+                    </button>
                   </span>
-                  <button
-                    type="button"
-                    {...stylex.props(styles.chipDismiss)}
-                    onClick={() => setIncludeSelection(false)}
-                  >
-                    ×
-                  </button>
-                </span>
-              )}
-            </Show>
-            <For each={mentions()}>
-              {(file) => (
-                <span {...stylex.props(styles.chip)}>
-                  <span>@{file}</span>
-                  <button
-                    type="button"
-                    {...stylex.props(styles.chipDismiss)}
-                    onClick={() =>
-                      setMentions((prev) => prev.filter((item) => item !== file))
-                    }
-                  >
-                    ×
-                  </button>
-                </span>
-              )}
-            </For>
-          </div>
-        </Show>
+                )}
+              </For>
+              <Show when={includeSelection() && props.selection}>
+                {(sel) => (
+                  <span {...stylex.props(styles.chip)}>
+                    <span>
+                      {sel().relativePath}:{sel().startLine}-{sel().endLine}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Remove selection"
+                      {...stylex.props(styles.chipDismiss)}
+                      onClick={() => setIncludeSelection(false)}
+                    >
+                      <CloseIcon size={10} />
+                    </button>
+                  </span>
+                )}
+              </Show>
+              <For each={mentions()}>
+                {(file) => (
+                  <span {...stylex.props(styles.chip)}>
+                    <span>@{file}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove @${file}`}
+                      {...stylex.props(styles.chipDismiss)}
+                      onClick={() =>
+                        setMentions((prev) => prev.filter((item) => item !== file))
+                      }
+                    >
+                      <CloseIcon size={10} />
+                    </button>
+                  </span>
+                )}
+              </For>
+            </div>
+          </Show>
 
-        <div {...stylex.props(styles.card)}>
+          <Show when={pasteError()}>
+            <div style={{ 'font-size': '11px', color: 'var(--vscode-errorForeground, #ef4444)' }}>
+              {pasteError()}
+            </div>
+          </Show>
+
           <textarea
             ref={textareaRef}
             rows={1}
             value={text()}
-            placeholder="Ask agy acp... (@ to mention files, Enter to send)"
+            placeholder="Ask anything... @ to mention files, paste images"
             {...stylex.props(styles.textarea)}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            onPaste={(e) => {
+              const items = Array.from(e.clipboardData?.items ?? []);
+              const imageFiles: File[] = [];
+              for (const item of items) {
+                if (item.kind === 'file' && item.type.startsWith('image/')) {
+                  const file = item.getAsFile();
+                  if (file) {
+                    imageFiles.push(file);
+                  }
+                }
+              }
+              if (imageFiles.length === 0) {
+                const fallbackFiles = Array.from(e.clipboardData?.files ?? []).filter((f) =>
+                  f.type.startsWith('image/')
+                );
+                imageFiles.push(...fallbackFiles);
+              }
+              if (imageFiles.length > 0) {
+                e.preventDefault();
+                void attachImageFiles(imageFiles);
+              }
+            }}
             onInput={(e) => {
               setText(e.currentTarget.value);
               resize();
@@ -326,15 +768,13 @@ export function Composer(props: {
               if (showMentionPopup()) {
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();
-                  setSelectedIndex((i) =>
-                    (i + 1) % props.workspaceFiles.length
-                  );
+                  setSelectedIndex((i) => (i + 1) % props.workspaceFiles.length);
                   return;
                 }
                 if (e.key === 'ArrowUp') {
                   e.preventDefault();
-                  setSelectedIndex((i) =>
-                    (i - 1 + props.workspaceFiles.length) % props.workspaceFiles.length
+                  setSelectedIndex(
+                    (i) => (i - 1 + props.workspaceFiles.length) % props.workspaceFiles.length
                   );
                   return;
                 }
@@ -358,33 +798,175 @@ export function Composer(props: {
               }
             }}
           />
+
           <div {...stylex.props(styles.footer)}>
-            <span {...stylex.props(styles.hint)}>
-              @ mention files · Enter send · Shift+Enter newline
-            </span>
-            <Show
-              when={!props.isStreaming}
-              fallback={
-                <button
-                  type="button"
-                  {...stylex.props(styles.stopBtn)}
-                  onClick={() => props.onCancel()}
-                >
-                  Stop
-                </button>
-              }
-            >
+            <div ref={modelMenuWrapRef} {...stylex.props(styles.footerLeft)}>
               <button
                 type="button"
-                {...stylex.props(styles.sendBtn)}
-                onClick={submit}
+                aria-haspopup="menu"
+                aria-expanded={modelMenuOpen()}
+                {...stylex.props(styles.modelBtn, modelMenuOpen() && styles.modelBtnOpen)}
+                title="Switch model or reasoning effort"
+                onClick={() => {
+                  const nextOpen = !modelMenuOpen();
+                  setModelMenuOpen(nextOpen);
+                  if (nextOpen && !hasConfigMenu() && props.connectionState !== 'connecting') {
+                    props.onBootstrapConfig();
+                  }
+                }}
               >
-                Send
+                <span {...stylex.props(styles.sparkIcon)}>
+                  <SparkleIcon size={12} />
+                </span>
+                <span>{modelLabel()}</span>
+                <span {...stylex.props(styles.effortMuted)}>· {effortLabel()}</span>
+                <ChevronDownIcon size={12} />
               </button>
-            </Show>
+
+              <Show when={modelMenuOpen()}>
+                <div role="menu" {...stylex.props(styles.modelMenu)}>
+                  <Show
+                    when={hasConfigMenu()}
+                    fallback={
+                      <div {...stylex.props(styles.menuStatus)}>
+                        <span>
+                          {props.connectionState === 'error'
+                            ? props.connectionError ?? 'Failed to load models'
+                            : 'Loading models & effort…'}
+                        </span>
+                        <Show when={props.connectionState === 'error'}>
+                          <button
+                            type="button"
+                            {...stylex.props(styles.menuRetryBtn)}
+                            onClick={() => props.onBootstrapConfig()}
+                          >
+                            Retry
+                          </button>
+                        </Show>
+                      </div>
+                    }
+                  >
+                    <Show
+                      when={
+                        props.sessionConfig?.availableModels &&
+                        props.sessionConfig.availableModels.length > 0
+                      }
+                    >
+                      <div {...stylex.props(styles.menuSectionLabel)}>Model</div>
+                      <For each={props.sessionConfig!.availableModels}>
+                        {(m) => {
+                          const isSelected = () => m.value === props.sessionConfig?.modelId;
+                          return (
+                            <button
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={isSelected()}
+                              {...stylex.props(
+                                styles.menuItem,
+                                isSelected() && styles.menuItemSelected
+                              )}
+                              onClick={() => {
+                                const cfgId = props.sessionConfig?.modelConfigId ?? 'model';
+                                props.onSetConfigOption(cfgId, m.value);
+                                setModelMenuOpen(false);
+                              }}
+                            >
+                              <span>{m.name}</span>
+                              <Show when={isSelected()}>
+                                <CheckIcon size={12} />
+                              </Show>
+                            </button>
+                          );
+                        }}
+                      </For>
+                    </Show>
+
+                    <Show
+                      when={
+                        props.sessionConfig?.availableEfforts &&
+                        props.sessionConfig.availableEfforts.length > 0
+                      }
+                    >
+                      <div {...stylex.props(styles.menuSectionLabel)}>Reasoning</div>
+                      <div {...stylex.props(styles.effortPills)}>
+                        <For each={props.sessionConfig!.availableEfforts}>
+                          {(eff) => {
+                            const isSelected = () => eff.value === props.sessionConfig?.effortId;
+                            return (
+                              <button
+                                type="button"
+                                role="menuitemradio"
+                                aria-checked={isSelected()}
+                                {...stylex.props(
+                                  styles.effortPill,
+                                  isSelected() && styles.effortPillActive
+                                )}
+                                onClick={() => {
+                                  const cfgId =
+                                    props.sessionConfig?.effortConfigId ?? 'thought_level';
+                                  props.onSetConfigOption(cfgId, eff.value);
+                                  setModelMenuOpen(false);
+                                }}
+                              >
+                                {eff.name}
+                              </button>
+                            );
+                          }}
+                        </For>
+                      </div>
+                    </Show>
+                  </Show>
+                </div>
+              </Show>
+            </div>
+
+            <div {...stylex.props(styles.footerRight)}>
+              <Show
+                when={!props.isStreaming}
+                fallback={
+                  <button
+                    type="button"
+                    {...stylex.props(styles.stopBtn)}
+                    onClick={() => props.onCancel()}
+                  >
+                    <StopSquareIcon size={11} />
+                    <span>Stop</span>
+                  </button>
+                }
+              >
+                <button
+                  type="button"
+                  title="Send (Enter)"
+                  aria-label="Send message"
+                  disabled={text().trim().length === 0 && images().length === 0}
+                  {...stylex.props(
+                    styles.sendBtn,
+                    text().trim().length === 0 && images().length === 0 && styles.sendBtnDisabled
+                  )}
+                  onClick={submit}
+                >
+                  <ArrowUpIcon size={14} />
+                </button>
+              </Show>
+            </div>
           </div>
         </div>
+
+        <TelemetryBar
+          contextUsage={props.contextUsage}
+          quota={props.quota}
+          onRefresh={props.onRefreshTelemetry}
+        />
       </div>
+
+      <Show when={previewIndex() !== null && images().length > 0}>
+        <ImagePreviewModal
+          images={images()}
+          index={previewIndex() ?? 0}
+          onChangeIndex={(next) => setPreviewIndex(next)}
+          onClose={() => setPreviewIndex(null)}
+        />
+      </Show>
     </div>
   );
 }

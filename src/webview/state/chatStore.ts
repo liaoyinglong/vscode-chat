@@ -2,9 +2,10 @@ import { createStore, produce } from 'solid-js/store';
 import type {
   EditorSelectionContext,
   ExtensionToWebviewMessage,
+  ImageAttachment,
   PersistedSession,
 } from '../../shared/protocol';
-import type { ChatRootState, ChatSessionState, ChatTurn } from '../types';
+import type { ChatRootState, ChatSessionState, ChatTurn, ChatTurnImage } from '../types';
 import { postToExtension } from '../vscodeApi';
 
 const [state, setState] = createStore<ChatRootState>({
@@ -16,18 +17,29 @@ const [state, setState] = createStore<ChatRootState>({
   sessionOrder: [],
   editorSelection: null,
   workspaceFiles: [],
+  gitBranch: null,
+  quota: null,
+  sessionConfig: null,
+  contextUsage: null,
 });
 
 let localDraftCounter = 0;
 
 function hydrateSessions(draft: ChatRootState, sessions: PersistedSession[], activeId: string | null): void {
+  const prevSessions = draft.sessions;
   const nextSessions: Record<string, ChatSessionState> = {};
   const order: string[] = [];
   for (const s of sessions) {
+    const prevTurns = prevSessions[s.id]?.turns ?? [];
     nextSessions[s.id] = {
       id: s.id,
       title: s.title,
-      turns: s.turns.map((t) => ({ ...t })),
+      turns: s.turns.map((t, idx) => {
+        const prev = prevTurns[idx];
+        const preservedImages =
+          prev && prev.role === 'user' && prev.text === t.text ? prev.images : undefined;
+        return preservedImages ? { ...t, images: preservedImages } : { ...t };
+      }),
       createdAt: s.createdAt,
       updatedAt: s.updatedAt,
     };
@@ -84,6 +96,10 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
           draft.workspaceName = message.payload.workspaceName;
           draft.connectionState = message.payload.connectionState;
           draft.editorSelection = message.payload.selection;
+          draft.gitBranch = message.payload.gitBranch ?? null;
+          draft.quota = message.payload.quota ?? null;
+          draft.sessionConfig = message.payload.sessionConfig ?? null;
+          draft.contextUsage = message.payload.contextUsage ?? null;
           hydrateSessions(draft, message.payload.sessions, message.payload.activeSessionId);
           break;
         }
@@ -97,6 +113,25 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
         }
         case 'host/workspaceFiles': {
           draft.workspaceFiles = message.payload.files;
+          break;
+        }
+        case 'host/telemetry': {
+          if (message.payload.gitBranch !== undefined) {
+            draft.gitBranch = message.payload.gitBranch;
+          }
+          if (message.payload.quota !== undefined) {
+            draft.quota = message.payload.quota;
+          }
+          break;
+        }
+        case 'acp/sessionConfig': {
+          draft.sessionConfig = message.payload.config;
+          break;
+        }
+        case 'acp/usageUpdate': {
+          if (!draft.activeSessionId || draft.activeSessionId === message.payload.sessionId) {
+            draft.contextUsage = message.payload.usage;
+          }
           break;
         }
         case 'acp/connectionState': {
@@ -204,12 +239,28 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
 
 export function sendUserPrompt(
   text: string,
-  options?: { mentions?: string[]; selection?: EditorSelectionContext | null }
+  options?: {
+    mentions?: string[];
+    selection?: EditorSelectionContext | null;
+    images?: Array<ImageAttachment & { dataUrl: string }>;
+  }
 ): void {
   const trimmed = text.trim();
-  if (!trimmed) {
+  const attachedImages = options?.images ?? [];
+  if (!trimmed && attachedImages.length === 0) {
     return;
   }
+  const displayText = trimmed || attachedImages.map((img) => img.token).join(' ');
+  const turnImages: ChatTurnImage[] | undefined =
+    attachedImages.length > 0
+      ? attachedImages.map((img) => ({
+          id: img.id,
+          token: img.token,
+          mimeType: img.mimeType,
+          dataUrl: img.dataUrl,
+          name: img.name,
+        }))
+      : undefined;
 
   let sessionIdForSend: string | undefined;
   setState(
@@ -221,12 +272,13 @@ export function sendUserPrompt(
       }
       const session = ensureSessionBucket(draft, sid);
       if (session.turns.length === 0) {
-        session.title = trimmed.slice(0, 48);
+        session.title = displayText.slice(0, 48);
       }
       session.turns.push({
         id: `user-${Date.now()}`,
         role: 'user',
-        text: trimmed,
+        text: displayText,
+        images: turnImages,
         createdAt: Date.now(),
       });
       session.turns.push({
@@ -247,9 +299,19 @@ export function sendUserPrompt(
     type: 'acp/sendPrompt',
     payload: {
       sessionId: sessionIdForSend,
-      text: trimmed,
+      text: displayText,
       mentions: options?.mentions,
       selection: options?.selection,
+      images:
+        attachedImages.length > 0
+          ? attachedImages.map(({ id, token, mimeType, data, name }) => ({
+              id,
+              token,
+              mimeType,
+              data,
+              name,
+            }))
+          : undefined,
     },
   });
 }
@@ -280,6 +342,22 @@ export function requestCancelTurn(): void {
   postToExtension({
     type: 'acp/cancelTurn',
     payload: { sessionId: sid },
+  });
+}
+
+export function requestRefreshTelemetry(): void {
+  postToExtension({ type: 'webview/refreshTelemetry' });
+}
+
+export function requestSetConfigOption(configId: string, value: string): void {
+  const sid = state.activeSessionId;
+  postToExtension({
+    type: 'acp/setConfigOption',
+    payload: {
+      sessionId: sid && !sid.startsWith('pending-') ? sid : undefined,
+      configId,
+      value,
+    },
   });
 }
 

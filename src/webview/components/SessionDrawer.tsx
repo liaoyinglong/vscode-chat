@@ -1,11 +1,14 @@
 import * as stylex from '@stylexjs/stylex';
 import { For, Show } from 'solid-js';
 import type { ChatSessionState } from '../types';
+import { TrashIcon } from './Icons';
 
 const styles = stylex.create({
   drawer: {
-    borderBottom: '1px solid var(--vscode-panel-border, #27272a)',
-    backgroundColor: 'var(--vscode-sideBarSectionHeader-background, rgba(128,128,128,0.08))',
+    borderBottomWidth: '1px',
+    borderBottomStyle: 'solid',
+    borderBottomColor: 'var(--vscode-panel-border, rgba(128, 128, 128, 0.18))',
+    backgroundColor: 'var(--vscode-sideBarSectionHeader-background, rgba(128, 128, 128, 0.06))',
     maxHeight: '220px',
     overflowY: 'auto',
     padding: '8px 12px',
@@ -15,7 +18,7 @@ const styles = stylex.create({
   },
   empty: {
     fontSize: '12px',
-    color: 'var(--vscode-descriptionForeground, #a1a1aa)',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
     padding: '4px 0',
   },
   row: {
@@ -23,13 +26,20 @@ const styles = stylex.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: '8px',
-    padding: '5px 8px',
-    borderRadius: '6px',
+    padding: '6px 8px',
+    borderRadius: '7px',
     cursor: 'pointer',
-    border: '1px solid transparent',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'transparent',
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': 'rgba(128, 128, 128, 0.08)',
+    },
+    transition: 'background-color 120ms ease',
   },
   rowActive: {
-    backgroundColor: 'var(--vscode-list-activeSelectionBackground, rgba(37,99,235,0.22))',
+    backgroundColor: 'var(--vscode-list-activeSelectionBackground, rgba(59, 130, 246, 0.16))',
     borderColor: 'var(--vscode-focusBorder, #3b82f6)',
   },
   info: {
@@ -37,6 +47,7 @@ const styles = stylex.create({
     flexDirection: 'column',
     minWidth: 0,
     flex: 1,
+    gap: '2px',
   },
   title: {
     fontSize: '12px',
@@ -46,17 +57,26 @@ const styles = stylex.create({
     textOverflow: 'ellipsis',
   },
   meta: {
-    fontSize: '10px',
-    color: 'var(--vscode-descriptionForeground, #a1a1aa)',
+    fontSize: '11px',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
   },
   deleteBtn: {
-    border: 'none',
-    backgroundColor: 'transparent',
-    color: 'var(--vscode-descriptionForeground, #a1a1aa)',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 0,
+    borderStyle: 'none',
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': 'rgba(128, 128, 128, 0.14)',
+    },
+    color: {
+      default: 'var(--vscode-descriptionForeground, #71717a)',
+      ':hover': 'var(--vscode-errorForeground, #ef4444)',
+    },
     cursor: 'pointer',
-    fontSize: '11px',
-    padding: '2px 6px',
-    borderRadius: '4px',
+    padding: '4px',
+    borderRadius: '6px',
   },
 });
 
@@ -88,13 +108,15 @@ export function SessionDrawer(props: {
                 </div>
                 <button
                   type="button"
+                  title="Delete session"
+                  aria-label="Delete session"
                   {...stylex.props(styles.deleteBtn)}
                   onClick={(e) => {
                     e.stopPropagation();
                     props.onDelete(session.id);
                   }}
                 >
-                  Delete
+                  <TrashIcon size={12} />
                 </button>
               </div>
             );

@@ -1,6 +1,9 @@
 import type {
   AcpConnectionState,
+  ContextUsageState,
   EditorSelectionContext,
+  SessionConfigState,
+  UsageQuotaState,
   WebviewPlacement,
   WorkspaceFileItem,
 } from '../shared/protocol';
@@ -16,10 +19,19 @@ export interface ToolCallItem {
   diff?: { path: string; oldText?: string | null; newText: string };
 }
 
+export interface ChatTurnImage {
+  id: string;
+  token: string;
+  mimeType: string;
+  dataUrl: string;
+  name?: string;
+}
+
 export interface ChatTurn {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  images?: ChatTurnImage[];
   thought?: string;
   toolCalls?: ToolCallItem[];
   isStreaming?: boolean;
@@ -46,4 +58,8 @@ export interface ChatRootState {
   sessionOrder: string[];
   editorSelection: EditorSelectionContext | null;
   workspaceFiles: WorkspaceFileItem[];
+  gitBranch: string | null;
+  quota: UsageQuotaState | null;
+  sessionConfig: SessionConfigState | null;
+  contextUsage: ContextUsageState | null;
 }
