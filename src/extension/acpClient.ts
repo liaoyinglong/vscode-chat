@@ -13,6 +13,7 @@ import { BehaviorSubject, Subject } from 'rxjs';
 import type {
   AcpConnectionState,
   AcpToolCallPayload,
+  AgentId,
   ContextUsageState,
   ExtensionToWebviewMessage,
   ModelOptionItem,
@@ -41,6 +42,7 @@ export interface AcpSessionSummary {
 }
 
 export interface AgyAcpClientOptions {
+  agentId?: AgentId;
   command?: string;
   args?: string[];
   cwd?: string;
@@ -48,8 +50,9 @@ export interface AgyAcpClientOptions {
 }
 
 export class AgyAcpClient {
-  private readonly command: string;
-  private readonly args: string[];
+  public readonly agentId: AgentId;
+  private command: string;
+  private args: string[];
   private readonly defaultCwd: string;
   private readonly onLog?: (line: string) => void;
 
@@ -58,6 +61,7 @@ export class AgyAcpClient {
   private connectPromise: Promise<ClientConnection> | null = null;
   private readonly liveSessions = new Set<string>();
   private readonly replayBuffers = new Map<string, PersistedTurn[]>();
+  private lastConnectionError?: string;
 
   public readonly connectionState$ = new BehaviorSubject<AcpConnectionState>('disconnected');
   public readonly events$ = new Subject<AcpEvent>();
@@ -77,6 +81,7 @@ export class AgyAcpClient {
   >();
 
   constructor(options: AgyAcpClientOptions = {}) {
+    this.agentId = options.agentId ?? 'agy';
     this.command = options.command ?? 'agy';
     this.args = options.args ?? ['acp', '--stdio'];
     this.defaultCwd = options.cwd ?? process.cwd();
@@ -85,6 +90,20 @@ export class AgyAcpClient {
 
   public get connectionState(): AcpConnectionState {
     return this.connectionState$.getValue();
+  }
+
+  public get connectionError(): string | undefined {
+    return this.lastConnectionError;
+  }
+
+  public updateCommand(command: string, args: string[]): void {
+    if (this.command === command && this.args.join('\0') === args.join('\0')) {
+      return;
+    }
+    this.command = command;
+    this.args = args;
+    this.cleanupProcess();
+    this.setState('disconnected');
   }
 
   public get sessionConfig(): SessionConfigState | null {
@@ -708,13 +727,14 @@ export class AgyAcpClient {
   }
 
   private setState(state: AcpConnectionState, error?: string): void {
+    this.lastConnectionError = error;
     if (this.connectionState$.getValue() === state && !error) {
       return;
     }
     this.connectionState$.next(state);
     this.events$.next({
       type: 'acp/connectionState',
-      payload: { state, error },
+      payload: { agentId: this.agentId, state, error },
     });
   }
 

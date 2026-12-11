@@ -12,6 +12,7 @@ import {
   requestCancelTurn,
   requestNewSession,
   requestSetConfigOption,
+  requestSwitchAgent,
   requestSwitchSession,
   sendUserPrompt,
 } from './state/chatStore';
@@ -187,17 +188,20 @@ export function App() {
     <Composer
       isHero={isHero}
       isStreaming={isTurnStreaming()}
+      agentId={chatState.agentId}
+      availableAgents={chatState.availableAgents}
       connectionState={chatState.connectionState}
       connectionError={chatState.connectionError}
       sessionConfig={chatState.sessionConfig}
-      defaultModel={chatState.settings.defaultModel}
+      defaultModel={chatState.agentId === 'agy' ? chatState.settings.defaultModel : ''}
       defaultEffort={chatState.settings.defaultEffort}
       contextUsage={chatState.contextUsage}
-      quota={chatState.quota}
+      quota={chatState.agentId === 'agy' ? chatState.quota : null}
       selections={chatState.editorSelections}
       workspaceFiles={chatState.workspaceFiles}
       onSend={(text, options) => sendUserPrompt(text, options)}
       onCancel={() => requestCancelTurn()}
+      onSwitchAgent={(agentId, ensureConfig) => requestSwitchAgent(agentId, ensureConfig)}
       onSetConfigOption={(configId, value) => requestSetConfigOption(configId, value)}
       onBootstrapConfig={() => requestNewSession()}
     />

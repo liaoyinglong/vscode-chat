@@ -45,6 +45,22 @@
     "configuration": {
       "title": "VSCode Chat",
       "properties": {
+        "vscodeChat.defaultAgent": {
+          "type": "string",
+          "enum": ["agy", "pi"],
+          "enumItemLabels": ["Antigravity (agy)", "Pi (pi --mode rpc)"],
+          "enumDescriptions": [
+            "Use agy acp --stdio",
+            "Connect directly to pi --mode rpc"
+          ],
+          "default": "agy",
+          "description": "Default agent for new chat panes."
+        },
+        "vscodeChat.piCommand": {
+          "type": "string",
+          "default": "pi",
+          "description": "Path or command for the Pi CLI (launched with --mode rpc)."
+        },
         "vscodeChat.defaultModel": {
           "type": "string",
           "enum": [

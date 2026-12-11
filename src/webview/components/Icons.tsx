@@ -136,3 +136,31 @@ export function SettingsIcon(props: IconProps) {
     </Svg>
   );
 }
+
+export function SearchIcon(props: IconProps) {
+  return (
+    <Svg size={props.size ?? 13}>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </Svg>
+  );
+}
+
+export function AgyIcon(props: IconProps) {
+  return (
+    <Svg size={props.size ?? 14}>
+      <path d="M5 19L10.6 5.8a1.5 1.5 0 0 1 2.8 0L19 19" />
+      <path d="M7.8 14.5c2.2-1.6 6.2-1.6 8.4 0" />
+    </Svg>
+  );
+}
+
+export function PiIcon(props: IconProps) {
+  return (
+    <Svg size={props.size ?? 14}>
+      <path d="M5 7h14" />
+      <path d="M9 7v11" />
+      <path d="M15 7v8a3 3 0 0 0 3 3" />
+    </Svg>
+  );
+}

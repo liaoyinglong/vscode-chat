@@ -1,5 +1,6 @@
 import { createStore, produce } from 'solid-js/store';
 import type {
+  AgentId,
   EditorSelectionContext,
   ExtensionToWebviewMessage,
   ImageAttachment,
@@ -11,6 +12,11 @@ import { postToExtension } from '../vscodeApi';
 const [state, setState] = createStore<ChatRootState>({
   placement: 'sidebar',
   workspaceName: null,
+  agentId: 'agy',
+  availableAgents: [
+    { id: 'agy', name: 'Antigravity', shortName: 'agy' },
+    { id: 'pi', name: 'Pi', shortName: 'pi' },
+  ],
   connectionState: 'disconnected',
   activeSessionId: null,
   sessions: {},
@@ -22,6 +28,8 @@ const [state, setState] = createStore<ChatRootState>({
   sessionConfig: null,
   contextUsage: null,
   settings: {
+    defaultAgent: 'agy',
+    piCommand: 'pi',
     defaultModel: '',
     defaultEffort: '',
     toolCallsDefaultState: 'collapsed',
@@ -117,6 +125,10 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
         case 'host/init': {
           draft.placement = message.payload.placement;
           draft.workspaceName = message.payload.workspaceName;
+          draft.agentId = message.payload.agentId ?? 'agy';
+          if (message.payload.availableAgents?.length) {
+            draft.availableAgents = message.payload.availableAgents;
+          }
           draft.connectionState = message.payload.connectionState;
           draft.editorSelections = message.payload.selections ?? [];
           draft.gitBranch = message.payload.gitBranch ?? null;
@@ -134,7 +146,15 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
           break;
         }
         case 'host/activeSessionChanged': {
-          const { sessionId, config, usage } = message.payload;
+          const { agentId, sessionId, connectionState, connectionError, config, usage } =
+            message.payload;
+          if (agentId) {
+            draft.agentId = agentId;
+          }
+          if (connectionState) {
+            draft.connectionState = connectionState;
+            draft.connectionError = connectionError;
+          }
           if (sessionId) {
             const pendingKey = draft.activeSessionId?.startsWith('pending-')
               ? draft.activeSessionId
@@ -381,6 +401,13 @@ export function sendUserPrompt(
 
 export function requestNewSession(): void {
   postToExtension({ type: 'acp/newSession' });
+}
+
+export function requestSwitchAgent(agentId: AgentId, ensureConfig = false): void {
+  postToExtension({
+    type: 'acp/switchAgent',
+    payload: { agentId, ensureConfig },
+  });
 }
 
 export function requestSwitchSession(sessionId: string): void {

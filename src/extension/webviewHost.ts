@@ -2,6 +2,8 @@ import * as crypto from 'node:crypto';
 import * as vscode from 'vscode';
 import type {
   AcpConnectionState,
+  AgentDescriptor,
+  AgentId,
   ChatUiSettings,
   ContextUsageState,
   EditorSelectionContext,
@@ -15,6 +17,7 @@ import type {
 
 export interface WebviewRegistrationMeta {
   placement: WebviewPlacement;
+  initialAgentId?: AgentId;
   initialSessionId?: string | null;
   setTitle?: (title: string) => void;
 }
@@ -23,6 +26,8 @@ export interface WebviewHostOptions {
   extensionUri: vscode.Uri;
   placement: WebviewPlacement;
   getInitState: (post: (msg: ExtensionToWebviewMessage) => void) => {
+    agentId: AgentId;
+    availableAgents: AgentDescriptor[];
     connectionState: AcpConnectionState;
     activeSessionId: string | null;
     sessions: PersistedSession[];
@@ -107,7 +112,11 @@ export function buildWebviewHtml(webview: vscode.Webview, extensionUri: vscode.U
 export function attachWebviewBridge(
   webview: vscode.Webview,
   options: WebviewHostOptions,
-  extra?: { setTitle?: (title: string) => void; initialSessionId?: string | null }
+  extra?: {
+    setTitle?: (title: string) => void;
+    initialAgentId?: AgentId;
+    initialSessionId?: string | null;
+  }
 ): vscode.Disposable {
   webview.options = {
     enableScripts: true,
@@ -121,6 +130,7 @@ export function attachWebviewBridge(
 
   const unregister = options.onWebviewRegistered?.(post, {
     placement: options.placement,
+    initialAgentId: extra?.initialAgentId,
     initialSessionId: extra?.initialSessionId,
     setTitle: extra?.setTitle,
   });
@@ -138,6 +148,8 @@ export function attachWebviewBridge(
         payload: {
           placement: options.placement,
           workspaceName,
+          agentId: initState.agentId,
+          availableAgents: initState.availableAgents,
           connectionState: initState.connectionState,
           activeSessionId: initState.activeSessionId,
           sessions: initState.sessions,
@@ -177,7 +189,7 @@ export class ChatSidebarViewProvider implements vscode.WebviewViewProvider {
 
 export function openChatTabPanel(
   options: Omit<WebviewHostOptions, 'placement'>,
-  initialSessionId?: string | null
+  initial?: { agentId?: AgentId; sessionId?: string | null }
 ): vscode.WebviewPanel {
   const panel = vscode.window.createWebviewPanel(
     'vscodeChat.tabView',
@@ -197,7 +209,8 @@ export function openChatTabPanel(
       placement: 'tab',
     },
     {
-      initialSessionId,
+      initialAgentId: initial?.agentId,
+      initialSessionId: initial?.sessionId,
       setTitle: (title) => {
         panel.title = title;
       },

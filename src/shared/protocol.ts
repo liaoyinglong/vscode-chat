@@ -1,5 +1,13 @@
 export type WebviewPlacement = 'sidebar' | 'tab';
 
+export type AgentId = 'agy' | 'pi';
+
+export interface AgentDescriptor {
+  id: AgentId;
+  name: string;
+  shortName: string;
+}
+
 export type AcpConnectionState = 'disconnected' | 'connecting' | 'ready' | 'error';
 
 export interface AcpTextChunkPayload {
@@ -112,6 +120,8 @@ export interface UsageQuotaState {
 export type SectionDisplayMode = 'collapsed' | 'expanded' | 'hidden';
 
 export interface ChatUiSettings {
+  defaultAgent: AgentId;
+  piCommand: string;
   defaultModel: string;
   defaultEffort: string;
   toolCallsDefaultState: SectionDisplayMode;
@@ -121,6 +131,8 @@ export interface ChatUiSettings {
 export interface HostInitPayload {
   placement: WebviewPlacement;
   workspaceName: string | null;
+  agentId: AgentId;
+  availableAgents: AgentDescriptor[];
   connectionState: AcpConnectionState;
   activeSessionId: string | null;
   sessions: PersistedSession[];
@@ -139,7 +151,10 @@ export type ExtensionToWebviewMessage =
   | {
       type: 'host/activeSessionChanged';
       payload: {
+        agentId?: AgentId;
         sessionId: string | null;
+        connectionState?: AcpConnectionState;
+        connectionError?: string;
         config?: SessionConfigState | null;
         usage?: ContextUsageState | null;
       };
@@ -148,10 +163,10 @@ export type ExtensionToWebviewMessage =
   | { type: 'host/workspaceFiles'; payload: { query: string; files: WorkspaceFileItem[] } }
   | { type: 'host/telemetry'; payload: { gitBranch?: string | null; quota?: UsageQuotaState | null } }
   | { type: 'host/settingsUpdated'; payload: { settings: ChatUiSettings } }
-  | { type: 'acp/connectionState'; payload: { state: AcpConnectionState; error?: string } }
+  | { type: 'acp/connectionState'; payload: { agentId?: AgentId; state: AcpConnectionState; error?: string } }
   | { type: 'acp/sessionCreated'; payload: { sessionId: string } }
-  | { type: 'acp/sessionConfig'; payload: { sessionId?: string; config: SessionConfigState } }
-  | { type: 'acp/usageUpdate'; payload: { sessionId: string; usage: ContextUsageState } }
+  | { type: 'acp/sessionConfig'; payload: { agentId?: AgentId; sessionId?: string; config: SessionConfigState } }
+  | { type: 'acp/usageUpdate'; payload: { agentId?: AgentId; sessionId: string; usage: ContextUsageState } }
   | { type: 'acp/agentMessageChunk'; payload: AcpTextChunkPayload }
   | { type: 'acp/agentThoughtChunk'; payload: AcpTextChunkPayload }
   | { type: 'acp/toolCall'; payload: AcpToolCallPayload }
@@ -167,6 +182,7 @@ export type WebviewToExtensionMessage =
   | { type: 'webview/openFile'; payload: { path: string; line?: number | null; endLine?: number | null } }
   | { type: 'webview/searchFiles'; payload: { query: string } }
   | { type: 'webview/refreshTelemetry' }
+  | { type: 'acp/switchAgent'; payload: { agentId: AgentId; ensureConfig?: boolean } }
   | { type: 'acp/newSession' }
   | { type: 'acp/switchSession'; payload: { sessionId: string } }
   | { type: 'acp/deleteSession'; payload: { sessionId: string } }

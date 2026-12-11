@@ -1,0 +1,54 @@
+import type { ContentBlock } from '@agentclientprotocol/sdk';
+import type { BehaviorSubject, Subject } from 'rxjs';
+import type {
+  AcpConnectionState,
+  AgentId,
+  ContextUsageState,
+  ExtensionToWebviewMessage,
+  PersistedTurn,
+  SessionConfigState,
+} from '../shared/protocol.js';
+
+export type AgentEvent = Extract<
+  ExtensionToWebviewMessage,
+  | { type: 'acp/connectionState' }
+  | { type: 'acp/sessionCreated' }
+  | { type: 'acp/sessionConfig' }
+  | { type: 'acp/usageUpdate' }
+  | { type: 'acp/agentMessageChunk' }
+  | { type: 'acp/agentThoughtChunk' }
+  | { type: 'acp/toolCall' }
+  | { type: 'acp/turnFinished' }
+  | { type: 'acp/error' }
+>;
+
+export interface AgentSessionSummary {
+  sessionId: string;
+  title: string;
+  cwd?: string;
+  updatedAt: number;
+}
+
+/**
+ * Unified backend contract for native CLI agents (agy ACP, pi RPC, future codex/claude).
+ */
+export interface AgentBackend {
+  readonly agentId: AgentId;
+  readonly connectionState$: BehaviorSubject<AcpConnectionState>;
+  readonly events$: Subject<AgentEvent>;
+  readonly connectionState: AcpConnectionState;
+  readonly connectionError: string | undefined;
+  readonly sessionConfig: SessionConfigState | null;
+
+  getSessionConfig(sessionId: string | null): SessionConfigState | null;
+  getSessionUsage(sessionId: string | null): ContextUsageState | null;
+  hasLiveSession(sessionId: string): boolean;
+  setDefaultConfig(defaults: { defaultModel?: string; defaultEffort?: string }): void;
+  listSessions(cwd?: string): Promise<AgentSessionSummary[]>;
+  loadSession(sessionId: string, cwd?: string): Promise<PersistedTurn[]>;
+  createSession(cwd?: string): Promise<string>;
+  setConfigOption(sessionId: string, configId: string, value: string): Promise<void>;
+  sendPrompt(sessionId: string, prompt: string | ContentBlock[]): Promise<void>;
+  cancelTurn(sessionId: string): Promise<void>;
+  dispose(): void;
+}

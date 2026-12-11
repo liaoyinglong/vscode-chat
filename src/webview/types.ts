@@ -1,5 +1,7 @@
 import type {
   AcpConnectionState,
+  AgentDescriptor,
+  AgentId,
   ChatUiSettings,
   ContextUsageState,
   EditorSelectionContext,
@@ -52,6 +54,8 @@ export interface ChatSessionState {
 export interface ChatRootState {
   placement: WebviewPlacement;
   workspaceName: string | null;
+  agentId: AgentId;
+  availableAgents: AgentDescriptor[];
   connectionState: AcpConnectionState;
   connectionError?: string;
   activeSessionId: string | null;
