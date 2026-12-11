@@ -4,33 +4,47 @@ import type { EditorSelectionContext, WorkspaceFileItem } from '../shared/protoc
 
 const MAX_SELECTION_CHARS = 8000;
 
-export function getActiveSelectionContext(workspaceCwd: string): EditorSelectionContext | null {
+export function getActiveSelectionContexts(workspaceCwd: string): EditorSelectionContext[] {
   const editor = vscode.window.activeTextEditor;
-  if (!editor || editor.selection.isEmpty) {
-    return null;
+  if (!editor) {
+    return [];
   }
   const doc = editor.document;
   if (doc.uri.scheme !== 'file') {
-    return null;
+    return [];
   }
-  const rawText = doc.getText(editor.selection);
-  if (!rawText.trim()) {
-    return null;
+  const nonEmpty = editor.selections
+    .filter((sel) => !sel.isEmpty)
+    .sort((a, b) => a.start.line - b.start.line || a.start.character - b.start.character);
+  if (nonEmpty.length === 0) {
+    return [];
   }
-  const text =
-    rawText.length > MAX_SELECTION_CHARS
-      ? `${rawText.slice(0, MAX_SELECTION_CHARS)}\n... [truncated]`
-      : rawText;
+
   const fullPath = doc.uri.fsPath;
   const relativePath = path.relative(workspaceCwd, fullPath) || path.basename(fullPath);
+  const contexts: EditorSelectionContext[] = [];
+  let remainingChars = MAX_SELECTION_CHARS;
 
-  return {
-    path: fullPath,
-    relativePath,
-    startLine: editor.selection.start.line + 1,
-    endLine: editor.selection.end.line + 1,
-    text,
-  };
+  for (const sel of nonEmpty) {
+    const rawText = doc.getText(sel);
+    if (!rawText.trim() || remainingChars <= 0) {
+      continue;
+    }
+    const text =
+      rawText.length > remainingChars
+        ? `${rawText.slice(0, remainingChars)}\n... [truncated]`
+        : rawText;
+    remainingChars -= rawText.length;
+    contexts.push({
+      path: fullPath,
+      relativePath,
+      startLine: sel.start.line + 1,
+      endLine: sel.end.line + 1,
+      text,
+    });
+  }
+
+  return contexts;
 }
 
 export async function searchWorkspaceFiles(
@@ -60,7 +74,7 @@ export async function searchWorkspaceFiles(
 export function buildPromptWithContext(
   text: string,
   mentions?: string[],
-  selection?: EditorSelectionContext | null
+  selections?: EditorSelectionContext[] | null
 ): string {
   const sections: string[] = [];
   if (mentions && mentions.length > 0) {
@@ -68,10 +82,12 @@ export function buildPromptWithContext(
       `Referenced workspace files:\n${mentions.map((m) => `- ${m}`).join('\n')}`
     );
   }
-  if (selection) {
-    sections.push(
-      `Active editor selection (${selection.relativePath}:${selection.startLine}-${selection.endLine}):\n\`\`\`\n${selection.text}\n\`\`\``
-    );
+  if (selections && selections.length > 0) {
+    for (const selection of selections) {
+      sections.push(
+        `Active editor selection (${selection.relativePath}:${selection.startLine}-${selection.endLine}):\n\`\`\`\n${selection.text}\n\`\`\``
+      );
+    }
   }
   if (sections.length === 0) {
     return text;

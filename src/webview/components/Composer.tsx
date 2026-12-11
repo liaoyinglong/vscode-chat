@@ -471,13 +471,13 @@ export function Composer(props: {
   sessionConfig: SessionConfigState | null;
   contextUsage: ContextUsageState | null;
   quota: UsageQuotaState | null;
-  selection: EditorSelectionContext | null;
+  selections: EditorSelectionContext[];
   workspaceFiles: WorkspaceFileItem[];
   onSend: (
     text: string,
     options: {
       mentions: string[];
-      selection: EditorSelectionContext | null;
+      selections: EditorSelectionContext[];
       images: PastedImageItem[];
     }
   ) => void;
@@ -491,7 +491,7 @@ export function Composer(props: {
   const [previewIndex, setPreviewIndex] = createSignal<number | null>(null);
   const [pasteError, setPasteError] = createSignal<string | null>(null);
   const [isDragging, setIsDragging] = createSignal(false);
-  const [includeSelection, setIncludeSelection] = createSignal(true);
+  const [dismissedSelectionKeys, setDismissedSelectionKeys] = createSignal<string[]>([]);
   const [mentionMatch, setMentionMatch] = createSignal<MentionMatch | null>(null);
   const [selectedIndex, setSelectedIndex] = createSignal(0);
   const [openMenu, setOpenMenu] = createSignal<'model' | 'effort' | null>(null);
@@ -519,11 +519,18 @@ export function Composer(props: {
     });
   });
 
+  const selectionKey = (sel: EditorSelectionContext, idx: number) =>
+    `${sel.path}:${sel.startLine}-${sel.endLine}:${idx}`;
+
   createEffect(() => {
-    if (props.selection) {
-      setIncludeSelection(true);
-    }
+    void props.selections;
+    setDismissedSelectionKeys([]);
   });
+
+  const activeSelections = () =>
+    props.selections.filter(
+      (sel, idx) => !dismissedSelectionKeys().includes(selectionKey(sel, idx))
+    );
 
   const resize = () => {
     if (!textareaRef) {
@@ -634,10 +641,9 @@ export function Composer(props: {
     if ((!value && attachedImages.length === 0) || props.isStreaming) {
       return;
     }
-    const activeSelection = includeSelection() ? props.selection : null;
     props.onSend(value, {
       mentions: mentions(),
-      selection: activeSelection,
+      selections: activeSelections(),
       images: attachedImages,
     });
     setText('');
@@ -729,7 +735,7 @@ export function Composer(props: {
         >
           <Show
             when={
-              (includeSelection() && props.selection) ||
+              activeSelections().length > 0 ||
               mentions().length > 0 ||
               images().length > 0
             }
@@ -758,23 +764,32 @@ export function Composer(props: {
                   </span>
                 )}
               </For>
-              <Show when={includeSelection() && props.selection}>
-                {(sel) => (
-                  <span {...stylex.props(styles.chip)}>
-                    <span>
-                      {sel().relativePath}:{sel().startLine}-{sel().endLine}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label="Remove selection"
-                      {...stylex.props(styles.chipDismiss)}
-                      onClick={() => setIncludeSelection(false)}
-                    >
-                      <CloseIcon size={10} />
-                    </button>
-                  </span>
-                )}
-              </Show>
+              <For each={props.selections}>
+                {(sel, idx) => {
+                  const key = () => selectionKey(sel, idx());
+                  return (
+                    <Show when={!dismissedSelectionKeys().includes(key())}>
+                      <span {...stylex.props(styles.chip)}>
+                        <span>
+                          {sel.relativePath}:{sel.startLine}-{sel.endLine}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Remove selection ${sel.relativePath}:${sel.startLine}-${sel.endLine}`}
+                          {...stylex.props(styles.chipDismiss)}
+                          onClick={() =>
+                            setDismissedSelectionKeys((prev) =>
+                              prev.includes(key()) ? prev : [...prev, key()]
+                            )
+                          }
+                        >
+                          <CloseIcon size={10} />
+                        </button>
+                      </span>
+                    </Show>
+                  );
+                }}
+              </For>
               <For each={mentions()}>
                 {(file) => (
                   <span {...stylex.props(styles.chip)}>

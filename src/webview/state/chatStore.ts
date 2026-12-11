@@ -15,7 +15,7 @@ const [state, setState] = createStore<ChatRootState>({
   activeSessionId: null,
   sessions: {},
   sessionOrder: [],
-  editorSelection: null,
+  editorSelections: [],
   workspaceFiles: [],
   gitBranch: null,
   quota: null,
@@ -95,7 +95,7 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
           draft.placement = message.payload.placement;
           draft.workspaceName = message.payload.workspaceName;
           draft.connectionState = message.payload.connectionState;
-          draft.editorSelection = message.payload.selection;
+          draft.editorSelections = message.payload.selections ?? [];
           draft.gitBranch = message.payload.gitBranch ?? null;
           draft.quota = message.payload.quota ?? null;
           draft.sessionConfig = message.payload.sessionConfig ?? null;
@@ -108,7 +108,7 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
           break;
         }
         case 'host/selectionChanged': {
-          draft.editorSelection = message.payload.selection;
+          draft.editorSelections = message.payload.selections ?? [];
           break;
         }
         case 'host/workspaceFiles': {
@@ -241,7 +241,7 @@ export function sendUserPrompt(
   text: string,
   options?: {
     mentions?: string[];
-    selection?: EditorSelectionContext | null;
+    selections?: EditorSelectionContext[];
     images?: Array<ImageAttachment & { dataUrl: string }>;
   }
 ): void {
@@ -301,7 +301,7 @@ export function sendUserPrompt(
       sessionId: sessionIdForSend,
       text: displayText,
       mentions: options?.mentions,
-      selection: options?.selection,
+      selections: options?.selections && options.selections.length > 0 ? options.selections : undefined,
       images:
         attachedImages.length > 0
           ? attachedImages.map(({ id, token, mimeType, data, name }) => ({

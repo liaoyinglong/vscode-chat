@@ -192,7 +192,7 @@ export function App() {
       sessionConfig={chatState.sessionConfig}
       contextUsage={chatState.contextUsage}
       quota={chatState.quota}
-      selection={chatState.editorSelection}
+      selections={chatState.editorSelections}
       workspaceFiles={chatState.workspaceFiles}
       onSend={(text, options) => sendUserPrompt(text, options)}
       onCancel={() => requestCancelTurn()}

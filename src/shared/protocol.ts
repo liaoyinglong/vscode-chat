@@ -115,7 +115,7 @@ export interface HostInitPayload {
   connectionState: AcpConnectionState;
   activeSessionId: string | null;
   sessions: PersistedSession[];
-  selection: EditorSelectionContext | null;
+  selections: EditorSelectionContext[];
   gitBranch?: string | null;
   quota?: UsageQuotaState | null;
   sessionConfig?: SessionConfigState | null;
@@ -126,7 +126,7 @@ export type ExtensionToWebviewMessage =
   | { type: 'host/init'; payload: HostInitPayload }
   | { type: 'host/pong'; payload: { timestamp: number } }
   | { type: 'host/sessionsUpdated'; payload: { activeSessionId: string | null; sessions: PersistedSession[] } }
-  | { type: 'host/selectionChanged'; payload: { selection: EditorSelectionContext | null } }
+  | { type: 'host/selectionChanged'; payload: { selections: EditorSelectionContext[] } }
   | { type: 'host/workspaceFiles'; payload: { query: string; files: WorkspaceFileItem[] } }
   | { type: 'host/telemetry'; payload: { gitBranch?: string | null; quota?: UsageQuotaState | null } }
   | { type: 'acp/connectionState'; payload: { state: AcpConnectionState; error?: string } }
@@ -157,7 +157,7 @@ export type WebviewToExtensionMessage =
         sessionId?: string;
         text: string;
         mentions?: string[];
-        selection?: EditorSelectionContext | null;
+        selections?: EditorSelectionContext[];
         images?: ImageAttachment[];
       };
     }

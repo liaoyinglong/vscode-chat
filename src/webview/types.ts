@@ -56,7 +56,7 @@ export interface ChatRootState {
   activeSessionId: string | null;
   sessions: Record<string, ChatSessionState>;
   sessionOrder: string[];
-  editorSelection: EditorSelectionContext | null;
+  editorSelections: EditorSelectionContext[];
   workspaceFiles: WorkspaceFileItem[];
   gitBranch: string | null;
   quota: UsageQuotaState | null;

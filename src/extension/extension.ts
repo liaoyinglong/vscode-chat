@@ -12,7 +12,7 @@ import { readAgyUsageQuota, readGitBranch } from './usageService.js';
 import { ChatSidebarViewProvider, openChatTabPanel } from './webviewHost.js';
 import {
   buildPromptWithContext,
-  getActiveSelectionContext,
+  getActiveSelectionContexts,
   searchWorkspaceFiles,
 } from './workspaceContext.js';
 
@@ -194,7 +194,7 @@ export function activate(context: vscode.ExtensionContext): void {
           const promptText = buildPromptWithContext(
             message.payload.text,
             message.payload.mentions,
-            message.payload.selection
+            message.payload.selections
           );
           const images = message.payload.images ?? [];
           if (images.length > 0) {
@@ -252,7 +252,7 @@ export function activate(context: vscode.ExtensionContext): void {
       connectionState: acpClient.connectionState,
       activeSessionId: sessionStore.getActiveSessionId(),
       sessions: sessionStore.getSessions(),
-      selection: getActiveSelectionContext(workspaceCwd),
+      selections: getActiveSelectionContexts(workspaceCwd),
       gitBranch: latestGitBranch,
       quota: latestQuota,
       sessionConfig: acpClient.sessionConfig,
@@ -269,7 +269,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const broadcastSelection = () => {
     broadcast({
       type: 'host/selectionChanged',
-      payload: { selection: getActiveSelectionContext(workspaceCwd) },
+      payload: { selections: getActiveSelectionContexts(workspaceCwd) },
     });
   };
 

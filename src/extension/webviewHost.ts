@@ -19,7 +19,7 @@ export interface WebviewHostOptions {
     connectionState: AcpConnectionState;
     activeSessionId: string | null;
     sessions: PersistedSession[];
-    selection: EditorSelectionContext | null;
+    selections: EditorSelectionContext[];
     gitBranch?: string | null;
     quota?: UsageQuotaState | null;
     sessionConfig?: SessionConfigState | null;
@@ -125,7 +125,7 @@ export function attachWebviewBridge(
           connectionState: initState.connectionState,
           activeSessionId: initState.activeSessionId,
           sessions: initState.sessions,
-          selection: initState.selection,
+          selections: initState.selections,
           gitBranch: initState.gitBranch ?? null,
           quota: initState.quota ?? null,
           sessionConfig: initState.sessionConfig ?? null,
