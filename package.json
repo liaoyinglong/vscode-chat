@@ -12,10 +12,6 @@
     "Other"
   ],
   "main": "./dist/extension.js",
-  "activationEvents": [
-    "onView:vscodeChat.sidebarView",
-    "onCommand:vscodeChat.openTab"
-  ],
   "contributes": {
     "viewsContainers": {
       "activitybar": [
@@ -31,7 +27,8 @@
         {
           "type": "webview",
           "id": "vscodeChat.sidebarView",
-          "name": "Chat"
+          "name": "Chat",
+          "icon": "media/chat-icon.svg"
         }
       ]
     },
