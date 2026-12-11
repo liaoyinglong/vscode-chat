@@ -1,0 +1,299 @@
+import { createStore, produce } from 'solid-js/store';
+import type {
+  EditorSelectionContext,
+  ExtensionToWebviewMessage,
+  PersistedSession,
+} from '../../shared/protocol';
+import type { ChatRootState, ChatSessionState, ChatTurn } from '../types';
+import { postToExtension } from '../vscodeApi';
+
+const [state, setState] = createStore<ChatRootState>({
+  placement: 'sidebar',
+  workspaceName: null,
+  connectionState: 'disconnected',
+  activeSessionId: null,
+  sessions: {},
+  sessionOrder: [],
+  editorSelection: null,
+  workspaceFiles: [],
+});
+
+let localDraftCounter = 0;
+
+function hydrateSessions(draft: ChatRootState, sessions: PersistedSession[], activeId: string | null): void {
+  const nextSessions: Record<string, ChatSessionState> = {};
+  const order: string[] = [];
+  for (const s of sessions) {
+    nextSessions[s.id] = {
+      id: s.id,
+      title: s.title,
+      turns: s.turns.map((t) => ({ ...t })),
+      createdAt: s.createdAt,
+      updatedAt: s.updatedAt,
+    };
+    order.push(s.id);
+  }
+  draft.sessions = nextSessions;
+  draft.sessionOrder = order;
+  draft.activeSessionId = activeId;
+}
+
+function ensureSessionBucket(draft: ChatRootState, sessionId: string): ChatSessionState {
+  let session = draft.sessions[sessionId];
+  if (!session) {
+    const now = Date.now();
+    session = {
+      id: sessionId,
+      title: 'New Chat',
+      turns: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    draft.sessions[sessionId] = session;
+    if (!draft.sessionOrder.includes(sessionId)) {
+      draft.sessionOrder.unshift(sessionId);
+    }
+  }
+  return session;
+}
+
+function getOrCreateStreamingAssistantTurn(session: ChatSessionState): ChatTurn {
+  const last = session.turns[session.turns.length - 1];
+  if (last && last.role === 'assistant' && last.isStreaming) {
+    return last;
+  }
+  const turn: ChatTurn = {
+    id: `turn-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    role: 'assistant',
+    text: '',
+    thought: '',
+    toolCalls: [],
+    isStreaming: true,
+    createdAt: Date.now(),
+  };
+  session.turns.push(turn);
+  return turn;
+}
+
+export function handleExtensionMessage(message: ExtensionToWebviewMessage): void {
+  setState(
+    produce((draft) => {
+      switch (message.type) {
+        case 'host/init': {
+          draft.placement = message.payload.placement;
+          draft.workspaceName = message.payload.workspaceName;
+          draft.connectionState = message.payload.connectionState;
+          draft.editorSelection = message.payload.selection;
+          hydrateSessions(draft, message.payload.sessions, message.payload.activeSessionId);
+          break;
+        }
+        case 'host/sessionsUpdated': {
+          hydrateSessions(draft, message.payload.sessions, message.payload.activeSessionId);
+          break;
+        }
+        case 'host/selectionChanged': {
+          draft.editorSelection = message.payload.selection;
+          break;
+        }
+        case 'host/workspaceFiles': {
+          draft.workspaceFiles = message.payload.files;
+          break;
+        }
+        case 'acp/connectionState': {
+          draft.connectionState = message.payload.state;
+          draft.connectionError = message.payload.error;
+          break;
+        }
+        case 'acp/sessionCreated': {
+          const { sessionId } = message.payload;
+          const pendingKey = draft.activeSessionId?.startsWith('pending-')
+            ? draft.activeSessionId
+            : null;
+          if (pendingKey && draft.sessions[pendingKey]) {
+            const pending = draft.sessions[pendingKey];
+            delete draft.sessions[pendingKey];
+            draft.sessions[sessionId] = {
+              ...pending,
+              id: sessionId,
+            };
+            draft.sessionOrder = draft.sessionOrder.map((id) =>
+              id === pendingKey ? sessionId : id
+            );
+          } else {
+            ensureSessionBucket(draft, sessionId);
+          }
+          draft.activeSessionId = sessionId;
+          break;
+        }
+        case 'acp/agentMessageChunk': {
+          const session = ensureSessionBucket(draft, message.payload.sessionId);
+          const turn = getOrCreateStreamingAssistantTurn(session);
+          turn.text += message.payload.text;
+          session.updatedAt = Date.now();
+          break;
+        }
+        case 'acp/agentThoughtChunk': {
+          const session = ensureSessionBucket(draft, message.payload.sessionId);
+          const turn = getOrCreateStreamingAssistantTurn(session);
+          turn.thought = (turn.thought ?? '') + message.payload.text;
+          session.updatedAt = Date.now();
+          break;
+        }
+        case 'acp/toolCall': {
+          const session = ensureSessionBucket(draft, message.payload.sessionId);
+          const turn = getOrCreateStreamingAssistantTurn(session);
+          turn.toolCalls ??= [];
+          const existing = turn.toolCalls.find(
+            (item) => item.toolCallId === message.payload.toolCallId
+          );
+          if (existing) {
+            existing.title = message.payload.title || existing.title;
+            existing.kind = message.payload.kind ?? existing.kind;
+            existing.status = message.payload.status ?? existing.status;
+            existing.rawInput = message.payload.rawInput ?? existing.rawInput;
+            existing.rawOutput = message.payload.rawOutput ?? existing.rawOutput;
+            existing.locations = message.payload.locations ?? existing.locations;
+            existing.diff = message.payload.diff ?? existing.diff;
+          } else {
+            turn.toolCalls.push({ ...message.payload });
+          }
+          session.updatedAt = Date.now();
+          break;
+        }
+        case 'acp/turnFinished': {
+          const session = draft.sessions[message.payload.sessionId];
+          if (session) {
+            const last = session.turns[session.turns.length - 1];
+            if (last && last.role === 'assistant') {
+              last.isStreaming = false;
+              last.stopReason = message.payload.stopReason;
+            }
+            session.updatedAt = Date.now();
+          }
+          break;
+        }
+        case 'acp/error': {
+          const targetSessionId = message.payload.sessionId ?? draft.activeSessionId;
+          if (targetSessionId && draft.sessions[targetSessionId]) {
+            const session = draft.sessions[targetSessionId];
+            const last = session.turns[session.turns.length - 1];
+            if (last && last.role === 'assistant' && last.isStreaming) {
+              last.isStreaming = false;
+              last.error = message.payload.message;
+            } else {
+              session.turns.push({
+                id: `err-${Date.now()}`,
+                role: 'assistant',
+                text: '',
+                error: message.payload.message,
+                isStreaming: false,
+                createdAt: Date.now(),
+              });
+            }
+          } else {
+            draft.connectionError = message.payload.message;
+          }
+          break;
+        }
+        default:
+          break;
+      }
+    })
+  );
+}
+
+export function sendUserPrompt(
+  text: string,
+  options?: { mentions?: string[]; selection?: EditorSelectionContext | null }
+): void {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return;
+  }
+
+  let sessionIdForSend: string | undefined;
+  setState(
+    produce((draft) => {
+      let sid = draft.activeSessionId;
+      if (!sid) {
+        sid = `pending-${++localDraftCounter}`;
+        draft.activeSessionId = sid;
+      }
+      const session = ensureSessionBucket(draft, sid);
+      if (session.turns.length === 0) {
+        session.title = trimmed.slice(0, 48);
+      }
+      session.turns.push({
+        id: `user-${Date.now()}`,
+        role: 'user',
+        text: trimmed,
+        createdAt: Date.now(),
+      });
+      session.turns.push({
+        id: `asst-${Date.now()}`,
+        role: 'assistant',
+        text: '',
+        thought: '',
+        toolCalls: [],
+        isStreaming: true,
+        createdAt: Date.now(),
+      });
+      session.updatedAt = Date.now();
+      sessionIdForSend = sid.startsWith('pending-') ? undefined : sid;
+    })
+  );
+
+  postToExtension({
+    type: 'acp/sendPrompt',
+    payload: {
+      sessionId: sessionIdForSend,
+      text: trimmed,
+      mentions: options?.mentions,
+      selection: options?.selection,
+    },
+  });
+}
+
+export function requestNewSession(): void {
+  postToExtension({ type: 'acp/newSession' });
+}
+
+export function requestSwitchSession(sessionId: string): void {
+  postToExtension({
+    type: 'acp/switchSession',
+    payload: { sessionId },
+  });
+}
+
+export function requestDeleteSession(sessionId: string): void {
+  postToExtension({
+    type: 'acp/deleteSession',
+    payload: { sessionId },
+  });
+}
+
+export function requestCancelTurn(): void {
+  const sid = state.activeSessionId;
+  if (!sid || sid.startsWith('pending-')) {
+    return;
+  }
+  postToExtension({
+    type: 'acp/cancelTurn',
+    payload: { sessionId: sid },
+  });
+}
+
+export function getActiveSession(): ChatSessionState | undefined {
+  return state.activeSessionId ? state.sessions[state.activeSessionId] : undefined;
+}
+
+export function isTurnStreaming(): boolean {
+  const session = getActiveSession();
+  if (!session || session.turns.length === 0) {
+    return false;
+  }
+  const last = session.turns[session.turns.length - 1];
+  return last.role === 'assistant' && Boolean(last.isStreaming);
+}
+
+export { state as chatState };
