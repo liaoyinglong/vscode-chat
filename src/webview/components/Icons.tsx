@@ -40,6 +40,22 @@ export function ArrowUpIcon(props: IconProps) {
   );
 }
 
+export function ArrowDownIcon(props: IconProps) {
+  return (
+    <Svg size={props.size ?? 13}>
+      <path d="M12 5v14M19 12l-7 7-7-7" />
+    </Svg>
+  );
+}
+
+export function EditIcon(props: IconProps) {
+  return (
+    <Svg size={props.size ?? 11}>
+      <path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+    </Svg>
+  );
+}
+
 export function StopSquareIcon(props: IconProps) {
   return (
     <Svg size={props.size ?? 12}>

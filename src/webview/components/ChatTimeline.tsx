@@ -3,12 +3,19 @@ import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid
 import type { SectionDisplayMode } from '../../shared/protocol';
 import type { ChatTurn } from '../types';
 import { ChangedFilesBar } from './ChangedFilesBar';
-import { CheckIcon, CopyIcon, QuoteIcon } from './Icons';
+import { ArrowDownIcon, CheckIcon, CopyIcon, EditIcon, QuoteIcon, RefreshIcon } from './Icons';
 import { ImagePreviewModal, type PreviewImageItem } from './ImagePreviewModal';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ToolCallGroup } from './ToolCallCard';
 
 const styles = stylex.create({
+  stage: {
+    position: 'relative',
+    flex: 1,
+    minHeight: 0,
+    display: 'flex',
+    flexDirection: 'column',
+  },
   scroller: {
     flex: 1,
     overflowY: 'auto',
@@ -16,6 +23,36 @@ const styles = stylex.create({
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'center',
+  },
+  scrollBottomBtn: {
+    position: 'absolute',
+    right: '18px',
+    bottom: '12px',
+    zIndex: 25,
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '5px',
+    height: '28px',
+    padding: '0 10px',
+    borderRadius: '999px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 18%, transparent)',
+    backgroundColor:
+      'var(--vscode-editorWidget-background, var(--vscode-editor-background, #1e1e22))',
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    boxShadow: '0 4px 14px rgba(0, 0, 0, 0.22)',
+    fontSize: '11.5px',
+    fontWeight: 500,
+    cursor: 'pointer',
+    transition: 'background-color 120ms ease, transform 120ms ease',
+  },
+  scrollBottomDot: {
+    width: '6px',
+    height: '6px',
+    borderRadius: '999px',
+    backgroundColor: 'var(--vscode-textLink-foreground, #3b82f6)',
+    flexShrink: 0,
   },
   track: {
     width: '100%',
@@ -277,6 +314,8 @@ function TurnMetaBar(props: {
   createdAt: number;
   durationMs?: number;
   copyText?: string;
+  onEdit?: () => void;
+  onRetry?: () => void;
   alignRight?: boolean;
 }) {
   const [copied, setCopied] = createSignal(false);
@@ -337,6 +376,30 @@ function TurnMetaBar(props: {
           <span>{copied() ? 'Copied' : 'Copy'}</span>
         </button>
       </Show>
+      <Show when={props.onEdit}>
+        <button
+          type="button"
+          title="Edit in composer"
+          aria-label="Edit message in composer"
+          {...stylex.props(styles.copyBtn)}
+          onClick={() => props.onEdit?.()}
+        >
+          <EditIcon size={11} />
+          <span>Edit</span>
+        </button>
+      </Show>
+      <Show when={props.onRetry}>
+        <button
+          type="button"
+          title="Retry prompt"
+          aria-label="Retry prompt"
+          {...stylex.props(styles.copyBtn)}
+          onClick={() => props.onRetry?.()}
+        >
+          <RefreshIcon size={11} />
+          <span>Retry</span>
+        </button>
+      </Show>
     </div>
   );
 }
@@ -375,6 +438,8 @@ function AssistantTurnView(props: {
   turn: ChatTurn;
   toolCallsDefaultState: SectionDisplayMode;
   thoughtDefaultState: SectionDisplayMode;
+  canRetry?: boolean;
+  onRetry?: () => void;
 }) {
   const [thoughtOpen, setThoughtOpen] = createSignal(props.thoughtDefaultState === 'expanded');
   const [nowMs, setNowMs] = createSignal(Date.now());
@@ -468,6 +533,7 @@ function AssistantTurnView(props: {
           createdAt={props.turn.completedAt ?? props.turn.createdAt}
           durationMs={completedDurationMs()}
           copyText={props.turn.text || props.turn.error || ''}
+          onRetry={props.canRetry ? props.onRetry : undefined}
         />
       </Show>
     </div>
@@ -476,15 +542,19 @@ function AssistantTurnView(props: {
 
 export function ChatTimeline(props: {
   turns: ChatTurn[];
+  isStreaming?: boolean;
   toolCallsDefaultState: SectionDisplayMode;
   thoughtDefaultState: SectionDisplayMode;
   onQuote: (text: string) => void;
+  onEditPrompt: (text: string) => void;
+  onRetryPrompt: (text: string) => void;
 }) {
   let scrollerRef: HTMLDivElement | undefined;
   let trackRef: HTMLDivElement | undefined;
   let pinnedToBottom = true;
   let lastTurnCount = 0;
   let pendingRaf: number | null = null;
+  const [showScrollBottom, setShowScrollBottom] = createSignal(false);
   const [previewState, setPreviewState] = createSignal<{
     images: PreviewImageItem[];
     index: number;
@@ -553,6 +623,7 @@ export function ChatTimeline(props: {
       const distanceFromBottom =
         scrollerRef.scrollHeight - scrollerRef.scrollTop - scrollerRef.clientHeight;
       pinnedToBottom = distanceFromBottom <= 36;
+      setShowScrollBottom(distanceFromBottom > 80);
     };
     document.addEventListener('selectionchange', onSelectionChange);
     scrollerRef?.addEventListener('scroll', onScroll, { passive: true });
@@ -595,25 +666,44 @@ export function ChatTimeline(props: {
     lastTurnCount = count;
 
     if (pinnedToBottom) {
+      setShowScrollBottom(false);
       scrollToBottom();
     }
   });
 
+  const findPrecedingUserText = (index: number): string | null => {
+    for (let i = index - 1; i >= 0; i--) {
+      const candidate = props.turns[i];
+      if (candidate?.role === 'user' && candidate.text.trim()) {
+        return candidate.text.trim();
+      }
+    }
+    return null;
+  };
+
   return (
-    <div ref={scrollerRef} {...stylex.props(styles.scroller)}>
-      <div ref={trackRef} {...stylex.props(styles.track)}>
-        <For each={props.turns}>
-          {(turn) => (
-            <Show
-              when={turn.role === 'user'}
-              fallback={
-                <AssistantTurnView
-                  turn={turn}
-                  toolCallsDefaultState={props.toolCallsDefaultState}
-                  thoughtDefaultState={props.thoughtDefaultState}
-                />
-              }
-            >
+    <div {...stylex.props(styles.stage)}>
+      <div ref={scrollerRef} {...stylex.props(styles.scroller)}>
+        <div ref={trackRef} {...stylex.props(styles.track)}>
+          <For each={props.turns}>
+            {(turn, idx) => (
+              <Show
+                when={turn.role === 'user'}
+                fallback={
+                  <AssistantTurnView
+                    turn={turn}
+                    toolCallsDefaultState={props.toolCallsDefaultState}
+                    thoughtDefaultState={props.thoughtDefaultState}
+                    canRetry={!props.isStreaming && Boolean(findPrecedingUserText(idx()))}
+                    onRetry={() => {
+                      const prevText = findPrecedingUserText(idx());
+                      if (prevText) {
+                        props.onRetryPrompt(prevText);
+                      }
+                    }}
+                  />
+                }
+              >
               <div {...stylex.props(styles.userRow)} data-turn-role="user">
                 <div {...stylex.props(styles.userBubble)}>
                   <Show when={turn.images && turn.images.length > 0}>
@@ -661,13 +751,46 @@ export function ChatTimeline(props: {
                 <TurnMetaBar
                   createdAt={turn.createdAt}
                   copyText={turn.text}
+                  onEdit={
+                    turn.text.trim().length > 0
+                      ? () => props.onEditPrompt(turn.text.trim())
+                      : undefined
+                  }
                   alignRight
                 />
               </div>
             </Show>
           )}
         </For>
+        </div>
       </div>
+
+      <Show when={showScrollBottom()}>
+        <button
+          type="button"
+          aria-label="Scroll to bottom"
+          title="回到底部"
+          {...stylex.props(styles.scrollBottomBtn)}
+          onClick={() => {
+            pinnedToBottom = true;
+            setShowScrollBottom(false);
+            if (scrollerRef) {
+              scrollerRef.scrollTo({
+                top: scrollerRef.scrollHeight,
+                behavior: 'smooth',
+              });
+            }
+          }}
+        >
+          <Show when={props.isStreaming}>
+            <span {...stylex.props(styles.scrollBottomDot)} />
+          </Show>
+          <ArrowDownIcon size={12} />
+          <Show when={props.isStreaming}>
+            <span>回到底部</span>
+          </Show>
+        </button>
+      </Show>
 
       <Show when={selectionQuote()}>
         {(sel) => (

@@ -165,7 +165,9 @@ const styles = stylex.create({
 export function App() {
   const [historyOpen, setHistoryOpen] = createSignal(false);
   const [pendingQuote, setPendingQuote] = createSignal<{ seq: number; text: string } | null>(null);
+  const [pendingDraft, setPendingDraft] = createSignal<{ seq: number; text: string } | null>(null);
   let quoteSeq = 0;
+  let draftSeq = 0;
   let historyBtnRef: HTMLButtonElement | undefined;
 
   const insertQuote = (text: string) => {
@@ -174,6 +176,14 @@ export function App() {
       return;
     }
     setPendingQuote({ seq: ++quoteSeq, text: trimmed });
+  };
+
+  const loadDraft = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      return;
+    }
+    setPendingDraft({ seq: ++draftSeq, text: trimmed });
   };
 
   onMount(() => {
@@ -228,6 +238,7 @@ export function App() {
       reviewComments={chatState.reviewComments}
       queuedPrompts={activeQueuedPrompts()}
       pendingQuote={pendingQuote()}
+      pendingDraft={pendingDraft()}
       workspaceFiles={chatState.workspaceFiles}
       slashItems={chatState.slashItems}
       onSend={(text, options) => sendUserPrompt(text, options)}
@@ -340,9 +351,12 @@ export function App() {
       >
         <ChatTimeline
           turns={activeTurns()}
+          isStreaming={isTurnStreaming()}
           toolCallsDefaultState={chatState.settings.toolCallsDefaultState}
           thoughtDefaultState={chatState.settings.thoughtDefaultState}
           onQuote={insertQuote}
+          onEditPrompt={loadDraft}
+          onRetryPrompt={(text) => sendUserPrompt(text)}
         />
         {renderComposer(false)}
       </Show>

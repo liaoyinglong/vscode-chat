@@ -791,6 +791,7 @@ export function Composer(props: {
   reviewComments: ReviewCommentItem[];
   queuedPrompts: QueuedPromptItem[];
   pendingQuote?: { seq: number; text: string } | null;
+  pendingDraft?: { seq: number; text: string } | null;
   workspaceFiles: WorkspaceFileItem[];
   slashItems: SlashCommandItem[];
   onSend: (
@@ -901,6 +902,26 @@ export function Composer(props: {
       resize();
       textareaRef.focus();
       textareaRef.setSelectionRange(nextCursor, nextCursor);
+      textareaRef.scrollTop = textareaRef.scrollHeight;
+    });
+  });
+
+  let lastHandledDraftSeq = 0;
+  createEffect(() => {
+    const incoming = props.pendingDraft;
+    if (!incoming || incoming.seq === lastHandledDraftSeq) {
+      return;
+    }
+    lastHandledDraftSeq = incoming.seq;
+    setText(incoming.text);
+    queueMicrotask(() => {
+      if (!textareaRef) {
+        return;
+      }
+      resize();
+      textareaRef.focus();
+      const end = incoming.text.length;
+      textareaRef.setSelectionRange(end, end);
       textareaRef.scrollTop = textareaRef.scrollHeight;
     });
   });
