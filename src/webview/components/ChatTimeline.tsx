@@ -1,5 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { createEffect, createSignal, For, Show } from 'solid-js';
+import type { SectionDisplayMode } from '../../shared/protocol';
 import type { ChatTurn } from '../types';
 import { ImagePreviewModal, type PreviewImageItem } from './ImagePreviewModal';
 import { MarkdownRenderer } from './MarkdownRenderer';
@@ -128,12 +129,30 @@ const styles = stylex.create({
   },
 });
 
-function AssistantTurnView(props: { turn: ChatTurn }) {
-  const [thoughtOpen, setThoughtOpen] = createSignal(false);
+function AssistantTurnView(props: {
+  turn: ChatTurn;
+  toolCallsDefaultState: SectionDisplayMode;
+  thoughtDefaultState: SectionDisplayMode;
+}) {
+  const [thoughtOpen, setThoughtOpen] = createSignal(props.thoughtDefaultState === 'expanded');
+
+  createEffect(() => {
+    if (props.thoughtDefaultState === 'expanded') {
+      setThoughtOpen(true);
+    } else if (props.thoughtDefaultState === 'collapsed') {
+      setThoughtOpen(false);
+    }
+  });
 
   return (
     <div {...stylex.props(styles.assistantRow)}>
-      <Show when={props.turn.thought && props.turn.thought.length > 0}>
+      <Show
+        when={
+          props.thoughtDefaultState !== 'hidden' &&
+          props.turn.thought &&
+          props.turn.thought.length > 0
+        }
+      >
         <div {...stylex.props(styles.thoughtBox)}>
           <button
             type="button"
@@ -149,8 +168,18 @@ function AssistantTurnView(props: { turn: ChatTurn }) {
         </div>
       </Show>
 
-      <Show when={props.turn.toolCalls && props.turn.toolCalls.length > 0}>
-        <ToolCallGroup items={props.turn.toolCalls!} isStreaming={props.turn.isStreaming} />
+      <Show
+        when={
+          props.toolCallsDefaultState !== 'hidden' &&
+          props.turn.toolCalls &&
+          props.turn.toolCalls.length > 0
+        }
+      >
+        <ToolCallGroup
+          items={props.turn.toolCalls!}
+          isStreaming={props.turn.isStreaming}
+          defaultExpanded={props.toolCallsDefaultState === 'expanded'}
+        />
       </Show>
 
       <Show when={props.turn.text.length > 0}>
@@ -168,7 +197,11 @@ function AssistantTurnView(props: { turn: ChatTurn }) {
   );
 }
 
-export function ChatTimeline(props: { turns: ChatTurn[] }) {
+export function ChatTimeline(props: {
+  turns: ChatTurn[];
+  toolCallsDefaultState: SectionDisplayMode;
+  thoughtDefaultState: SectionDisplayMode;
+}) {
   let scrollerRef: HTMLDivElement | undefined;
   const [previewState, setPreviewState] = createSignal<{
     images: PreviewImageItem[];
@@ -196,7 +229,13 @@ export function ChatTimeline(props: { turns: ChatTurn[] }) {
           {(turn) => (
             <Show
               when={turn.role === 'user'}
-              fallback={<AssistantTurnView turn={turn} />}
+              fallback={
+                <AssistantTurnView
+                  turn={turn}
+                  toolCallsDefaultState={props.toolCallsDefaultState}
+                  thoughtDefaultState={props.thoughtDefaultState}
+                />
+              }
             >
               <div {...stylex.props(styles.userRow)}>
                 <div {...stylex.props(styles.userBubble)}>

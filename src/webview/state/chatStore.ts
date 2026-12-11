@@ -21,6 +21,12 @@ const [state, setState] = createStore<ChatRootState>({
   quota: null,
   sessionConfig: null,
   contextUsage: null,
+  settings: {
+    defaultModel: '',
+    defaultEffort: '',
+    toolCallsDefaultState: 'collapsed',
+    thoughtDefaultState: 'collapsed',
+  },
 });
 
 let localDraftCounter = 0;
@@ -100,6 +106,9 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
           draft.quota = message.payload.quota ?? null;
           draft.sessionConfig = message.payload.sessionConfig ?? null;
           draft.contextUsage = message.payload.contextUsage ?? null;
+          if (message.payload.settings) {
+            draft.settings = message.payload.settings;
+          }
           hydrateSessions(draft, message.payload.sessions, message.payload.activeSessionId);
           break;
         }
@@ -122,6 +131,10 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
           if (message.payload.quota !== undefined) {
             draft.quota = message.payload.quota;
           }
+          break;
+        }
+        case 'host/settingsUpdated': {
+          draft.settings = message.payload.settings;
           break;
         }
         case 'acp/sessionConfig': {

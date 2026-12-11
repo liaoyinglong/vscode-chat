@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { createSignal, For, Show } from 'solid-js';
+import { createEffect, createSignal, For, Show } from 'solid-js';
 import type { ToolCallItem } from '../types';
 import { postToExtension } from '../vscodeApi';
 import { ChevronDownIcon } from './Icons';
@@ -324,8 +324,16 @@ export function ToolCallCard(props: {
   );
 }
 
-export function ToolCallGroup(props: { items: ToolCallItem[]; isStreaming?: boolean }) {
-  const [open, setOpen] = createSignal(false);
+export function ToolCallGroup(props: {
+  items: ToolCallItem[];
+  isStreaming?: boolean;
+  defaultExpanded?: boolean;
+}) {
+  const [open, setOpen] = createSignal(Boolean(props.defaultExpanded));
+
+  createEffect(() => {
+    setOpen(Boolean(props.defaultExpanded));
+  });
 
   const runningItem = () =>
     props.items.find((item) => item.status === 'in_progress' || item.status === 'pending');

@@ -109,6 +109,15 @@ export interface UsageQuotaState {
   error?: string;
 }
 
+export type SectionDisplayMode = 'collapsed' | 'expanded' | 'hidden';
+
+export interface ChatUiSettings {
+  defaultModel: string;
+  defaultEffort: string;
+  toolCallsDefaultState: SectionDisplayMode;
+  thoughtDefaultState: SectionDisplayMode;
+}
+
 export interface HostInitPayload {
   placement: WebviewPlacement;
   workspaceName: string | null;
@@ -120,6 +129,7 @@ export interface HostInitPayload {
   quota?: UsageQuotaState | null;
   sessionConfig?: SessionConfigState | null;
   contextUsage?: ContextUsageState | null;
+  settings?: ChatUiSettings;
 }
 
 export type ExtensionToWebviewMessage =
@@ -129,6 +139,7 @@ export type ExtensionToWebviewMessage =
   | { type: 'host/selectionChanged'; payload: { selections: EditorSelectionContext[] } }
   | { type: 'host/workspaceFiles'; payload: { query: string; files: WorkspaceFileItem[] } }
   | { type: 'host/telemetry'; payload: { gitBranch?: string | null; quota?: UsageQuotaState | null } }
+  | { type: 'host/settingsUpdated'; payload: { settings: ChatUiSettings } }
   | { type: 'acp/connectionState'; payload: { state: AcpConnectionState; error?: string } }
   | { type: 'acp/sessionCreated'; payload: { sessionId: string } }
   | { type: 'acp/sessionConfig'; payload: { sessionId?: string; config: SessionConfigState } }
@@ -143,6 +154,7 @@ export type WebviewToExtensionMessage =
   | { type: 'webview/ready' }
   | { type: 'webview/ping' }
   | { type: 'webview/openTab' }
+  | { type: 'webview/openSettings' }
   | { type: 'webview/openDiff'; payload: { path: string; oldText?: string | null; newText: string; title?: string } }
   | { type: 'webview/openFile'; payload: { path: string; line?: number | null; endLine?: number | null } }
   | { type: 'webview/searchFiles'; payload: { query: string } }

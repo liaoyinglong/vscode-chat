@@ -63,6 +63,7 @@ export class AgyAcpClient {
   public readonly events$ = new Subject<AcpEvent>();
   private lastSessionConfig: SessionConfigState | null = null;
   private preferredConfig = new Map<string, string>();
+  private configuredDefaults: { defaultModel?: string; defaultEffort?: string } = {};
   private readonly sessionUsage = new Map<string, ContextUsageState>();
   private readonly sessionMetrics = new Map<
     string,
@@ -95,6 +96,13 @@ export class AgyAcpClient {
 
   public hasLiveSession(sessionId: string): boolean {
     return this.liveSessions.has(sessionId);
+  }
+
+  public setDefaultConfig(defaults: { defaultModel?: string; defaultEffort?: string }): void {
+    this.configuredDefaults = {
+      defaultModel: defaults.defaultModel?.trim() || undefined,
+      defaultEffort: defaults.defaultEffort?.trim() || undefined,
+    };
   }
 
   public async ensureConnected(): Promise<ClientConnection> {
@@ -259,8 +267,18 @@ export class AgyAcpClient {
         payload: { sessionId, config },
       });
     }
-    // Re-apply user's explicit model/effort selections to newly created sessions.
+    // Apply configured defaults first, then override with user's explicit in-session picks.
+    const desired = new Map<string, string>();
+    if (this.configuredDefaults.defaultModel) {
+      desired.set(config?.modelConfigId ?? 'model', this.configuredDefaults.defaultModel);
+    }
+    if (this.configuredDefaults.defaultEffort) {
+      desired.set(config?.effortConfigId ?? 'thought_level', this.configuredDefaults.defaultEffort);
+    }
     for (const [configId, value] of this.preferredConfig.entries()) {
+      desired.set(configId, value);
+    }
+    for (const [configId, value] of desired.entries()) {
       const currentVal =
         configId === (config?.modelConfigId ?? 'model')
           ? config?.modelId

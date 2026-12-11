@@ -2,7 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { ChatTimeline } from './components/ChatTimeline';
 import { Composer } from './components/Composer';
-import { HistoryIcon, OpenTabIcon, PlusIcon } from './components/Icons';
+import { HistoryIcon, OpenTabIcon, PlusIcon, SettingsIcon } from './components/Icons';
 import { SessionDrawer } from './components/SessionDrawer';
 import {
   chatState,
@@ -242,6 +242,15 @@ export function App() {
             <PlusIcon size={13} />
             <span>New</span>
           </button>
+          <button
+            type="button"
+            title="Settings"
+            aria-label="Open VSCode Chat settings"
+            {...stylex.props(styles.ghostBtn, styles.ghostIconBtn)}
+            onClick={() => postToExtension({ type: 'webview/openSettings' })}
+          >
+            <SettingsIcon size={13} />
+          </button>
           <Show when={chatState.placement === 'sidebar'}>
             <button
               type="button"
@@ -283,7 +292,11 @@ export function App() {
           </div>
         }
       >
-        <ChatTimeline turns={activeTurns()} />
+        <ChatTimeline
+          turns={activeTurns()}
+          toolCallsDefaultState={chatState.settings.toolCallsDefaultState}
+          thoughtDefaultState={chatState.settings.thoughtDefaultState}
+        />
         {renderComposer(false)}
       </Show>
     </div>

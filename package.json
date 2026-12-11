@@ -41,7 +41,85 @@
         "command": "vscodeChat.newSession",
         "title": "VSCode Chat: New Session"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "VSCode Chat",
+      "properties": {
+        "vscodeChat.defaultModel": {
+          "type": "string",
+          "enum": [
+            "",
+            "gemini-4-neon",
+            "gemini-4-carbon",
+            "gemini-4-hydrogen",
+            "gemini-pro-orchestrator-neon",
+            "gemini-pro-orchestrator",
+            "gemini-pro-orchestrator-argon",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5"
+          ],
+          "enumItemLabels": [
+            "Default (agy)",
+            "Gemini 4 Neon",
+            "Gemini 4 Carbon",
+            "Gemini 4 Hydrogen",
+            "Orchestrator (Neon)",
+            "Orchestrator (Carbon)",
+            "Orchestrator (Argon)",
+            "Claude Opus 5.5",
+            "Claude Sonnet 5.5"
+          ],
+          "enumDescriptions": [
+            "Use agy's default model",
+            "gemini-4-neon",
+            "gemini-4-carbon",
+            "gemini-4-hydrogen",
+            "gemini-pro-orchestrator-neon",
+            "gemini-pro-orchestrator",
+            "gemini-pro-orchestrator-argon",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5"
+          ],
+          "default": "",
+          "description": "Default model for new ACP sessions. Leave as Default to use agy's default."
+        },
+        "vscodeChat.defaultEffort": {
+          "type": "string",
+          "enum": ["", "low", "medium", "high", "xhigh"],
+          "enumDescriptions": [
+            "Use agy default",
+            "Low reasoning effort",
+            "Medium reasoning effort",
+            "High reasoning effort",
+            "Extra-high reasoning effort"
+          ],
+          "default": "",
+          "description": "Default reasoning effort for new ACP sessions. Leave empty to use agy's default."
+        },
+        "vscodeChat.toolCallsDefaultState": {
+          "type": "string",
+          "enum": ["collapsed", "expanded", "hidden"],
+          "enumDescriptions": [
+            "Collapse tool calls into a single summary bar",
+            "Expand tool calls list by default",
+            "Hide tool call blocks"
+          ],
+          "default": "collapsed",
+          "description": "Default display state for tool call groups in assistant replies."
+        },
+        "vscodeChat.thoughtDefaultState": {
+          "type": "string",
+          "enum": ["collapsed", "expanded", "hidden"],
+          "enumDescriptions": [
+            "Collapse thought process by default",
+            "Expand thought process by default",
+            "Hide thought process blocks"
+          ],
+          "default": "collapsed",
+          "description": "Default display state for assistant thought process blocks."
+        }
+      }
+    }
   },
   "scripts": {
     "build:ext": "vite build --config vite.config.ext.ts",

@@ -1,7 +1,9 @@
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 import * as vscode from 'vscode';
 import type {
+  ChatUiSettings,
   ExtensionToWebviewMessage,
+  SectionDisplayMode,
   UsageQuotaState,
   WebviewToExtensionMessage,
 } from '../shared/protocol.js';
@@ -16,6 +18,20 @@ import {
   searchWorkspaceFiles,
 } from './workspaceContext.js';
 
+function parseSectionMode(value: unknown): SectionDisplayMode {
+  return value === 'expanded' || value === 'hidden' ? value : 'collapsed';
+}
+
+function readChatSettings(): ChatUiSettings {
+  const cfg = vscode.workspace.getConfiguration('vscodeChat');
+  return {
+    defaultModel: cfg.get<string>('defaultModel', '').trim(),
+    defaultEffort: cfg.get<string>('defaultEffort', '').trim(),
+    toolCallsDefaultState: parseSectionMode(cfg.get<string>('toolCallsDefaultState', 'collapsed')),
+    thoughtDefaultState: parseSectionMode(cfg.get<string>('thoughtDefaultState', 'collapsed')),
+  };
+}
+
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel('VSCode Chat (ACP)');
   const workspaceCwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
@@ -25,6 +41,8 @@ export function activate(context: vscode.ExtensionContext): void {
     cwd: workspaceCwd,
     onLog: (line) => output.appendLine(line),
   });
+  let currentSettings = readChatSettings();
+  acpClient.setDefaultConfig(currentSettings);
 
   const webviewSenders = new Set<(msg: ExtensionToWebviewMessage) => void>();
   let latestGitBranch: string | null = null;
@@ -152,6 +170,9 @@ export function activate(context: vscode.ExtensionContext): void {
         case 'webview/openTab':
           void vscode.commands.executeCommand('vscodeChat.openTab');
           break;
+        case 'webview/openSettings':
+          void vscode.commands.executeCommand('workbench.action.openSettings', 'vscodeChat.');
+          break;
         case 'webview/openDiff':
           await openNativeDiff(diffProvider, message.payload);
           break;
@@ -257,6 +278,7 @@ export function activate(context: vscode.ExtensionContext): void {
       quota: latestQuota,
       sessionConfig: acpClient.sessionConfig,
       contextUsage: acpClient.getSessionUsage(sessionStore.getActiveSessionId()),
+      settings: currentSettings,
     }),
     onMessage: (msg: WebviewToExtensionMessage, post: (m: ExtensionToWebviewMessage) => void) => {
       void handleWebviewMessage(msg, post);
@@ -279,6 +301,16 @@ export function activate(context: vscode.ExtensionContext): void {
     { dispose: () => acpClient.dispose() },
     vscode.window.onDidChangeTextEditorSelection(() => broadcastSelection()),
     vscode.window.onDidChangeActiveTextEditor(() => broadcastSelection()),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('vscodeChat')) {
+        currentSettings = readChatSettings();
+        acpClient.setDefaultConfig(currentSettings);
+        broadcast({
+          type: 'host/settingsUpdated',
+          payload: { settings: currentSettings },
+        });
+      }
+    }),
     vscode.window.registerWebviewViewProvider(
       ChatSidebarViewProvider.viewType,
       sidebarProvider,

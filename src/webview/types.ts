@@ -1,5 +1,6 @@
 import type {
   AcpConnectionState,
+  ChatUiSettings,
   ContextUsageState,
   EditorSelectionContext,
   SessionConfigState,
@@ -62,4 +63,5 @@ export interface ChatRootState {
   quota: UsageQuotaState | null;
   sessionConfig: SessionConfigState | null;
   contextUsage: ContextUsageState | null;
+  settings: ChatUiSettings;
 }

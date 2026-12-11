@@ -2,6 +2,7 @@ import * as crypto from 'node:crypto';
 import * as vscode from 'vscode';
 import type {
   AcpConnectionState,
+  ChatUiSettings,
   ContextUsageState,
   EditorSelectionContext,
   ExtensionToWebviewMessage,
@@ -24,6 +25,7 @@ export interface WebviewHostOptions {
     quota?: UsageQuotaState | null;
     sessionConfig?: SessionConfigState | null;
     contextUsage?: ContextUsageState | null;
+    settings?: ChatUiSettings;
   };
   onMessage: (message: WebviewToExtensionMessage, post: (msg: ExtensionToWebviewMessage) => void) => void;
   onWebviewRegistered?: (post: (msg: ExtensionToWebviewMessage) => void) => () => void;
@@ -130,6 +132,7 @@ export function attachWebviewBridge(
           quota: initState.quota ?? null,
           sessionConfig: initState.sessionConfig ?? null,
           contextUsage: initState.contextUsage ?? null,
+          settings: initState.settings,
         },
       });
     }
