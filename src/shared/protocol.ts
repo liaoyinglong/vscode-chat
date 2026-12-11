@@ -1,0 +1,102 @@
+export type WebviewPlacement = 'sidebar' | 'tab';
+
+export type AcpConnectionState = 'disconnected' | 'connecting' | 'ready' | 'error';
+
+export interface AcpTextChunkPayload {
+  sessionId: string;
+  text: string;
+}
+
+export interface AcpToolCallPayload {
+  sessionId: string;
+  toolCallId: string;
+  title: string;
+  kind?: string;
+  status?: string;
+  rawInput?: unknown;
+  rawOutput?: unknown;
+  locations?: Array<{ path: string; line?: number | null }>;
+  diff?: { path: string; oldText?: string | null; newText: string };
+}
+
+export interface AcpTurnFinishedPayload {
+  sessionId: string;
+  stopReason: string;
+}
+
+export interface PersistedTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  thought?: string;
+  toolCalls?: AcpToolCallPayload[];
+  isStreaming?: boolean;
+  stopReason?: string;
+  error?: string;
+  createdAt: number;
+}
+
+export interface PersistedSession {
+  id: string;
+  title: string;
+  turns: PersistedTurn[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface EditorSelectionContext {
+  path: string;
+  relativePath: string;
+  startLine: number;
+  endLine: number;
+  text: string;
+}
+
+export interface WorkspaceFileItem {
+  relativePath: string;
+  fullPath: string;
+}
+
+export interface HostInitPayload {
+  placement: WebviewPlacement;
+  workspaceName: string | null;
+  connectionState: AcpConnectionState;
+  activeSessionId: string | null;
+  sessions: PersistedSession[];
+  selection: EditorSelectionContext | null;
+}
+
+export type ExtensionToWebviewMessage =
+  | { type: 'host/init'; payload: HostInitPayload }
+  | { type: 'host/pong'; payload: { timestamp: number } }
+  | { type: 'host/sessionsUpdated'; payload: { activeSessionId: string | null; sessions: PersistedSession[] } }
+  | { type: 'host/selectionChanged'; payload: { selection: EditorSelectionContext | null } }
+  | { type: 'host/workspaceFiles'; payload: { query: string; files: WorkspaceFileItem[] } }
+  | { type: 'acp/connectionState'; payload: { state: AcpConnectionState; error?: string } }
+  | { type: 'acp/sessionCreated'; payload: { sessionId: string } }
+  | { type: 'acp/agentMessageChunk'; payload: AcpTextChunkPayload }
+  | { type: 'acp/agentThoughtChunk'; payload: AcpTextChunkPayload }
+  | { type: 'acp/toolCall'; payload: AcpToolCallPayload }
+  | { type: 'acp/turnFinished'; payload: AcpTurnFinishedPayload }
+  | { type: 'acp/error'; payload: { sessionId?: string; message: string } };
+
+export type WebviewToExtensionMessage =
+  | { type: 'webview/ready' }
+  | { type: 'webview/ping' }
+  | { type: 'webview/openTab' }
+  | { type: 'webview/openDiff'; payload: { path: string; oldText?: string | null; newText: string; title?: string } }
+  | { type: 'webview/openFile'; payload: { path: string; line?: number | null } }
+  | { type: 'webview/searchFiles'; payload: { query: string } }
+  | { type: 'acp/newSession' }
+  | { type: 'acp/switchSession'; payload: { sessionId: string } }
+  | { type: 'acp/deleteSession'; payload: { sessionId: string } }
+  | {
+      type: 'acp/sendPrompt';
+      payload: {
+        sessionId?: string;
+        text: string;
+        mentions?: string[];
+        selection?: EditorSelectionContext | null;
+      };
+    }
+  | { type: 'acp/cancelTurn'; payload: { sessionId: string } };
