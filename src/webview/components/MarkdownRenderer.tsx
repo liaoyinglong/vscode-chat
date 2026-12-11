@@ -1,36 +1,8 @@
 import * as stylex from '@stylexjs/stylex';
 import { marked, type Token, type Tokens } from 'marked';
 import { createMemo, createSignal, For, Match, Switch, type JSX } from 'solid-js';
+import { parseFileReference } from '../../shared/fileLink';
 import { postToExtension } from '../vscodeApi';
-
-function parseFileLinkTarget(raw: string): { path: string; line?: number } | null {
-  const trimmed = raw.trim();
-  if (!trimmed || /^https?:\/\//i.test(trimmed) || /^mailto:/i.test(trimmed)) {
-    return null;
-  }
-  const normalized = trimmed.startsWith('file://')
-    ? decodeURIComponent(trimmed.slice('file://'.length))
-    : trimmed;
-  const match = /^(.+?)(?::(\d+)(?::\d+)?|#L(\d+))?$/.exec(normalized);
-  if (!match) {
-    return null;
-  }
-  const filePath = match[1];
-  if (!filePath || /\s/.test(filePath)) {
-    return null;
-  }
-  const looksLikeFile =
-    filePath.includes('/') ||
-    /\.(ts|tsx|js|jsx|mjs|cjs|json|md|css|scss|html|py|go|rs|java|yaml|yml|toml)$/i.test(
-      filePath
-    );
-  if (!looksLikeFile) {
-    return null;
-  }
-  const lineStr = match[2] ?? match[3];
-  const line = lineStr ? Number.parseInt(lineStr, 10) : undefined;
-  return { path: filePath, line: Number.isFinite(line) ? line : undefined };
-}
 
 const styles = stylex.create({
   root: {
@@ -211,7 +183,7 @@ function renderInlineTokens(tokens: Token[] | undefined): JSX.Element {
           <Match when={token.type === 'codespan'}>
             {(() => {
               const codeText = (token as Tokens.Codespan).text;
-              const target = parseFileLinkTarget(codeText);
+              const target = parseFileReference(codeText);
               if (target) {
                 return (
                   <button
@@ -220,7 +192,11 @@ function renderInlineTokens(tokens: Token[] | undefined): JSX.Element {
                     onClick={() =>
                       postToExtension({
                         type: 'webview/openFile',
-                        payload: { path: target.path, line: target.line },
+                        payload: {
+                          path: target.path,
+                          line: target.line,
+                          endLine: target.endLine,
+                        },
                       })
                     }
                   >
@@ -240,7 +216,7 @@ function renderInlineTokens(tokens: Token[] | undefined): JSX.Element {
           <Match when={token.type === 'link'}>
             {(() => {
               const linkToken = token as Tokens.Link;
-              const localTarget = parseFileLinkTarget(linkToken.href);
+              const localTarget = parseFileReference(linkToken.href);
               if (localTarget) {
                 return (
                   <a
@@ -250,7 +226,11 @@ function renderInlineTokens(tokens: Token[] | undefined): JSX.Element {
                       e.preventDefault();
                       postToExtension({
                         type: 'webview/openFile',
-                        payload: { path: localTarget.path, line: localTarget.line },
+                        payload: {
+                          path: localTarget.path,
+                          line: localTarget.line,
+                          endLine: localTarget.endLine,
+                        },
                       });
                     }}
                   >

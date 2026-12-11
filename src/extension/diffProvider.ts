@@ -1,5 +1,6 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { parseFileReference } from '../shared/fileLink.js';
 
 const DIFF_SCHEME = 'vscode-chat-diff';
 
@@ -58,16 +59,32 @@ export function resolveWorkspacePath(rawPath: string, workspaceCwd: string): str
 export async function openWorkspaceFile(
   rawPath: string,
   workspaceCwd: string,
-  line?: number | null
+  line?: number | null,
+  endLine?: number | null
 ): Promise<void> {
-  const resolved = resolveWorkspacePath(rawPath, workspaceCwd);
+  const parsed = parseFileReference(rawPath);
+  const cleanPath = parsed?.path ?? rawPath;
+  const startLine = line ?? parsed?.line ?? null;
+  const stopLine = endLine ?? parsed?.endLine ?? null;
+
+  const resolved = resolveWorkspacePath(cleanPath, workspaceCwd);
   const uri = vscode.Uri.file(resolved);
   const doc = await vscode.workspace.openTextDocument(uri);
   const editor = await vscode.window.showTextDocument(doc, { preview: true });
-  if (typeof line === 'number' && line > 0) {
-    const zeroBased = Math.max(0, Math.min(line - 1, doc.lineCount - 1));
-    const pos = new vscode.Position(zeroBased, 0);
-    editor.selection = new vscode.Selection(pos, pos);
-    editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
+  if (typeof startLine === 'number' && startLine > 0) {
+    const startZero = Math.max(0, Math.min(startLine - 1, doc.lineCount - 1));
+    const startPos = new vscode.Position(startZero, 0);
+    if (typeof stopLine === 'number' && stopLine >= startLine) {
+      const endZero = Math.max(startZero, Math.min(stopLine - 1, doc.lineCount - 1));
+      const endPos = doc.lineAt(endZero).range.end;
+      editor.selection = new vscode.Selection(startPos, endPos);
+      editor.revealRange(new vscode.Range(startPos, endPos), vscode.TextEditorRevealType.InCenter);
+    } else {
+      editor.selection = new vscode.Selection(startPos, startPos);
+      editor.revealRange(
+        new vscode.Range(startPos, startPos),
+        vscode.TextEditorRevealType.InCenter
+      );
+    }
   }
 }

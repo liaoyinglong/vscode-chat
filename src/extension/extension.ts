@@ -156,7 +156,12 @@ export function activate(context: vscode.ExtensionContext): void {
           await openNativeDiff(diffProvider, message.payload);
           break;
         case 'webview/openFile':
-          await openWorkspaceFile(message.payload.path, workspaceCwd, message.payload.line);
+          await openWorkspaceFile(
+            message.payload.path,
+            workspaceCwd,
+            message.payload.line,
+            message.payload.endLine
+          );
           break;
         case 'webview/searchFiles': {
           const files = await searchWorkspaceFiles(message.payload.query, workspaceCwd);

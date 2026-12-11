@@ -139,7 +139,7 @@ export type WebviewToExtensionMessage =
   | { type: 'webview/ping' }
   | { type: 'webview/openTab' }
   | { type: 'webview/openDiff'; payload: { path: string; oldText?: string | null; newText: string; title?: string } }
-  | { type: 'webview/openFile'; payload: { path: string; line?: number | null } }
+  | { type: 'webview/openFile'; payload: { path: string; line?: number | null; endLine?: number | null } }
   | { type: 'webview/searchFiles'; payload: { query: string } }
   | { type: 'webview/refreshTelemetry' }
   | { type: 'acp/newSession' }
