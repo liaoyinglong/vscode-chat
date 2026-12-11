@@ -276,7 +276,6 @@ function TurnMetaBar(props: {
   createdAt: number;
   durationMs?: number;
   copyText?: string;
-  onQuote?: () => void;
   alignRight?: boolean;
 }) {
   const [copied, setCopied] = createSignal(false);
@@ -337,18 +336,6 @@ function TurnMetaBar(props: {
           <span>{copied() ? 'Copied' : 'Copy'}</span>
         </button>
       </Show>
-      <Show when={props.onQuote && props.copyText && props.copyText.length > 0}>
-        <button
-          type="button"
-          title="Quote in reply"
-          aria-label="Quote in reply"
-          {...stylex.props(styles.copyBtn)}
-          onClick={() => props.onQuote?.()}
-        >
-          <QuoteIcon size={11} />
-          <span>Quote</span>
-        </button>
-      </Show>
     </div>
   );
 }
@@ -387,7 +374,6 @@ function AssistantTurnView(props: {
   turn: ChatTurn;
   toolCallsDefaultState: SectionDisplayMode;
   thoughtDefaultState: SectionDisplayMode;
-  onQuote: (text: string) => void;
 }) {
   const [thoughtOpen, setThoughtOpen] = createSignal(props.thoughtDefaultState === 'expanded');
   const [nowMs, setNowMs] = createSignal(Date.now());
@@ -477,12 +463,6 @@ function AssistantTurnView(props: {
           createdAt={props.turn.completedAt ?? props.turn.createdAt}
           durationMs={completedDurationMs()}
           copyText={props.turn.text || props.turn.error || ''}
-          onQuote={() => {
-            const content = (props.turn.text || props.turn.error || '').trim();
-            if (content) {
-              props.onQuote(content);
-            }
-          }}
         />
       </Show>
     </div>
@@ -578,7 +558,6 @@ export function ChatTimeline(props: {
                   turn={turn}
                   toolCallsDefaultState={props.toolCallsDefaultState}
                   thoughtDefaultState={props.thoughtDefaultState}
-                  onQuote={props.onQuote}
                 />
               }
             >
@@ -629,12 +608,6 @@ export function ChatTimeline(props: {
                 <TurnMetaBar
                   createdAt={turn.createdAt}
                   copyText={turn.text}
-                  onQuote={() => {
-                    const content = turn.text.trim();
-                    if (content) {
-                      props.onQuote(content);
-                    }
-                  }}
                   alignRight
                 />
               </div>
