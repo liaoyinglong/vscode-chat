@@ -135,7 +135,15 @@ export interface HostInitPayload {
 export type ExtensionToWebviewMessage =
   | { type: 'host/init'; payload: HostInitPayload }
   | { type: 'host/pong'; payload: { timestamp: number } }
-  | { type: 'host/sessionsUpdated'; payload: { activeSessionId: string | null; sessions: PersistedSession[] } }
+  | { type: 'host/sessionsUpdated'; payload: { activeSessionId?: string | null; sessions: PersistedSession[] } }
+  | {
+      type: 'host/activeSessionChanged';
+      payload: {
+        sessionId: string | null;
+        config?: SessionConfigState | null;
+        usage?: ContextUsageState | null;
+      };
+    }
   | { type: 'host/selectionChanged'; payload: { selections: EditorSelectionContext[] } }
   | { type: 'host/workspaceFiles'; payload: { query: string; files: WorkspaceFileItem[] } }
   | { type: 'host/telemetry'; payload: { gitBranch?: string | null; quota?: UsageQuotaState | null } }

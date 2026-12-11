@@ -28,6 +28,15 @@ export class SessionStore {
     return this.loadedSessions.has(sessionId);
   }
 
+  public isSessionStreaming(sessionId: string): boolean {
+    const session = this.sessions.find((s) => s.id === sessionId);
+    if (!session || session.turns.length === 0) {
+      return false;
+    }
+    const last = session.turns[session.turns.length - 1];
+    return last.role === 'assistant' && Boolean(last.isStreaming);
+  }
+
   public syncFromAcp(acpSessions: AcpSessionSummary[]): void {
     const existingById = new Map(this.sessions.map((s) => [s.id, s]));
     const next: PersistedSession[] = [];

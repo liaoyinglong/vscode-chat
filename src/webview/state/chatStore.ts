@@ -31,7 +31,11 @@ const [state, setState] = createStore<ChatRootState>({
 
 let localDraftCounter = 0;
 
-function hydrateSessions(draft: ChatRootState, sessions: PersistedSession[], activeId: string | null): void {
+function hydrateSessions(
+  draft: ChatRootState,
+  sessions: PersistedSession[],
+  activeId?: string | null
+): void {
   const prevSessions = draft.sessions;
   const nextSessions: Record<string, ChatSessionState> = {};
   const order: string[] = [];
@@ -51,9 +55,22 @@ function hydrateSessions(draft: ChatRootState, sessions: PersistedSession[], act
     };
     order.push(s.id);
   }
+
+  // Keep this panel's local pending draft session until host/activeSessionChanged binds it.
+  if (
+    activeId === undefined &&
+    draft.activeSessionId?.startsWith('pending-') &&
+    prevSessions[draft.activeSessionId]
+  ) {
+    nextSessions[draft.activeSessionId] = prevSessions[draft.activeSessionId];
+    order.unshift(draft.activeSessionId);
+  }
+
   draft.sessions = nextSessions;
   draft.sessionOrder = order;
-  draft.activeSessionId = activeId;
+  if (activeId !== undefined) {
+    draft.activeSessionId = activeId;
+  }
 }
 
 function ensureSessionBucket(draft: ChatRootState, sessionId: string): ChatSessionState {
@@ -116,6 +133,33 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
           hydrateSessions(draft, message.payload.sessions, message.payload.activeSessionId);
           break;
         }
+        case 'host/activeSessionChanged': {
+          const { sessionId, config, usage } = message.payload;
+          if (sessionId) {
+            const pendingKey = draft.activeSessionId?.startsWith('pending-')
+              ? draft.activeSessionId
+              : null;
+            if (pendingKey && draft.sessions[pendingKey]) {
+              const pending = draft.sessions[pendingKey];
+              delete draft.sessions[pendingKey];
+              draft.sessions[sessionId] = {
+                ...pending,
+                id: sessionId,
+              };
+              draft.sessionOrder = draft.sessionOrder.map((id) =>
+                id === pendingKey ? sessionId : id
+              );
+            } else {
+              ensureSessionBucket(draft, sessionId);
+            }
+          }
+          draft.activeSessionId = sessionId;
+          if (config !== undefined) {
+            draft.sessionConfig = config;
+          }
+          draft.contextUsage = usage ?? null;
+          break;
+        }
         case 'host/selectionChanged': {
           draft.editorSelections = message.payload.selections ?? [];
           break;
@@ -138,11 +182,17 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
           break;
         }
         case 'acp/sessionConfig': {
-          draft.sessionConfig = message.payload.config;
+          if (
+            !message.payload.sessionId ||
+            !draft.activeSessionId ||
+            draft.activeSessionId === message.payload.sessionId
+          ) {
+            draft.sessionConfig = message.payload.config;
+          }
           break;
         }
         case 'acp/usageUpdate': {
-          if (!draft.activeSessionId || draft.activeSessionId === message.payload.sessionId) {
+          if (draft.activeSessionId === message.payload.sessionId) {
             draft.contextUsage = message.payload.usage;
           }
           break;

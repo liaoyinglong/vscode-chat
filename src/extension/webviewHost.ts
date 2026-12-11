@@ -13,10 +13,16 @@ import type {
   WebviewToExtensionMessage,
 } from '../shared/protocol.js';
 
+export interface WebviewRegistrationMeta {
+  placement: WebviewPlacement;
+  initialSessionId?: string | null;
+  setTitle?: (title: string) => void;
+}
+
 export interface WebviewHostOptions {
   extensionUri: vscode.Uri;
   placement: WebviewPlacement;
-  getInitState: () => {
+  getInitState: (post: (msg: ExtensionToWebviewMessage) => void) => {
     connectionState: AcpConnectionState;
     activeSessionId: string | null;
     sessions: PersistedSession[];
@@ -28,7 +34,10 @@ export interface WebviewHostOptions {
     settings?: ChatUiSettings;
   };
   onMessage: (message: WebviewToExtensionMessage, post: (msg: ExtensionToWebviewMessage) => void) => void;
-  onWebviewRegistered?: (post: (msg: ExtensionToWebviewMessage) => void) => () => void;
+  onWebviewRegistered?: (
+    post: (msg: ExtensionToWebviewMessage) => void,
+    meta: WebviewRegistrationMeta
+  ) => () => void;
 }
 
 export function buildWebviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri): string {
@@ -97,7 +106,8 @@ export function buildWebviewHtml(webview: vscode.Webview, extensionUri: vscode.U
 
 export function attachWebviewBridge(
   webview: vscode.Webview,
-  options: WebviewHostOptions
+  options: WebviewHostOptions,
+  extra?: { setTitle?: (title: string) => void; initialSessionId?: string | null }
 ): vscode.Disposable {
   webview.options = {
     enableScripts: true,
@@ -109,7 +119,11 @@ export function attachWebviewBridge(
     void webview.postMessage(msg);
   };
 
-  const unregister = options.onWebviewRegistered?.(post);
+  const unregister = options.onWebviewRegistered?.(post, {
+    placement: options.placement,
+    initialSessionId: extra?.initialSessionId,
+    setTitle: extra?.setTitle,
+  });
 
   const msgDisposable = webview.onDidReceiveMessage((raw: unknown) => {
     if (!raw || typeof raw !== 'object' || !('type' in raw)) {
@@ -118,7 +132,7 @@ export function attachWebviewBridge(
     const message = raw as WebviewToExtensionMessage;
     if (message.type === 'webview/ready') {
       const workspaceName = vscode.workspace.workspaceFolders?.[0]?.name ?? null;
-      const initState = options.getInitState();
+      const initState = options.getInitState(post);
       post({
         type: 'host/init',
         payload: {
@@ -162,7 +176,8 @@ export class ChatSidebarViewProvider implements vscode.WebviewViewProvider {
 }
 
 export function openChatTabPanel(
-  options: Omit<WebviewHostOptions, 'placement'>
+  options: Omit<WebviewHostOptions, 'placement'>,
+  initialSessionId?: string | null
 ): vscode.WebviewPanel {
   const panel = vscode.window.createWebviewPanel(
     'vscodeChat.tabView',
@@ -175,10 +190,19 @@ export function openChatTabPanel(
     }
   );
 
-  const disposable = attachWebviewBridge(panel.webview, {
-    ...options,
-    placement: 'tab',
-  });
+  const disposable = attachWebviewBridge(
+    panel.webview,
+    {
+      ...options,
+      placement: 'tab',
+    },
+    {
+      initialSessionId,
+      setTitle: (title) => {
+        panel.title = title;
+      },
+    }
+  );
   panel.onDidDispose(() => disposable.dispose());
   return panel;
 }

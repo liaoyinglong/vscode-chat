@@ -251,17 +251,15 @@ export function App() {
           >
             <SettingsIcon size={13} />
           </button>
-          <Show when={chatState.placement === 'sidebar'}>
-            <button
-              type="button"
-              title="Open in editor tab"
-              aria-label="Open in editor tab"
-              {...stylex.props(styles.ghostBtn, styles.ghostIconBtn)}
-              onClick={() => postToExtension({ type: 'webview/openTab' })}
-            >
-              <OpenTabIcon size={13} />
-            </button>
-          </Show>
+          <button
+            type="button"
+            title="Open new chat tab"
+            aria-label="Open new chat tab"
+            {...stylex.props(styles.ghostBtn, styles.ghostIconBtn)}
+            onClick={() => postToExtension({ type: 'webview/openTab' })}
+          >
+            <OpenTabIcon size={13} />
+          </button>
         </div>
       </header>
 

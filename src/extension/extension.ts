@@ -11,7 +11,11 @@ import { AgyAcpClient } from './acpClient.js';
 import { openNativeDiff, openWorkspaceFile, registerDiffProvider } from './diffProvider.js';
 import { SessionStore } from './sessionStore.js';
 import { readAgyUsageQuota, readGitBranch } from './usageService.js';
-import { ChatSidebarViewProvider, openChatTabPanel } from './webviewHost.js';
+import {
+  ChatSidebarViewProvider,
+  openChatTabPanel,
+  type WebviewRegistrationMeta,
+} from './webviewHost.js';
 import {
   buildPromptWithContext,
   getActiveSelectionContexts,
@@ -44,15 +48,53 @@ export function activate(context: vscode.ExtensionContext): void {
   let currentSettings = readChatSettings();
   acpClient.setDefaultConfig(currentSettings);
 
-  const webviewSenders = new Set<(msg: ExtensionToWebviewMessage) => void>();
+  type WebviewSender = (msg: ExtensionToWebviewMessage) => void;
+  interface WebviewViewState {
+    activeSessionId: string | null;
+    placement: 'sidebar' | 'tab';
+    setTitle?: (title: string) => void;
+  }
+
+  const webviewStates = new Map<WebviewSender, WebviewViewState>();
   let latestGitBranch: string | null = null;
   let latestQuota: UsageQuotaState | null = null;
   let telemetryInFlight: Promise<void> | null = null;
 
   const broadcast = (msg: ExtensionToWebviewMessage): void => {
-    for (const send of webviewSenders) {
+    for (const send of webviewStates.keys()) {
       send(msg);
     }
+  };
+
+  const updateTabTitleForView = (viewState: WebviewViewState): void => {
+    if (!viewState.setTitle) {
+      return;
+    }
+    const sid = viewState.activeSessionId;
+    const session = sid ? sessionStore.getSessions().find((s) => s.id === sid) : undefined;
+    const label = session?.title?.trim();
+    const runningPrefix = sid && sessionStore.isSessionStreaming(sid) ? '● ' : '';
+    viewState.setTitle(
+      label && label !== 'New Thread'
+        ? `${runningPrefix}Chat: ${label.slice(0, 28)}`
+        : `${runningPrefix}VSCode Chat`
+    );
+  };
+
+  const setViewActiveSession = (post: WebviewSender, sessionId: string | null): void => {
+    const viewState = webviewStates.get(post);
+    if (viewState) {
+      viewState.activeSessionId = sessionId;
+      updateTabTitleForView(viewState);
+    }
+    post({
+      type: 'host/activeSessionChanged',
+      payload: {
+        sessionId,
+        config: acpClient.getSessionConfig(sessionId),
+        usage: acpClient.getSessionUsage(sessionId),
+      },
+    });
   };
 
   const refreshTelemetry = async (): Promise<void> => {
@@ -78,11 +120,14 @@ export function activate(context: vscode.ExtensionContext): void {
   };
 
   const broadcastSessions = (): void => {
+    const sessions = sessionStore.getSessions();
+    for (const viewState of webviewStates.values()) {
+      updateTabTitleForView(viewState);
+    }
     broadcast({
       type: 'host/sessionsUpdated',
       payload: {
-        activeSessionId: sessionStore.getActiveSessionId(),
-        sessions: sessionStore.getSessions(),
+        sessions,
       },
     });
   };
@@ -110,9 +155,9 @@ export function activate(context: vscode.ExtensionContext): void {
   const eventSub = acpClient.events$.subscribe((event) => {
     switch (event.type) {
       case 'acp/sessionCreated':
-        sessionStore.ensureSession(event.payload.sessionId);
+        sessionStore.ensureSession(event.payload.sessionId, false);
         broadcastSessions();
-        break;
+        return;
       case 'acp/agentMessageChunk':
         sessionStore.appendAssistantChunk(event.payload.sessionId, event.payload.text);
         break;
@@ -124,6 +169,9 @@ export function activate(context: vscode.ExtensionContext): void {
         break;
       case 'acp/turnFinished':
         sessionStore.finishTurn(event.payload.sessionId, event.payload.stopReason);
+        for (const viewState of webviewStates.values()) {
+          updateTabTitleForView(viewState);
+        }
         void refreshTelemetry();
         void refreshSessionsFromAcp();
         break;
@@ -137,24 +185,32 @@ export function activate(context: vscode.ExtensionContext): void {
     broadcast(event);
   });
 
-  const ensureLiveSessionForPrompt = async (requestedSessionId?: string): Promise<string> => {
-    const candidate = requestedSessionId ?? sessionStore.getActiveSessionId();
+  const ensureLiveSessionForView = async (
+    post: WebviewSender,
+    requestedSessionId?: string
+  ): Promise<string> => {
+    const viewState = webviewStates.get(post);
+    const candidate = requestedSessionId ?? viewState?.activeSessionId ?? null;
     if (candidate) {
       if (acpClient.hasLiveSession(candidate)) {
+        if (viewState && viewState.activeSessionId !== candidate) {
+          setViewActiveSession(post, candidate);
+        }
         return candidate;
       }
       const isKnownAcpSession = sessionStore.getSessions().some((s) => s.id === candidate);
       if (isKnownAcpSession) {
         const turns = await acpClient.loadSession(candidate, workspaceCwd);
         sessionStore.setSessionTurns(candidate, turns);
-        sessionStore.setActiveSession(candidate);
         broadcastSessions();
+        setViewActiveSession(post, candidate);
         return candidate;
       }
     }
     const created = await acpClient.createSession(workspaceCwd);
-    sessionStore.ensureSession(created);
+    sessionStore.ensureSession(created, false);
     broadcastSessions();
+    setViewActiveSession(post, created);
     return created;
   };
 
@@ -192,24 +248,28 @@ export function activate(context: vscode.ExtensionContext): void {
           });
           break;
         }
-        case 'acp/newSession':
-          await acpClient.createSession(workspaceCwd);
+        case 'acp/newSession': {
+          const created = await acpClient.createSession(workspaceCwd);
+          sessionStore.ensureSession(created, false);
+          broadcastSessions();
+          setViewActiveSession(post, created);
           break;
+        }
         case 'acp/switchSession': {
           const targetId = message.payload.sessionId;
-          sessionStore.setActiveSession(targetId);
-          broadcastSessions();
+          setViewActiveSession(post, targetId);
           if (!sessionStore.isLoaded(targetId) || !acpClient.hasLiveSession(targetId)) {
             const turns = await acpClient.loadSession(targetId, workspaceCwd);
             sessionStore.setSessionTurns(targetId, turns);
             broadcastSessions();
+            setViewActiveSession(post, targetId);
           }
           break;
         }
         case 'acp/deleteSession':
           break;
         case 'acp/sendPrompt': {
-          const liveSessionId = await ensureLiveSessionForPrompt(message.payload.sessionId);
+          const liveSessionId = await ensureLiveSessionForView(post, message.payload.sessionId);
           sessionStore.appendUserTurn(liveSessionId, message.payload.text);
           broadcastSessions();
           const promptText = buildPromptWithContext(
@@ -239,7 +299,7 @@ export function activate(context: vscode.ExtensionContext): void {
           await acpClient.cancelTurn(message.payload.sessionId);
           break;
         case 'acp/setConfigOption': {
-          const sid = await ensureLiveSessionForPrompt(message.payload.sessionId);
+          const sid = await ensureLiveSessionForView(post, message.payload.sessionId);
           await acpClient.setConfigOption(
             sid,
             message.payload.configId,
@@ -262,25 +322,57 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   };
 
-  const registerSender = (send: (msg: ExtensionToWebviewMessage) => void) => {
-    webviewSenders.add(send);
-    return () => webviewSenders.delete(send);
+  const registerSender = (send: WebviewSender, meta: WebviewRegistrationMeta) => {
+    const viewState: WebviewViewState = {
+      activeSessionId: meta.initialSessionId ?? null,
+      placement: meta.placement,
+      setTitle: meta.setTitle,
+    };
+    webviewStates.set(send, viewState);
+    updateTabTitleForView(viewState);
+    return () => {
+      const closedState = webviewStates.get(send);
+      webviewStates.delete(send);
+      if (closedState?.placement === 'tab' && closedState.activeSessionId) {
+        const sid = closedState.activeSessionId;
+        if (sessionStore.isSessionStreaming(sid)) {
+          const session = sessionStore.getSessions().find((s) => s.id === sid);
+          const title = session?.title?.trim() || 'Active thread';
+          void vscode.window
+            .showWarningMessage(
+              `Chat "${title}" is still generating a reply in the background.`,
+              'Reopen Tab',
+              'Stop Generation'
+            )
+            .then((choice) => {
+              if (choice === 'Reopen Tab') {
+                openChatTabPanel(sharedHostOptions, sid);
+              } else if (choice === 'Stop Generation') {
+                void acpClient.cancelTurn(sid);
+              }
+            });
+        }
+      }
+    };
   };
 
   const sharedHostOptions = {
     extensionUri: context.extensionUri,
-    getInitState: () => ({
-      connectionState: acpClient.connectionState,
-      activeSessionId: sessionStore.getActiveSessionId(),
-      sessions: sessionStore.getSessions(),
-      selections: getActiveSelectionContexts(workspaceCwd),
-      gitBranch: latestGitBranch,
-      quota: latestQuota,
-      sessionConfig: acpClient.sessionConfig,
-      contextUsage: acpClient.getSessionUsage(sessionStore.getActiveSessionId()),
-      settings: currentSettings,
-    }),
-    onMessage: (msg: WebviewToExtensionMessage, post: (m: ExtensionToWebviewMessage) => void) => {
+    getInitState: (post: WebviewSender) => {
+      const activeId = webviewStates.get(post)?.activeSessionId ?? null;
+      return {
+        connectionState: acpClient.connectionState,
+        activeSessionId: activeId,
+        sessions: sessionStore.getSessions(),
+        selections: getActiveSelectionContexts(workspaceCwd),
+        gitBranch: latestGitBranch,
+        quota: latestQuota,
+        sessionConfig: acpClient.getSessionConfig(activeId),
+        contextUsage: acpClient.getSessionUsage(activeId),
+        settings: currentSettings,
+      };
+    },
+    onMessage: (msg: WebviewToExtensionMessage, post: WebviewSender) => {
       void handleWebviewMessage(msg, post);
     },
     onWebviewRegistered: registerSender,

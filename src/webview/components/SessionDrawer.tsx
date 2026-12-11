@@ -57,6 +57,19 @@ const styles = stylex.create({
     flex: 1,
     gap: '2px',
   },
+  titleRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    minWidth: 0,
+  },
+  runningDot: {
+    width: '6px',
+    height: '6px',
+    borderRadius: '999px',
+    backgroundColor: 'var(--vscode-textLink-foreground, #3b82f6)',
+    flexShrink: 0,
+  },
   title: {
     fontSize: '12px',
     fontWeight: 500,
@@ -124,6 +137,10 @@ export function SessionDrawer(props: {
         <For each={props.sessions}>
           {(session) => {
             const isActive = () => session.id === props.activeSessionId;
+            const isRunning = () => {
+              const last = session.turns[session.turns.length - 1];
+              return Boolean(last && last.role === 'assistant' && last.isStreaming);
+            };
             return (
               <button
                 type="button"
@@ -132,11 +149,18 @@ export function SessionDrawer(props: {
                 onClick={() => props.onSelect(session.id)}
               >
                 <div {...stylex.props(styles.info)}>
-                  <span {...stylex.props(styles.title)}>{session.title}</span>
+                  <div {...stylex.props(styles.titleRow)}>
+                    <Show when={isRunning()}>
+                      <span {...stylex.props(styles.runningDot)} title="Generating reply" />
+                    </Show>
+                    <span {...stylex.props(styles.title)}>{session.title}</span>
+                  </div>
                   <span {...stylex.props(styles.meta)}>
-                    {session.turns.length > 0
-                      ? `${session.turns.length} msgs · ${formatUpdatedAt(session.updatedAt)}`
-                      : formatUpdatedAt(session.updatedAt)}
+                    {isRunning()
+                      ? `Running · ${formatUpdatedAt(session.updatedAt)}`
+                      : session.turns.length > 0
+                        ? `${session.turns.length} msgs · ${formatUpdatedAt(session.updatedAt)}`
+                        : formatUpdatedAt(session.updatedAt)}
                   </span>
                 </div>
               </button>

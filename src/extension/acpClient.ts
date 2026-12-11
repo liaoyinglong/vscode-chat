@@ -62,6 +62,7 @@ export class AgyAcpClient {
   public readonly connectionState$ = new BehaviorSubject<AcpConnectionState>('disconnected');
   public readonly events$ = new Subject<AcpEvent>();
   private lastSessionConfig: SessionConfigState | null = null;
+  private readonly sessionConfigs = new Map<string, SessionConfigState>();
   private preferredConfig = new Map<string, string>();
   private configuredDefaults: { defaultModel?: string; defaultEffort?: string } = {};
   private readonly sessionUsage = new Map<string, ContextUsageState>();
@@ -87,6 +88,13 @@ export class AgyAcpClient {
   }
 
   public get sessionConfig(): SessionConfigState | null {
+    return this.lastSessionConfig;
+  }
+
+  public getSessionConfig(sessionId: string | null): SessionConfigState | null {
+    if (sessionId && this.sessionConfigs.has(sessionId)) {
+      return this.sessionConfigs.get(sessionId) ?? null;
+    }
     return this.lastSessionConfig;
   }
 
@@ -236,6 +244,7 @@ export class AgyAcpClient {
       const config = this.extractConfigFromOptions(configOptions);
       if (config) {
         this.lastSessionConfig = config;
+        this.sessionConfigs.set(sessionId, config);
         this.events$.next({
           type: 'acp/sessionConfig',
           payload: { sessionId, config },
@@ -262,6 +271,7 @@ export class AgyAcpClient {
     let config = this.extractConfigFromOptions(res.configOptions);
     if (config) {
       this.lastSessionConfig = config;
+      this.sessionConfigs.set(sessionId, config);
       this.events$.next({
         type: 'acp/sessionConfig',
         payload: { sessionId, config },
@@ -309,6 +319,7 @@ export class AgyAcpClient {
     const config = this.extractConfigFromOptions(res?.configOptions);
     if (config) {
       this.lastSessionConfig = config;
+      this.sessionConfigs.set(sessionId, config);
       this.events$.next({
         type: 'acp/sessionConfig',
         payload: { sessionId, config },
@@ -485,6 +496,7 @@ export class AgyAcpClient {
         const config = this.extractConfigFromOptions(update.configOptions);
         if (config) {
           this.lastSessionConfig = config;
+          this.sessionConfigs.set(sessionId, config);
           this.events$.next({
             type: 'acp/sessionConfig',
             payload: { sessionId, config },
