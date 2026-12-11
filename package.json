@@ -1,0 +1,72 @@
+{
+  "name": "vscode-chat",
+  "displayName": "VSCode Chat (ACP)",
+  "description": "AI Chat UI in VSCode Sidebar and Editor Tabs powered by agy acp",
+  "version": "0.1.0",
+  "publisher": "local",
+  "engines": {
+    "vscode": "^1.93.0"
+  },
+  "categories": [
+    "Chat",
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onView:vscodeChat.sidebarView",
+    "onCommand:vscodeChat.openTab"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "vscode-chat",
+          "title": "VSCode Chat",
+          "icon": "media/chat-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "vscode-chat": [
+        {
+          "type": "webview",
+          "id": "vscodeChat.sidebarView",
+          "name": "Chat"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "vscodeChat.openTab",
+        "title": "VSCode Chat: Open in Editor Tab"
+      },
+      {
+        "command": "vscodeChat.newSession",
+        "title": "VSCode Chat: New Session"
+      }
+    ]
+  },
+  "scripts": {
+    "build:ext": "vite build --config vite.config.ext.ts",
+    "build:webview": "vite build --config vite.config.webview.ts",
+    "build": "pnpm run build:ext && pnpm run build:webview",
+    "watch:ext": "vite build --config vite.config.ext.ts --watch",
+    "watch:webview": "vite build --config vite.config.webview.ts --watch",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.webview.json"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "^2.14.0",
+    "@stylexjs/stylex": "^0.19.2",
+    "marked": "^18.4.1",
+    "rxjs": "^7.8.2",
+    "solid-js": "^1.9.20"
+  },
+  "devDependencies": {
+    "@stylexjs/unplugin": "^0.19.2",
+    "@types/node": "^26.6.12",
+    "@types/vscode": "^1.146.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vite-plugin-solid": "^2.11.17"
+  }
+}
