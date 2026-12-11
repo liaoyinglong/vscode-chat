@@ -6,11 +6,15 @@ import { HistoryIcon, OpenTabIcon, PlusIcon, SettingsIcon } from './components/I
 import { SessionDrawer } from './components/SessionDrawer';
 import {
   chatState,
+  enqueueUserPrompt,
   getActiveSession,
   handleExtensionMessage,
+  interruptAndSendPrompt,
   isTurnStreaming,
+  removeQueuedPrompt,
   requestCancelTurn,
   requestClearReviewComments,
+  requestDeleteSession,
   requestNewSession,
   requestRemoveReviewComment,
   requestRevealReviewComment,
@@ -19,6 +23,7 @@ import {
   requestSwitchSession,
   requestToggleKeepalivePause,
   sendUserPrompt,
+  steerQueuedPrompt,
 } from './state/chatStore';
 import { onExtensionMessage, postToExtension } from './vscodeApi';
 
@@ -198,6 +203,14 @@ export function App() {
     }
   };
 
+  const activeQueuedPrompts = () => {
+    const sid = chatState.activeSessionId;
+    if (!sid) {
+      return [];
+    }
+    return chatState.queuedPrompts.filter((item) => item.sessionId === sid);
+  };
+
   const renderComposer = (isHero: boolean) => (
     <Composer
       isHero={isHero}
@@ -213,10 +226,15 @@ export function App() {
       quota={chatState.agentId === 'agy' ? chatState.quota : null}
       keepaliveStatus={chatState.keepaliveStatus}
       reviewComments={chatState.reviewComments}
+      queuedPrompts={activeQueuedPrompts()}
       pendingQuote={pendingQuote()}
       workspaceFiles={chatState.workspaceFiles}
       slashItems={chatState.slashItems}
       onSend={(text, options) => sendUserPrompt(text, options)}
+      onQueue={(text, options) => enqueueUserPrompt(text, options)}
+      onInterruptAndSend={(text, options) => interruptAndSendPrompt(text, options)}
+      onRemoveQueued={(id) => removeQueuedPrompt(id)}
+      onSteerQueued={(id) => steerQueuedPrompt(id)}
       onCancel={() => requestCancelTurn()}
       onSwitchAgent={(agentId, ensureConfig) => requestSwitchAgent(agentId, ensureConfig)}
       onSetConfigOption={(configId, value) => requestSetConfigOption(configId, value)}
@@ -299,6 +317,9 @@ export function App() {
           onSelect={(sid) => {
             requestSwitchSession(sid);
             setHistoryOpen(false);
+          }}
+          onDelete={(sid) => {
+            requestDeleteSession(sid);
           }}
         />
       </Show>

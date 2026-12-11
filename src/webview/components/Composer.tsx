@@ -12,6 +12,7 @@ import type {
   UsageQuotaState,
   WorkspaceFileItem,
 } from '../../shared/protocol';
+import type { QueuedPromptItem } from '../types';
 import {
   insertImageTokenAtCursor,
   nextImageTokenLabel,
@@ -342,6 +343,58 @@ const styles = stylex.create({
     whiteSpace: 'nowrap',
     overflow: 'hidden',
     textOverflow: 'ellipsis',
+  },
+  queueActionBtn: {
+    fontSize: '11px',
+    padding: '1px 6px',
+    borderRadius: '5px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 16%, transparent)',
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 10%, transparent)',
+    },
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+    flexShrink: 0,
+  },
+  steerBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: '26px',
+    padding: '0 8px',
+    borderRadius: '7px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 18%, transparent)',
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 10%, transparent)',
+    },
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    fontSize: '11px',
+    fontWeight: 500,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+  },
+  queueSendBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: '26px',
+    padding: '0 9px',
+    borderRadius: '7px',
+    borderWidth: 0,
+    borderStyle: 'none',
+    backgroundColor: 'var(--vscode-button-background, #3b82f6)',
+    color: 'var(--vscode-button-foreground, #ffffff)',
+    fontSize: '11px',
+    fontWeight: 500,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
   },
   textarea: {
     width: '100%',
@@ -736,6 +789,7 @@ export function Composer(props: {
   quota: UsageQuotaState | null;
   keepaliveStatus: KeepaliveSessionStatus | null;
   reviewComments: ReviewCommentItem[];
+  queuedPrompts: QueuedPromptItem[];
   pendingQuote?: { seq: number; text: string } | null;
   workspaceFiles: WorkspaceFileItem[];
   slashItems: SlashCommandItem[];
@@ -747,6 +801,24 @@ export function Composer(props: {
       images: PastedImageItem[];
     }
   ) => void;
+  onQueue: (
+    text: string,
+    options: {
+      mentions: string[];
+      reviewCommentIds?: string[];
+      images: PastedImageItem[];
+    }
+  ) => void;
+  onInterruptAndSend: (
+    text: string,
+    options: {
+      mentions: string[];
+      reviewCommentIds?: string[];
+      images: PastedImageItem[];
+    }
+  ) => void;
+  onRemoveQueued: (id: string) => void;
+  onSteerQueued: (id: string) => void;
   onCancel: () => void;
   onSwitchAgent: (agentId: AgentId, ensureConfig?: boolean) => void;
   onSetConfigOption: (configId: string, value: string) => void;
@@ -994,18 +1066,7 @@ export function Composer(props: {
   const canSend = () =>
     text().trim().length > 0 || images().length > 0 || props.reviewComments.length > 0;
 
-  const submit = () => {
-    const value = text().trim();
-    const attachedImages = images();
-    const reviewCommentIds = props.reviewComments.map((item) => item.id);
-    if ((!value && attachedImages.length === 0 && reviewCommentIds.length === 0) || props.isStreaming) {
-      return;
-    }
-    props.onSend(value, {
-      mentions: mentions(),
-      reviewCommentIds,
-      images: attachedImages,
-    });
+  const clearDraft = () => {
     setText('');
     setMentions([]);
     setImages([]);
@@ -1014,6 +1075,30 @@ export function Composer(props: {
     if (textareaRef) {
       textareaRef.style.height = '40px';
     }
+  };
+
+  const submit = (mode: 'default' | 'interrupt' = 'default') => {
+    const value = text().trim();
+    const attachedImages = images();
+    const reviewCommentIds = props.reviewComments.map((item) => item.id);
+    if (!value && attachedImages.length === 0 && reviewCommentIds.length === 0) {
+      return;
+    }
+    const payload = {
+      mentions: mentions(),
+      reviewCommentIds,
+      images: attachedImages,
+    };
+    if (props.isStreaming) {
+      if (mode === 'interrupt') {
+        props.onInterruptAndSend(value, payload);
+      } else {
+        props.onQueue(value, payload);
+      }
+    } else {
+      props.onSend(value, payload);
+    }
+    clearDraft();
   };
 
   const showMentionPopup = () =>
@@ -1232,6 +1317,51 @@ export function Composer(props: {
             </div>
           </Show>
 
+          <Show when={props.queuedPrompts.length > 0}>
+            <div {...stylex.props(styles.reviewBox)}>
+              <div {...stylex.props(styles.reviewHeader)}>
+                <span {...stylex.props(styles.reviewTitle)}>
+                  待发送队列 ({props.queuedPrompts.length})
+                </span>
+              </div>
+              <div {...stylex.props(styles.reviewList)}>
+                <For each={props.queuedPrompts}>
+                  {(item, idx) => {
+                    const preview = () =>
+                      item.text ||
+                      (item.reviewCommentIds?.length
+                        ? `待发批注 (${item.reviewCommentIds.length})`
+                        : item.images?.map((img) => img.token).join(' ') ?? '');
+                    return (
+                      <div {...stylex.props(styles.reviewItem)}>
+                        <span {...stylex.props(styles.reviewLoc)}>#{idx() + 1}</span>
+                        <span {...stylex.props(styles.reviewBody)} title={preview()}>
+                          {preview()}
+                        </span>
+                        <button
+                          type="button"
+                          title="取消当前生成并立即发送此条"
+                          {...stylex.props(styles.queueActionBtn)}
+                          onClick={() => props.onSteerQueued(item.id)}
+                        >
+                          插话
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Remove queued prompt"
+                          {...stylex.props(styles.chipDismiss)}
+                          onClick={() => props.onRemoveQueued(item.id)}
+                        >
+                          <CloseIcon size={10} />
+                        </button>
+                      </div>
+                    );
+                  }}
+                </For>
+              </div>
+            </div>
+          </Show>
+
           <Show
             when={
               mentions().length > 0 ||
@@ -1380,7 +1510,11 @@ export function Composer(props: {
               }
               if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
                 e.preventDefault();
-                submit();
+                if (props.isStreaming && (e.metaKey || e.ctrlKey)) {
+                  submit('interrupt');
+                } else {
+                  submit('default');
+                }
               }
             }}
           />
@@ -1557,14 +1691,34 @@ export function Composer(props: {
               <Show
                 when={!props.isStreaming}
                 fallback={
-                  <button
-                    type="button"
-                    {...stylex.props(styles.stopBtn)}
-                    onClick={() => props.onCancel()}
-                  >
-                    <StopSquareIcon size={11} />
-                    <span>Stop</span>
-                  </button>
+                  <>
+                    <Show when={canSend()}>
+                      <button
+                        type="button"
+                        title="打断当前生成并立即发送 (Cmd+Enter)"
+                        {...stylex.props(styles.steerBtn)}
+                        onClick={() => submit('interrupt')}
+                      >
+                        插话
+                      </button>
+                      <button
+                        type="button"
+                        title="加入排队，本轮结束后自动发送 (Enter)"
+                        {...stylex.props(styles.queueSendBtn)}
+                        onClick={() => submit('default')}
+                      >
+                        排队
+                      </button>
+                    </Show>
+                    <button
+                      type="button"
+                      {...stylex.props(styles.stopBtn)}
+                      onClick={() => props.onCancel()}
+                    >
+                      <StopSquareIcon size={11} />
+                      <span>Stop</span>
+                    </button>
+                  </>
                 }
               >
                 <button
@@ -1579,7 +1733,7 @@ export function Composer(props: {
                       props.reviewComments.length === 0 &&
                       styles.sendBtnDisabled
                   )}
-                  onClick={submit}
+                  onClick={() => submit('default')}
                 >
                   <ArrowUpIcon size={14} />
                 </button>

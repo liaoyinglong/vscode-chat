@@ -4,6 +4,7 @@ import type {
   AgentId,
   ChatUiSettings,
   ContextUsageState,
+  ImageAttachment,
   KeepaliveSessionStatus,
   ReviewCommentItem,
   SessionConfigState,
@@ -54,6 +55,16 @@ export interface ChatSessionState {
   updatedAt: number;
 }
 
+export interface QueuedPromptItem {
+  id: string;
+  sessionId: string;
+  text: string;
+  mentions?: string[];
+  reviewCommentIds?: string[];
+  images?: Array<ImageAttachment & { dataUrl: string }>;
+  createdAt: number;
+}
+
 export interface ChatRootState {
   placement: WebviewPlacement;
   workspaceName: string | null;
@@ -65,6 +76,7 @@ export interface ChatRootState {
   sessions: Record<string, ChatSessionState>;
   sessionOrder: string[];
   reviewComments: ReviewCommentItem[];
+  queuedPrompts: QueuedPromptItem[];
   workspaceFiles: WorkspaceFileItem[];
   slashItems: SlashCommandItem[];
   gitBranch: string | null;

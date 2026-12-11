@@ -5,7 +5,13 @@ import type {
   ImageAttachment,
   PersistedSession,
 } from '../../shared/protocol';
-import type { ChatRootState, ChatSessionState, ChatTurn, ChatTurnImage } from '../types';
+import type {
+  ChatRootState,
+  ChatSessionState,
+  ChatTurn,
+  ChatTurnImage,
+  QueuedPromptItem,
+} from '../types';
 import { postToExtension } from '../vscodeApi';
 
 const [state, setState] = createStore<ChatRootState>({
@@ -21,6 +27,7 @@ const [state, setState] = createStore<ChatRootState>({
   sessions: {},
   sessionOrder: [],
   reviewComments: [],
+  queuedPrompts: [],
   workspaceFiles: [],
   slashItems: [],
   gitBranch: null,
@@ -42,6 +49,47 @@ const [state, setState] = createStore<ChatRootState>({
 });
 
 let localDraftCounter = 0;
+let queuedPromptCounter = 0;
+
+function takeNextQueuedPrompt(sessionId: string): QueuedPromptItem | null {
+  const idx = state.queuedPrompts.findIndex((item) => item.sessionId === sessionId);
+  if (idx === -1) {
+    return null;
+  }
+  const nextItem = state.queuedPrompts[idx];
+  setState(
+    produce((draft) => {
+      const targetIdx = draft.queuedPrompts.findIndex((item) => item.id === nextItem.id);
+      if (targetIdx !== -1) {
+        draft.queuedPrompts.splice(targetIdx, 1);
+      }
+    })
+  );
+  return nextItem;
+}
+
+function flushNextQueuedForSession(sessionId: string): void {
+  queueMicrotask(() => {
+    const session = state.sessions[sessionId];
+    const last = session?.turns[session.turns.length - 1];
+    if (last && last.role === 'assistant' && last.isStreaming) {
+      return;
+    }
+    const nextItem = takeNextQueuedPrompt(sessionId);
+    if (!nextItem) {
+      return;
+    }
+    sendUserPrompt(
+      nextItem.text,
+      {
+        mentions: nextItem.mentions,
+        reviewCommentIds: nextItem.reviewCommentIds,
+        images: nextItem.images,
+      },
+      sessionId
+    );
+  });
+}
 
 function hydrateSessions(
   draft: ChatRootState,
@@ -123,6 +171,7 @@ function getOrCreateStreamingAssistantTurn(session: ChatSessionState): ChatTurn 
 }
 
 export function handleExtensionMessage(message: ExtensionToWebviewMessage): void {
+  let finishedSessionIdToFlush: string | null = null;
   setState(
     produce((draft) => {
       switch (message.type) {
@@ -317,6 +366,7 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
             }
             session.updatedAt = Date.now();
           }
+          finishedSessionIdToFlush = message.payload.sessionId;
           break;
         }
         case 'acp/error': {
@@ -328,6 +378,7 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
               last.isStreaming = false;
               last.error = message.payload.message;
               last.completedAt = Date.now();
+              finishedSessionIdToFlush = targetSessionId;
             } else {
               session.turns.push({
                 id: `err-${Date.now()}`,
@@ -348,6 +399,9 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
       }
     })
   );
+  if (finishedSessionIdToFlush) {
+    flushNextQueuedForSession(finishedSessionIdToFlush);
+  }
 }
 
 export function sendUserPrompt(
@@ -356,7 +410,8 @@ export function sendUserPrompt(
     mentions?: string[];
     reviewCommentIds?: string[];
     images?: Array<ImageAttachment & { dataUrl: string }>;
-  }
+  },
+  explicitSessionId?: string
 ): void {
   const trimmed = text.trim();
   const attachedImages = options?.images ?? [];
@@ -383,7 +438,7 @@ export function sendUserPrompt(
   let sessionIdForSend: string | undefined;
   setState(
     produce((draft) => {
-      let sid = draft.activeSessionId;
+      let sid = explicitSessionId ?? draft.activeSessionId;
       if (!sid) {
         sid = `pending-${++localDraftCounter}`;
         draft.activeSessionId = sid;
@@ -432,6 +487,78 @@ export function sendUserPrompt(
           : undefined,
     },
   });
+}
+
+export function enqueueUserPrompt(
+  text: string,
+  options?: {
+    mentions?: string[];
+    reviewCommentIds?: string[];
+    images?: Array<ImageAttachment & { dataUrl: string }>;
+  },
+  front = false
+): void {
+  const trimmed = text.trim();
+  const attachedImages = options?.images ?? [];
+  const reviewCommentIds = options?.reviewCommentIds ?? [];
+  const sid = state.activeSessionId;
+  if (!sid || (!trimmed && attachedImages.length === 0 && reviewCommentIds.length === 0)) {
+    return;
+  }
+  const item: QueuedPromptItem = {
+    id: `queue-${Date.now()}-${++queuedPromptCounter}`,
+    sessionId: sid,
+    text: trimmed,
+    mentions: options?.mentions && options.mentions.length > 0 ? [...options.mentions] : undefined,
+    reviewCommentIds: reviewCommentIds.length > 0 ? [...reviewCommentIds] : undefined,
+    images: attachedImages.length > 0 ? [...attachedImages] : undefined,
+    createdAt: Date.now(),
+  };
+  setState(
+    produce((draft) => {
+      if (front) {
+        draft.queuedPrompts.unshift(item);
+      } else {
+        draft.queuedPrompts.push(item);
+      }
+    })
+  );
+}
+
+export function removeQueuedPrompt(id: string): void {
+  setState(
+    produce((draft) => {
+      const idx = draft.queuedPrompts.findIndex((item) => item.id === id);
+      if (idx !== -1) {
+        draft.queuedPrompts.splice(idx, 1);
+      }
+    })
+  );
+}
+
+export function steerQueuedPrompt(id: string): void {
+  setState(
+    produce((draft) => {
+      const idx = draft.queuedPrompts.findIndex((item) => item.id === id);
+      if (idx > 0) {
+        const [item] = draft.queuedPrompts.splice(idx, 1);
+        draft.queuedPrompts.unshift(item);
+      }
+    })
+  );
+  requestCancelTurn();
+}
+
+export function interruptAndSendPrompt(
+  text: string,
+  options?: {
+    mentions?: string[];
+    reviewCommentIds?: string[];
+    images?: Array<ImageAttachment & { dataUrl: string }>;
+  }
+): void {
+  enqueueUserPrompt(text, options, true);
+  requestCancelTurn();
 }
 
 export function requestNewSession(): void {
