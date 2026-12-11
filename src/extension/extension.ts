@@ -1,11 +1,14 @@
+import type { ContentBlock } from '@agentclientprotocol/sdk';
 import * as vscode from 'vscode';
 import type {
   ExtensionToWebviewMessage,
+  UsageQuotaState,
   WebviewToExtensionMessage,
 } from '../shared/protocol.js';
 import { AgyAcpClient } from './acpClient.js';
 import { openNativeDiff, openWorkspaceFile, registerDiffProvider } from './diffProvider.js';
 import { SessionStore } from './sessionStore.js';
+import { readAgyUsageQuota, readGitBranch } from './usageService.js';
 import { ChatSidebarViewProvider, openChatTabPanel } from './webviewHost.js';
 import {
   buildPromptWithContext,
@@ -24,11 +27,36 @@ export function activate(context: vscode.ExtensionContext): void {
   });
 
   const webviewSenders = new Set<(msg: ExtensionToWebviewMessage) => void>();
+  let latestGitBranch: string | null = null;
+  let latestQuota: UsageQuotaState | null = null;
+  let telemetryInFlight: Promise<void> | null = null;
 
   const broadcast = (msg: ExtensionToWebviewMessage): void => {
     for (const send of webviewSenders) {
       send(msg);
     }
+  };
+
+  const refreshTelemetry = async (): Promise<void> => {
+    if (telemetryInFlight) {
+      return telemetryInFlight;
+    }
+    telemetryInFlight = (async () => {
+      const modelId = acpClient.sessionConfig?.modelId;
+      const [branch, quota] = await Promise.all([
+        readGitBranch(workspaceCwd),
+        readAgyUsageQuota(workspaceCwd, modelId),
+      ]);
+      latestGitBranch = branch;
+      latestQuota = quota;
+      broadcast({
+        type: 'host/telemetry',
+        payload: { gitBranch: branch, quota },
+      });
+    })().finally(() => {
+      telemetryInFlight = null;
+    });
+    return telemetryInFlight;
   };
 
   const broadcastSessions = (): void => {
@@ -58,6 +86,10 @@ export function activate(context: vscode.ExtensionContext): void {
         break;
       case 'acp/turnFinished':
         sessionStore.finishTurn(event.payload.sessionId, event.payload.stopReason);
+        void refreshTelemetry();
+        break;
+      case 'acp/sessionConfig':
+        void refreshTelemetry();
         break;
       case 'acp/error':
         sessionStore.recordError(event.payload.sessionId, event.payload.message);
@@ -123,13 +155,41 @@ export function activate(context: vscode.ExtensionContext): void {
             message.payload.mentions,
             message.payload.selection
           );
-          await acpClient.sendPrompt(liveSessionId, promptText);
+          const images = message.payload.images ?? [];
+          if (images.length > 0) {
+            const blocks: ContentBlock[] = [
+              { type: 'text', text: promptText },
+              ...images.map(
+                (img): ContentBlock => ({
+                  type: 'image',
+                  data: img.data,
+                  mimeType: img.mimeType,
+                })
+              ),
+            ];
+            await acpClient.sendPrompt(liveSessionId, blocks);
+          } else {
+            await acpClient.sendPrompt(liveSessionId, promptText);
+          }
           break;
         }
         case 'acp/cancelTurn':
           await acpClient.cancelTurn(message.payload.sessionId);
           break;
+        case 'acp/setConfigOption': {
+          const sid = await ensureLiveSessionForPrompt(message.payload.sessionId);
+          await acpClient.setConfigOption(
+            sid,
+            message.payload.configId,
+            message.payload.value
+          );
+          break;
+        }
+        case 'webview/refreshTelemetry':
+          await refreshTelemetry();
+          break;
         case 'webview/ready':
+          void refreshTelemetry();
           break;
       }
     } catch (err) {
@@ -151,6 +211,10 @@ export function activate(context: vscode.ExtensionContext): void {
       activeSessionId: sessionStore.getActiveSessionId(),
       sessions: sessionStore.getSessions(),
       selection: getActiveSelectionContext(workspaceCwd),
+      gitBranch: latestGitBranch,
+      quota: latestQuota,
+      sessionConfig: acpClient.sessionConfig,
+      contextUsage: acpClient.getSessionUsage(sessionStore.getActiveSessionId()),
     }),
     onMessage: (msg: WebviewToExtensionMessage, post: (m: ExtensionToWebviewMessage) => void) => {
       void handleWebviewMessage(msg, post);

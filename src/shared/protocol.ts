@@ -57,6 +57,53 @@ export interface WorkspaceFileItem {
   fullPath: string;
 }
 
+export interface ImageAttachment {
+  id: string;
+  token: string;
+  mimeType: string;
+  data: string;
+  name?: string;
+}
+
+export interface ModelOptionItem {
+  value: string;
+  name: string;
+}
+
+export interface SessionConfigState {
+  modelId?: string;
+  modelName?: string;
+  modelConfigId?: string;
+  availableModels?: ModelOptionItem[];
+  effortId?: string;
+  effortLabel?: string;
+  effortConfigId?: string;
+  availableEfforts?: ModelOptionItem[];
+}
+
+export interface ContextUsageState {
+  usedTokens: number;
+  contextWindow: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number | null;
+  costUsd?: number;
+}
+
+export interface QuotaWindow {
+  id: string;
+  label: string;
+  usedPercent: number;
+  resetsAt?: string;
+}
+
+export interface UsageQuotaState {
+  groupName?: string;
+  windows: QuotaWindow[];
+  checkedAt: string;
+  error?: string;
+}
+
 export interface HostInitPayload {
   placement: WebviewPlacement;
   workspaceName: string | null;
@@ -64,6 +111,10 @@ export interface HostInitPayload {
   activeSessionId: string | null;
   sessions: PersistedSession[];
   selection: EditorSelectionContext | null;
+  gitBranch?: string | null;
+  quota?: UsageQuotaState | null;
+  sessionConfig?: SessionConfigState | null;
+  contextUsage?: ContextUsageState | null;
 }
 
 export type ExtensionToWebviewMessage =
@@ -72,8 +123,11 @@ export type ExtensionToWebviewMessage =
   | { type: 'host/sessionsUpdated'; payload: { activeSessionId: string | null; sessions: PersistedSession[] } }
   | { type: 'host/selectionChanged'; payload: { selection: EditorSelectionContext | null } }
   | { type: 'host/workspaceFiles'; payload: { query: string; files: WorkspaceFileItem[] } }
+  | { type: 'host/telemetry'; payload: { gitBranch?: string | null; quota?: UsageQuotaState | null } }
   | { type: 'acp/connectionState'; payload: { state: AcpConnectionState; error?: string } }
   | { type: 'acp/sessionCreated'; payload: { sessionId: string } }
+  | { type: 'acp/sessionConfig'; payload: { sessionId?: string; config: SessionConfigState } }
+  | { type: 'acp/usageUpdate'; payload: { sessionId: string; usage: ContextUsageState } }
   | { type: 'acp/agentMessageChunk'; payload: AcpTextChunkPayload }
   | { type: 'acp/agentThoughtChunk'; payload: AcpTextChunkPayload }
   | { type: 'acp/toolCall'; payload: AcpToolCallPayload }
@@ -87,9 +141,11 @@ export type WebviewToExtensionMessage =
   | { type: 'webview/openDiff'; payload: { path: string; oldText?: string | null; newText: string; title?: string } }
   | { type: 'webview/openFile'; payload: { path: string; line?: number | null } }
   | { type: 'webview/searchFiles'; payload: { query: string } }
+  | { type: 'webview/refreshTelemetry' }
   | { type: 'acp/newSession' }
   | { type: 'acp/switchSession'; payload: { sessionId: string } }
   | { type: 'acp/deleteSession'; payload: { sessionId: string } }
+  | { type: 'acp/setConfigOption'; payload: { sessionId?: string; configId: string; value: string } }
   | {
       type: 'acp/sendPrompt';
       payload: {
@@ -97,6 +153,7 @@ export type WebviewToExtensionMessage =
         text: string;
         mentions?: string[];
         selection?: EditorSelectionContext | null;
+        images?: ImageAttachment[];
       };
     }
   | { type: 'acp/cancelTurn'; payload: { sessionId: string } };

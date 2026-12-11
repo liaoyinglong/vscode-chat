@@ -14,13 +14,18 @@ import { BehaviorSubject, Subject } from 'rxjs';
 import type {
   AcpConnectionState,
   AcpToolCallPayload,
+  ContextUsageState,
   ExtensionToWebviewMessage,
+  ModelOptionItem,
+  SessionConfigState,
 } from '../shared/protocol.js';
 
 export type AcpEvent = Extract<
   ExtensionToWebviewMessage,
   | { type: 'acp/connectionState' }
   | { type: 'acp/sessionCreated' }
+  | { type: 'acp/sessionConfig' }
+  | { type: 'acp/usageUpdate' }
   | { type: 'acp/agentMessageChunk' }
   | { type: 'acp/agentThoughtChunk' }
   | { type: 'acp/toolCall' }
@@ -48,6 +53,8 @@ export class AgyAcpClient {
 
   public readonly connectionState$ = new BehaviorSubject<AcpConnectionState>('disconnected');
   public readonly events$ = new Subject<AcpEvent>();
+  private lastSessionConfig: SessionConfigState | null = null;
+  private readonly sessionUsage = new Map<string, ContextUsageState>();
 
   constructor(options: AgyAcpClientOptions = {}) {
     this.command = options.command ?? 'agy';
@@ -58,6 +65,14 @@ export class AgyAcpClient {
 
   public get connectionState(): AcpConnectionState {
     return this.connectionState$.getValue();
+  }
+
+  public get sessionConfig(): SessionConfigState | null {
+    return this.lastSessionConfig;
+  }
+
+  public getSessionUsage(sessionId: string | null): ContextUsageState | null {
+    return sessionId ? (this.sessionUsage.get(sessionId) ?? null) : null;
   }
 
   public hasLiveSession(sessionId: string): boolean {
@@ -149,8 +164,33 @@ export class AgyAcpClient {
       type: 'acp/sessionCreated',
       payload: { sessionId: session.sessionId },
     });
+    const config = this.extractConfigFromOptions(session.newSessionResponse?.configOptions);
+    if (config) {
+      this.lastSessionConfig = config;
+      this.events$.next({
+        type: 'acp/sessionConfig',
+        payload: { sessionId: session.sessionId, config },
+      });
+    }
     void this.pumpSessionUpdates(session);
     return session.sessionId;
+  }
+
+  public async setConfigOption(sessionId: string, configId: string, value: string): Promise<void> {
+    const conn = await this.ensureConnected();
+    const res = await conn.agent.request('session/set_config_option', {
+      sessionId,
+      configId,
+      value,
+    });
+    const config = this.extractConfigFromOptions(res?.configOptions);
+    if (config) {
+      this.lastSessionConfig = config;
+      this.events$.next({
+        type: 'acp/sessionConfig',
+        payload: { sessionId, config },
+      });
+    }
   }
 
   public async sendPrompt(
@@ -238,9 +278,114 @@ export class AgyAcpClient {
         });
         break;
       }
+      case 'config_option_update': {
+        const config = this.extractConfigFromOptions(update.configOptions);
+        if (config) {
+          this.lastSessionConfig = config;
+          this.events$.next({
+            type: 'acp/sessionConfig',
+            payload: { sessionId, config },
+          });
+        }
+        break;
+      }
+      case 'usage_update': {
+        const prev = this.sessionUsage.get(sessionId);
+        const meta = (update._meta ?? {}) as Record<string, unknown>;
+        const inputTokens =
+          typeof meta.input_tokens === 'number'
+            ? meta.input_tokens
+            : (prev?.inputTokens ?? 0);
+        const outputTokens =
+          typeof meta.output_tokens === 'number'
+            ? meta.output_tokens
+            : (prev?.outputTokens ?? 0);
+        const cacheReadTokens =
+          typeof meta.cache_read_input_tokens === 'number'
+            ? meta.cache_read_input_tokens
+            : (prev?.cacheReadTokens ?? null);
+        const usage: ContextUsageState = {
+          usedTokens: update.used,
+          contextWindow: update.size,
+          inputTokens,
+          outputTokens,
+          cacheReadTokens,
+          costUsd: update.cost?.amount,
+        };
+        this.sessionUsage.set(sessionId, usage);
+        this.events$.next({
+          type: 'acp/usageUpdate',
+          payload: { sessionId, usage },
+        });
+        break;
+      }
       default:
         break;
     }
+  }
+
+  private extractConfigFromOptions(
+    configOptions: ReadonlyArray<Record<string, unknown>> | null | undefined
+  ): SessionConfigState | null {
+    if (!configOptions || configOptions.length === 0) {
+      return null;
+    }
+    const flattenOptions = (raw: unknown): ModelOptionItem[] => {
+      if (!Array.isArray(raw)) {
+        return [];
+      }
+      const items: ModelOptionItem[] = [];
+      for (const entry of raw) {
+        if (!entry || typeof entry !== 'object') {
+          continue;
+        }
+        const rec = entry as Record<string, unknown>;
+        if (typeof rec.value === 'string') {
+          items.push({
+            value: rec.value,
+            name: typeof rec.name === 'string' && rec.name.trim() ? rec.name : rec.value,
+          });
+        } else if (Array.isArray(rec.options)) {
+          items.push(...flattenOptions(rec.options));
+        }
+      }
+      return items;
+    };
+
+    const modelOpt = configOptions.find(
+      (opt) => opt.id === 'model' || opt.category === 'model'
+    );
+    const effortOpt = configOptions.find(
+      (opt) =>
+        opt.id === 'thought_level' ||
+        opt.id === 'thinking' ||
+        opt.id === 'reasoning_effort' ||
+        opt.category === 'thought_level'
+    );
+
+    const availableModels = modelOpt ? flattenOptions(modelOpt.options) : undefined;
+    const modelId = typeof modelOpt?.currentValue === 'string' ? modelOpt.currentValue : undefined;
+    const modelName =
+      availableModels?.find((m) => m.value === modelId)?.name ?? modelId;
+
+    const availableEfforts = effortOpt ? flattenOptions(effortOpt.options) : undefined;
+    const effortId = typeof effortOpt?.currentValue === 'string' ? effortOpt.currentValue : undefined;
+    const effortLabel =
+      availableEfforts?.find((e) => e.value === effortId)?.name ?? effortId;
+
+    if (!modelId && !effortId && !availableModels?.length && !availableEfforts?.length) {
+      return null;
+    }
+    return {
+      modelId,
+      modelName,
+      modelConfigId: typeof modelOpt?.id === 'string' ? modelOpt.id : undefined,
+      availableModels,
+      effortId,
+      effortLabel,
+      effortConfigId: typeof effortOpt?.id === 'string' ? effortOpt.id : undefined,
+      availableEfforts,
+    };
   }
 
   private mapToolCall(

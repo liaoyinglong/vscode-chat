@@ -2,9 +2,12 @@ import * as crypto from 'node:crypto';
 import * as vscode from 'vscode';
 import type {
   AcpConnectionState,
+  ContextUsageState,
   EditorSelectionContext,
   ExtensionToWebviewMessage,
   PersistedSession,
+  SessionConfigState,
+  UsageQuotaState,
   WebviewPlacement,
   WebviewToExtensionMessage,
 } from '../shared/protocol.js';
@@ -17,6 +20,10 @@ export interface WebviewHostOptions {
     activeSessionId: string | null;
     sessions: PersistedSession[];
     selection: EditorSelectionContext | null;
+    gitBranch?: string | null;
+    quota?: UsageQuotaState | null;
+    sessionConfig?: SessionConfigState | null;
+    contextUsage?: ContextUsageState | null;
   };
   onMessage: (message: WebviewToExtensionMessage, post: (msg: ExtensionToWebviewMessage) => void) => void;
   onWebviewRegistered?: (post: (msg: ExtensionToWebviewMessage) => void) => () => void;
@@ -37,6 +44,45 @@ export function buildWebviewHtml(webview: vscode.Webview, extensionUri: vscode.U
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; font-src ${webview.cspSource}; img-src ${webview.cspSource} data:;" />
+  <style>
+    html, body, #root {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+    @layer base {
+      *, *::before, *::after {
+        box-sizing: border-box;
+      }
+      button, input, textarea, select {
+        font: inherit;
+        color: inherit;
+        border: 0;
+        margin: 0;
+        background: transparent;
+      }
+      * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--vscode-scrollbarSlider-background, rgba(128,128,128,0.3)) transparent;
+      }
+      ::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: var(--vscode-scrollbarSlider-background, rgba(128,128,128,0.3));
+        border-radius: 999px;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: var(--vscode-scrollbarSlider-hoverBackground, rgba(128,128,128,0.5));
+      }
+    }
+  </style>
   <link rel="stylesheet" href="${styleUri.toString()}" />
   <title>VSCode Chat</title>
 </head>
@@ -80,6 +126,10 @@ export function attachWebviewBridge(
           activeSessionId: initState.activeSessionId,
           sessions: initState.sessions,
           selection: initState.selection,
+          gitBranch: initState.gitBranch ?? null,
+          quota: initState.quota ?? null,
+          sessionConfig: initState.sessionConfig ?? null,
+          contextUsage: initState.contextUsage ?? null,
         },
       });
     }
