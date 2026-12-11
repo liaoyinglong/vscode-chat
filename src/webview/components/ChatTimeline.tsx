@@ -481,6 +481,10 @@ export function ChatTimeline(props: {
   onQuote: (text: string) => void;
 }) {
   let scrollerRef: HTMLDivElement | undefined;
+  let trackRef: HTMLDivElement | undefined;
+  let pinnedToBottom = true;
+  let lastTurnCount = 0;
+  let pendingRaf: number | null = null;
   const [previewState, setPreviewState] = createSignal<{
     images: PreviewImageItem[];
     index: number;
@@ -526,34 +530,78 @@ export function ChatTimeline(props: {
     setSelectionQuote({ role: roleAttr, text, x, y });
   };
 
+  const scrollToBottom = () => {
+    if (pendingRaf !== null) {
+      return;
+    }
+    pendingRaf = requestAnimationFrame(() => {
+      pendingRaf = null;
+      if (!scrollerRef || !pinnedToBottom) {
+        return;
+      }
+      scrollerRef.scrollTop = scrollerRef.scrollHeight;
+    });
+  };
+
   onMount(() => {
     const onSelectionChange = () => updateSelectionPopup();
-    const onScroll = () => setSelectionQuote(null);
+    const onScroll = () => {
+      setSelectionQuote(null);
+      if (!scrollerRef) {
+        return;
+      }
+      const distanceFromBottom =
+        scrollerRef.scrollHeight - scrollerRef.scrollTop - scrollerRef.clientHeight;
+      pinnedToBottom = distanceFromBottom <= 36;
+    };
     document.addEventListener('selectionchange', onSelectionChange);
     scrollerRef?.addEventListener('scroll', onScroll, { passive: true });
+
+    let resizeObserver: ResizeObserver | undefined;
+    if (trackRef && typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        if (pinnedToBottom) {
+          scrollToBottom();
+        }
+      });
+      resizeObserver.observe(trackRef);
+    }
+
     onCleanup(() => {
       document.removeEventListener('selectionchange', onSelectionChange);
       scrollerRef?.removeEventListener('scroll', onScroll);
+      resizeObserver?.disconnect();
+      if (pendingRaf !== null) {
+        cancelAnimationFrame(pendingRaf);
+        pendingRaf = null;
+      }
     });
   });
 
   createEffect(() => {
     const count = props.turns.length;
-    const lastTextLen = props.turns[count - 1]?.text.length ?? 0;
-    void lastTextLen;
-    if (!scrollerRef) {
-      return;
+    const last = props.turns[count - 1];
+    void last?.text.length;
+    void last?.thought?.length;
+    void last?.toolCalls?.length;
+    void last?.isStreaming;
+
+    if (count > lastTurnCount) {
+      const prev = props.turns[count - 2];
+      if (last?.role === 'user' || prev?.role === 'user') {
+        pinnedToBottom = true;
+      }
     }
-    const distanceFromBottom =
-      scrollerRef.scrollHeight - scrollerRef.scrollTop - scrollerRef.clientHeight;
-    if (distanceFromBottom < 140) {
-      scrollerRef.scrollTop = scrollerRef.scrollHeight;
+    lastTurnCount = count;
+
+    if (pinnedToBottom) {
+      scrollToBottom();
     }
   });
 
   return (
     <div ref={scrollerRef} {...stylex.props(styles.scroller)}>
-      <div {...stylex.props(styles.track)}>
+      <div ref={trackRef} {...stylex.props(styles.track)}>
         <For each={props.turns}>
           {(turn) => (
             <Show
