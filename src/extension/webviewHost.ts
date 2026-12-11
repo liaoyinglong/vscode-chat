@@ -22,6 +22,9 @@ export interface WebviewRegistrationMeta {
   initialAgentId?: AgentId;
   initialSessionId?: string | null;
   setTitle?: (title: string) => void;
+  setBadge?: (badge: vscode.ViewBadge | undefined) => void;
+  isVisible?: () => boolean;
+  reveal?: () => void;
 }
 
 export interface WebviewHostOptions {
@@ -48,6 +51,10 @@ export interface WebviewHostOptions {
     meta: WebviewRegistrationMeta
   ) => () => void;
   onWebviewActivated?: (post: (msg: ExtensionToWebviewMessage) => void) => void;
+  onWebviewVisibilityChanged?: (
+    post: (msg: ExtensionToWebviewMessage) => void,
+    visible: boolean
+  ) => void;
 }
 
 export function buildWebviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri): string {
@@ -119,6 +126,9 @@ export function attachWebviewBridge(
   options: WebviewHostOptions,
   extra?: {
     setTitle?: (title: string) => void;
+    setBadge?: (badge: vscode.ViewBadge | undefined) => void;
+    isVisible?: () => boolean;
+    reveal?: () => void;
     initialAgentId?: AgentId;
     initialSessionId?: string | null;
   }
@@ -138,6 +148,9 @@ export function attachWebviewBridge(
     initialAgentId: extra?.initialAgentId,
     initialSessionId: extra?.initialSessionId,
     setTitle: extra?.setTitle,
+    setBadge: extra?.setBadge,
+    isVisible: extra?.isVisible,
+    reveal: extra?.reveal,
   });
 
   const msgDisposable = webview.onDidReceiveMessage((raw: unknown) => {
@@ -190,14 +203,26 @@ export class ChatSidebarViewProvider implements vscode.WebviewViewProvider {
   constructor(private readonly options: Omit<WebviewHostOptions, 'placement'>) {}
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
-    const bridge = attachWebviewBridge(webviewView.webview, {
-      ...this.options,
-      placement: 'sidebar',
-    });
+    const bridge = attachWebviewBridge(
+      webviewView.webview,
+      {
+        ...this.options,
+        placement: 'sidebar',
+      },
+      {
+        setBadge: (badge) => {
+          webviewView.badge = badge;
+        },
+        isVisible: () => webviewView.visible,
+        reveal: () => webviewView.show(false),
+      }
+    );
     if (webviewView.visible) {
       this.options.onWebviewActivated?.(bridge.post);
+      this.options.onWebviewVisibilityChanged?.(bridge.post, true);
     }
     const visibilitySub = webviewView.onDidChangeVisibility(() => {
+      this.options.onWebviewVisibilityChanged?.(bridge.post, webviewView.visible);
       if (webviewView.visible) {
         this.options.onWebviewActivated?.(bridge.post);
       }
@@ -236,10 +261,14 @@ export function openChatTabPanel(
       setTitle: (title) => {
         panel.title = title;
       },
+      isVisible: () => panel.active,
+      reveal: () => panel.reveal(panel.viewColumn, false),
     }
   );
   options.onWebviewActivated?.(bridge.post);
+  options.onWebviewVisibilityChanged?.(bridge.post, panel.active);
   const viewStateSub = panel.onDidChangeViewState((e) => {
+    options.onWebviewVisibilityChanged?.(bridge.post, e.webviewPanel.active);
     if (e.webviewPanel.active) {
       options.onWebviewActivated?.(bridge.post);
     }

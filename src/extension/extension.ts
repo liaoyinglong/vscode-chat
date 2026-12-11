@@ -165,10 +165,17 @@ export function activate(context: vscode.ExtensionContext): void {
     agentId: AgentId;
     activeSessionId: string | null;
     placement: 'sidebar' | 'tab';
+    unreadCount: number;
     setTitle?: (title: string) => void;
+    setBadge?: (badge: vscode.ViewBadge | undefined) => void;
+    isVisible: () => boolean;
+    reveal?: () => void;
   }
 
   const webviewStates = new Map<WebviewSender, WebviewViewState>();
+  const activeKeepaliveTurns = new Set<string>();
+  const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+  statusBarItem.command = 'vscodeChat.focusAttention';
   let lastActiveWebview: WebviewSender | null = null;
   let latestGitBranch: string | null = null;
   let latestQuota: UsageQuotaState | null = null;
@@ -288,13 +295,90 @@ export function activate(context: vscode.ExtensionContext): void {
     const sid = viewState.activeSessionId;
     const session = sid ? runtime.store.getSessions().find((s) => s.id === sid) : undefined;
     const label = session?.title?.trim();
-    const runningPrefix = sid && runtime.store.isSessionStreaming(sid) ? '● ' : '';
+    const isStreaming = Boolean(sid && runtime.store.isSessionStreaming(sid));
+    const statusPrefix = isStreaming ? '● ' : viewState.unreadCount > 0 ? '✦ ' : '';
     const agentPrefix = viewState.agentId === 'pi' ? '[pi] ' : '';
     viewState.setTitle(
       label && label !== 'New Thread'
-        ? `${runningPrefix}${agentPrefix}${label.slice(0, 28)}`
-        : `${runningPrefix}${agentPrefix}VSCode Chat`
+        ? `${statusPrefix}${agentPrefix}${label.slice(0, 28)}`
+        : `${statusPrefix}${agentPrefix}VSCode Chat`
     );
+  };
+
+  const syncAttentionIndicators = (): void => {
+    let totalUnread = 0;
+    let anyStreaming = false;
+    let sidebarView: WebviewViewState | undefined;
+
+    for (const view of webviewStates.values()) {
+      updateTabTitleForView(view);
+      totalUnread += view.unreadCount;
+      if (view.placement === 'sidebar') {
+        sidebarView = view;
+      }
+      if (
+        view.activeSessionId &&
+        runtimes[view.agentId].store.isSessionStreaming(view.activeSessionId)
+      ) {
+        anyStreaming = true;
+      }
+    }
+
+    if (sidebarView?.setBadge) {
+      if (sidebarView.unreadCount > 0) {
+        sidebarView.setBadge({
+          value: sidebarView.unreadCount,
+          tooltip: `VSCode Chat 有 ${sidebarView.unreadCount} 条未读回复`,
+        });
+      } else {
+        sidebarView.setBadge(undefined);
+      }
+    }
+
+    if (totalUnread > 0) {
+      statusBarItem.text = `$(bell-dot) Chat: ${totalUnread} 条新回复`;
+      statusBarItem.tooltip = '点击跳转到有新回复的 VSCode Chat';
+      statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+      statusBarItem.show();
+    } else if (anyStreaming) {
+      statusBarItem.text = '$(sync~spin) Chat: 生成中…';
+      statusBarItem.tooltip = 'VSCode Chat 正在生成回复，点击查看';
+      statusBarItem.backgroundColor = undefined;
+      statusBarItem.show();
+    } else {
+      statusBarItem.backgroundColor = undefined;
+      statusBarItem.hide();
+    }
+  };
+
+  const markUnreadForSession = (agentId: AgentId, sessionId: string | undefined): void => {
+    if (!sessionId) {
+      return;
+    }
+    const turnKey = `${agentId}:${sessionId}`;
+    if (activeKeepaliveTurns.delete(turnKey)) {
+      return;
+    }
+    for (const view of webviewStates.values()) {
+      if (
+        view.agentId === agentId &&
+        view.activeSessionId === sessionId &&
+        !view.isVisible()
+      ) {
+        view.unreadCount += 1;
+      }
+    }
+  };
+
+  const handleWebviewVisibilityChanged = (post: WebviewSender, visible: boolean): void => {
+    const view = webviewStates.get(post);
+    if (!view) {
+      return;
+    }
+    if (visible && view.unreadCount > 0) {
+      view.unreadCount = 0;
+      syncAttentionIndicators();
+    }
   };
 
   const setViewActiveSession = (
@@ -307,7 +391,10 @@ export function activate(context: vscode.ExtensionContext): void {
     if (viewState) {
       viewState.agentId = agentId;
       viewState.activeSessionId = sessionId;
-      updateTabTitleForView(viewState);
+      if (viewState.isVisible()) {
+        viewState.unreadCount = 0;
+      }
+      syncAttentionIndicators();
     }
     post({
       type: 'host/activeSessionChanged',
@@ -402,11 +489,8 @@ export function activate(context: vscode.ExtensionContext): void {
           keepalive.recordTurnFinished(agentId, event.payload.sessionId);
           notifyNewlyCappedKeepalive();
           broadcastKeepaliveStatuses();
-          for (const viewState of webviewStates.values()) {
-            if (viewState.agentId === agentId) {
-              updateTabTitleForView(viewState);
-            }
-          }
+          markUnreadForSession(agentId, event.payload.sessionId);
+          syncAttentionIndicators();
           if (agentId === 'agy') {
             void refreshTelemetry();
           }
@@ -426,6 +510,8 @@ export function activate(context: vscode.ExtensionContext): void {
             keepalive.recordTurnError(agentId, event.payload.sessionId, event.payload.message);
             broadcastKeepaliveStatuses();
           }
+          markUnreadForSession(agentId, event.payload.sessionId);
+          syncAttentionIndicators();
           break;
       }
       broadcastToAgent(agentId, event);
@@ -585,6 +671,7 @@ export function activate(context: vscode.ExtensionContext): void {
           );
           broadcastKeepaliveStatuses();
           broadcastSessionsForAgent(activeAgent);
+          syncAttentionIndicators();
           const promptText = buildPromptWithContext(
             rawUserText,
             message.payload.mentions,
@@ -684,13 +771,17 @@ export function activate(context: vscode.ExtensionContext): void {
       agentId: meta.initialAgentId ?? currentSettings.defaultAgent,
       activeSessionId: meta.initialSessionId ?? null,
       placement: meta.placement,
+      unreadCount: 0,
       setTitle: meta.setTitle,
+      setBadge: meta.setBadge,
+      isVisible: meta.isVisible ?? (() => true),
+      reveal: meta.reveal,
     };
     webviewStates.set(send, viewState);
     if (!lastActiveWebview) {
       lastActiveWebview = send;
     }
-    updateTabTitleForView(viewState);
+    syncAttentionIndicators();
     return () => {
       const closedState = webviewStates.get(send);
       webviewStates.delete(send);
@@ -698,6 +789,7 @@ export function activate(context: vscode.ExtensionContext): void {
         lastActiveWebview = null;
         syncReviewCommentsToViews();
       }
+      syncAttentionIndicators();
       if (closedState?.placement === 'tab' && closedState.activeSessionId) {
         const sid = closedState.activeSessionId;
         const closedRuntime = runtimes[closedState.agentId];
@@ -754,6 +846,7 @@ export function activate(context: vscode.ExtensionContext): void {
     },
     onWebviewRegistered: registerSender,
     onWebviewActivated: markWebviewActive,
+    onWebviewVisibilityChanged: handleWebviewVisibilityChanged,
   };
 
   const sidebarProvider = new ChatSidebarViewProvider(sharedHostOptions);
@@ -796,6 +889,7 @@ export function activate(context: vscode.ExtensionContext): void {
         continue;
       }
       output.appendLine(`[keepalive:${item.agentId}] ${item.sessionId} -> ${prompt}`);
+      activeKeepaliveTurns.add(`${item.agentId}:${item.sessionId}`);
       runtime.store.appendUserTurn(item.sessionId, prompt);
       broadcastSessionsForAgent(item.agentId);
       broadcastKeepaliveStatuses();
@@ -823,6 +917,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(
     output,
+    statusBarItem,
     reviewComments,
     { dispose: () => clearInterval(keepaliveTimer) },
     { dispose: () => eventSubs.forEach((s) => s.unsubscribe()) },
@@ -870,6 +965,29 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('vscodeChat.newSession', async () => {
       const runtime = runtimes[currentSettings.defaultAgent];
       await runtime.backend.createSession(workspaceCwd);
+    }),
+    vscode.commands.registerCommand('vscodeChat.focusAttention', () => {
+      const views = Array.from(webviewStates.values());
+      const unread = views.find((v) => v.unreadCount > 0);
+      if (unread?.reveal) {
+        unread.reveal();
+        return;
+      }
+      const streaming = views.find(
+        (v) =>
+          v.activeSessionId &&
+          runtimes[v.agentId].store.isSessionStreaming(v.activeSessionId)
+      );
+      if (streaming?.reveal) {
+        streaming.reveal();
+        return;
+      }
+      const target = lastActiveWebview ? webviewStates.get(lastActiveWebview) : views[0];
+      if (target?.reveal) {
+        target.reveal();
+        return;
+      }
+      void vscode.commands.executeCommand('vscodeChat.sidebarView.focus');
     }),
     vscode.commands.registerCommand('vscodeChat.toggleKeepalive', () => {
       const paused = keepalive.togglePaused();
