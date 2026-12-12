@@ -422,10 +422,15 @@ export function activate(context: vscode.ExtensionContext): void {
         readAgyUsageQuota(workspaceCwd, modelId),
       ]);
       latestGitBranch = branch;
-      latestQuota = quota;
+      if (quota.error) {
+        output.appendLine(`[telemetry] agy usage failed: ${quota.error}`);
+      }
+      if (quota.windows.length > 0 || !latestQuota) {
+        latestQuota = quota;
+      }
       broadcastAll({
         type: 'host/telemetry',
-        payload: { gitBranch: branch, quota },
+        payload: { gitBranch: branch, quota: latestQuota },
       });
     })().finally(() => {
       telemetryInFlight = null;

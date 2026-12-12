@@ -53,7 +53,7 @@ export async function readAgyUsageQuota(
   try {
     const { stdout } = await execFileAsync('agy', ['usage', '--json'], {
       cwd,
-      timeout: 6000,
+      timeout: 20000,
       maxBuffer: 512 * 1024,
     });
     const parsed = JSON.parse(stdout.trim()) as AgyUsageResponse;
