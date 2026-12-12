@@ -62,6 +62,19 @@ function parseCompositeKey(value: string): { provider?: string; modelId: string 
 /**
  * Direct native backend for `pi --mode rpc` (JSONL over stdio) with zero external adapters.
  */
+const SESSION_HEAD_BYTES = 16 * 1024;
+
+async function readFileHead(filePath: string, maxBytes = SESSION_HEAD_BYTES): Promise<string> {
+  const handle = await fs.open(filePath, 'r');
+  try {
+    const buffer = Buffer.allocUnsafe(maxBytes);
+    const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
+    return buffer.subarray(0, bytesRead).toString('utf8');
+  } finally {
+    await handle.close();
+  }
+}
+
 export class PiBackend implements AgentBackend {
   public readonly agentId = 'pi' as const;
   private command: string;
@@ -76,6 +89,10 @@ export class PiBackend implements AgentBackend {
 
   private activeSessionId: string | null = null;
   private readonly sessionFiles = new Map<string, string>();
+  private readonly sessionSummaryCache = new Map<
+    string,
+    { mtimeMs: number; size: number; summary: AgentSessionSummary }
+  >();
   private availableModels: PiModelInfo[] = [];
   private availableCommands: SlashCommandItem[] = [];
   private currentModel: PiModelInfo | null = null;
@@ -339,12 +356,20 @@ export class PiBackend implements AgentBackend {
     }
 
     const summaries: AgentSessionSummary[] = [];
+    const seenPaths = new Set<string>();
     for (const file of entries) {
       if (!file.endsWith('.jsonl')) continue;
       const fullPath = path.join(dir, file);
+      seenPaths.add(fullPath);
       try {
         const stat = await fs.stat(fullPath);
-        const content = await fs.readFile(fullPath, 'utf8');
+        const cached = this.sessionSummaryCache.get(fullPath);
+        if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+          this.sessionFiles.set(cached.summary.sessionId, fullPath);
+          summaries.push(cached.summary);
+          continue;
+        }
+        const content = await readFileHead(fullPath);
         const lines = content.split('\n');
         let sessionId = file.replace(/\.jsonl$/, '');
         let title = '';
@@ -368,15 +393,28 @@ export class PiBackend implements AgentBackend {
             // Skip malformed JSONL line.
           }
         }
-        this.sessionFiles.set(sessionId, fullPath);
-        summaries.push({
+        const summary: AgentSessionSummary = {
           sessionId,
           title: title || 'Pi Thread',
           cwd: targetCwd,
           updatedAt: stat.mtimeMs,
+        };
+        this.sessionSummaryCache.set(fullPath, {
+          mtimeMs: stat.mtimeMs,
+          size: stat.size,
+          summary,
         });
+        this.sessionFiles.set(sessionId, fullPath);
+        summaries.push(summary);
       } catch {
         // Ignore unreadable file.
+      }
+    }
+
+    const dirPrefix = dir + path.sep;
+    for (const cachedPath of this.sessionSummaryCache.keys()) {
+      if (cachedPath.startsWith(dirPrefix) && !seenPaths.has(cachedPath)) {
+        this.sessionSummaryCache.delete(cachedPath);
       }
     }
 
