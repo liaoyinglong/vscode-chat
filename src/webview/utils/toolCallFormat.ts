@@ -89,11 +89,26 @@ export interface StructuredStepsData {
   steps: ParsedStepItem[];
 }
 
+export interface ParsedCodemodeCall {
+  name: string;
+  status?: string;
+  durationMs?: number;
+  args?: string;
+}
+
+export interface StructuredCodemodeData {
+  kind: 'codemode';
+  code: string;
+  calls?: ParsedCodemodeCall[];
+  output?: string;
+}
+
 export type StructuredToolData =
   | StructuredAgyFastData
   | StructuredCommandData
   | StructuredFileOpData
-  | StructuredStepsData;
+  | StructuredStepsData
+  | StructuredCodemodeData;
 
 const AGY_FAST_LABELS: Record<AgyFastToolKind, string> = {
   batch_search: 'Fast Search',
@@ -225,6 +240,22 @@ export function formatToolCallTitle(item: ToolCallItem): FormattedToolTitle {
       };
     }
   }
+  if (stripped === 'codemode' || typeof input?.code === 'string') {
+    const outRec = asRecord(item.rawOutput);
+    const details = asRecord(outRec?.details);
+    const calls = Array.isArray(details?.calls) ? details.calls : [];
+    const callNames = calls
+      .map((c) => asString(asRecord(c)?.name))
+      .filter((n): n is string => Boolean(n));
+    const firstCodeLine = asString(input?.code)?.split('\n')[0]?.trim();
+    return {
+      badge: 'Codemode',
+      title:
+        callNames.length > 0
+          ? `${callNames.length} ${callNames.length === 1 ? 'call' : 'calls'} (${callNames.slice(0, 3).join(', ')}${callNames.length > 3 ? ', ...' : ''})`
+          : firstCodeLine || 'Script',
+    };
+  }
   const mcpMatch = stripped.match(/^mcp_([a-zA-Z0-9-]+?)_(.+)$/);
   if (mcpMatch) {
     const server = mcpMatch[1];
@@ -322,23 +353,63 @@ export function parseStructuredToolData(item: ToolCallItem): StructuredToolData 
     };
   }
 
+  const code = typeof input?.code === 'string' ? input.code : undefined;
+  if (code !== undefined) {
+    const details = asRecord(output?.details);
+    const rawCalls = Array.isArray(details?.calls) ? details.calls : [];
+    const calls: ParsedCodemodeCall[] = rawCalls
+      .map((c): ParsedCodemodeCall | null => {
+        const cRec = asRecord(c);
+        const name = asString(cRec?.name);
+        if (!name) return null;
+        return {
+          name,
+          status: asString(cRec?.status),
+          durationMs: typeof cRec?.durationMs === 'number' ? cRec.durationMs : undefined,
+          args: typeof cRec?.args === 'string' ? cRec.args : undefined,
+        };
+      })
+      .filter((v): v is ParsedCodemodeCall => v !== null);
+
+    return {
+      kind: 'codemode',
+      code,
+      calls: calls.length > 0 ? calls : undefined,
+      output: extractRawOutputText(item.rawOutput),
+    };
+  }
+
   const filePath =
     asString(input?.Path) ?? asString(input?.path) ?? asString(input?.file_path);
   if (filePath) {
+    const offset = typeof input?.offset === 'number' ? input.offset : undefined;
+    const limit = typeof input?.limit === 'number' ? input.limit : undefined;
     const startLine =
       typeof input?.StartLine === 'number'
         ? input.StartLine
         : typeof input?.startLine === 'number'
           ? input.startLine
-          : undefined;
+          : offset;
     const endLine =
       typeof input?.EndLine === 'number'
         ? input.EndLine
         : typeof input?.endLine === 'number'
           ? input.endLine
+          : offset !== undefined && limit !== undefined
+            ? offset + limit - 1
+            : undefined;
+    const target =
+      typeof input?.Target === 'string'
+        ? input.Target
+        : typeof input?.oldText === 'string'
+          ? input.oldText
           : undefined;
-    const target = typeof input?.Target === 'string' ? input.Target : undefined;
-    const replacement = typeof input?.Replacement === 'string' ? input.Replacement : undefined;
+    const replacement =
+      typeof input?.Replacement === 'string'
+        ? input.Replacement
+        : typeof input?.newText === 'string'
+          ? input.newText
+          : undefined;
     const content =
       typeof input?.Content === 'string'
         ? input.Content
@@ -547,6 +618,15 @@ export function parseStructuredAgyFastData(item: ToolCallItem): StructuredAgyFas
     rawOutputText,
     reads,
   };
+}
+
+export function isCurrentWorkspaceCwd(cwd?: string, workspaceName?: string | null): boolean {
+  if (!cwd || !workspaceName) {
+    return false;
+  }
+  const normalized = cwd.replace(/[/\\]+$/, '');
+  const base = normalized.split(/[/\\]/).pop();
+  return base === workspaceName;
 }
 
 export function resolveToolFilePath(filePath: string, cwd?: string): string {

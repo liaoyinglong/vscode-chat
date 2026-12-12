@@ -1,11 +1,14 @@
 import * as stylex from '@stylexjs/stylex';
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { chatState } from '../state/chatStore';
 import type { ToolCallItem } from '../types';
 import {
   formatToolCallTitle,
+  isCurrentWorkspaceCwd,
   parseStructuredToolData,
   resolveToolFilePath,
   type StructuredAgyFastData,
+  type StructuredCodemodeData,
   type StructuredCommandData,
   type StructuredFileOpData,
   type StructuredStepsData,
@@ -468,9 +471,12 @@ function CopySectionButton(props: { text: string; label: string }) {
 }
 
 function StructuredCommandView(props: { data: StructuredCommandData }) {
+  const showCwd = () =>
+    Boolean(props.data.cwd) && !isCurrentWorkspaceCwd(props.data.cwd, chatState.workspaceName);
+
   return (
     <>
-      <Show when={props.data.toolSummary || props.data.cwd || props.data.exitCode !== undefined}>
+      <Show when={props.data.toolSummary || showCwd() || props.data.exitCode !== undefined}>
         <div {...stylex.props(styles.metaRow)}>
           <Show when={props.data.exitCode !== undefined}>
             <span
@@ -485,7 +491,7 @@ function StructuredCommandView(props: { data: StructuredCommandData }) {
           <Show when={props.data.toolSummary}>
             <span>{props.data.toolSummary}</span>
           </Show>
-          <Show when={props.data.cwd}>
+          <Show when={showCwd()}>
             <span {...stylex.props(styles.metaPath)}>{props.data.cwd}</span>
           </Show>
         </div>
@@ -646,6 +652,92 @@ function StructuredStepsView(props: { data: StructuredStepsData }) {
   );
 }
 
+function StructuredCodemodeView(props: { data: StructuredCodemodeData }) {
+  const formatArgs = (raw?: string): string | undefined => {
+    if (!raw || raw.trim() === '' || raw.trim() === '{}') {
+      return undefined;
+    }
+    try {
+      return JSON.stringify(JSON.parse(raw), null, 2);
+    } catch {
+      return raw;
+    }
+  };
+
+  return (
+    <>
+      <div {...stylex.props(styles.section)}>
+        <div {...stylex.props(styles.sectionHeader)}>
+          <span {...stylex.props(styles.sectionLabel)}>Code</span>
+          <CopySectionButton text={props.data.code} label="code" />
+        </div>
+        <pre {...stylex.props(styles.pre)}>{props.data.code}</pre>
+      </div>
+
+      <Show when={props.data.calls && props.data.calls.length > 0}>
+        <div {...stylex.props(styles.section)}>
+          <div {...stylex.props(styles.sectionHeader)}>
+            <span {...stylex.props(styles.sectionLabel)}>
+              Sub-calls ({props.data.calls!.length})
+            </span>
+          </div>
+          <For each={props.data.calls}>
+            {(call) => {
+              const prettyArgs = () => formatArgs(call.args);
+              const isOk = () => call.status === 'ok' || call.status === 'completed';
+              const isErr = () => call.status === 'error' || call.status === 'failed';
+              return (
+                <div {...stylex.props(styles.structuredCard)}>
+                  <div {...stylex.props(styles.structuredCardHeader)}>
+                    <div {...stylex.props(styles.structuredCardLeft)}>
+                      <Show when={call.status}>
+                        <span
+                          {...stylex.props(
+                            styles.statusBadge,
+                            isOk() && styles.statusCompleted,
+                            isErr() && styles.statusFailed
+                          )}
+                        >
+                          {call.status}
+                        </span>
+                      </Show>
+                      <span {...stylex.props(styles.codePattern)}>{call.name}</span>
+                    </div>
+                    <Show when={call.durationMs !== undefined}>
+                      <span {...stylex.props(styles.subMeta)}>
+                        {Math.round(call.durationMs!)}ms
+                      </span>
+                    </Show>
+                  </div>
+                  <Show when={prettyArgs()}>
+                    {(args) => (
+                      <div {...stylex.props(styles.structuredBody)}>
+                        <pre {...stylex.props(styles.pre)}>{args()}</pre>
+                      </div>
+                    )}
+                  </Show>
+                </div>
+              );
+            }}
+          </For>
+        </div>
+      </Show>
+
+      <Show when={props.data.output}>
+        {(out) => (
+          <div {...stylex.props(styles.section)}>
+            <div {...stylex.props(styles.sectionHeader)}>
+              <span {...stylex.props(styles.sectionLabel)}>Output</span>
+              <CopySectionButton text={out()} label="output" />
+            </div>
+            <pre {...stylex.props(styles.pre)}>{out()}</pre>
+          </div>
+        )}
+      </Show>
+    </>
+  );
+}
+
 function StructuredToolView(props: { data: StructuredToolData }) {
   return (
     <>
@@ -658,11 +750,15 @@ function StructuredToolView(props: { data: StructuredToolData }) {
       <Show when={props.data.kind === 'steps'}>
         <StructuredStepsView data={props.data as StructuredStepsData} />
       </Show>
+      <Show when={props.data.kind === 'codemode'}>
+        <StructuredCodemodeView data={props.data as StructuredCodemodeData} />
+      </Show>
       <Show
         when={
           props.data.kind !== 'command' &&
           props.data.kind !== 'file_op' &&
-          props.data.kind !== 'steps'
+          props.data.kind !== 'steps' &&
+          props.data.kind !== 'codemode'
         }
       >
         <StructuredAgyFastView data={props.data as StructuredAgyFastData} />
@@ -680,15 +776,16 @@ function StructuredAgyFastView(props: { data: StructuredAgyFastData }) {
     });
   };
 
+  const showCwd = () =>
+    Boolean(props.data.cwd) && !isCurrentWorkspaceCwd(props.data.cwd, chatState.workspaceName);
+
   return (
     <>
-      <Show when={props.data.cwd}>
-        {(cwd) => (
-          <div {...stylex.props(styles.metaRow)}>
-            <span>cwd:</span>
-            <span {...stylex.props(styles.metaPath)}>{cwd()}</span>
-          </div>
-        )}
+      <Show when={showCwd()}>
+        <div {...stylex.props(styles.metaRow)}>
+          <span>cwd:</span>
+          <span {...stylex.props(styles.metaPath)}>{props.data.cwd}</span>
+        </div>
       </Show>
 
       <Show when={props.data.kind === 'batch_search' && props.data.searchQueries}>
