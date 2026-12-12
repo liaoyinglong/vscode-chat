@@ -11,6 +11,7 @@ import {
   type StructuredCodemodeData,
   type StructuredCommandData,
   type StructuredFileOpData,
+  type StructuredMcpData,
   type StructuredStepsData,
   type StructuredToolData,
 } from '../utils/toolCallFormat';
@@ -738,6 +739,57 @@ function StructuredCodemodeView(props: { data: StructuredCodemodeData }) {
   );
 }
 
+function StructuredMcpView(props: { data: StructuredMcpData }) {
+  const showCwd = () =>
+    Boolean(props.data.cwd) && !isCurrentWorkspaceCwd(props.data.cwd, chatState.workspaceName);
+
+  const argsText = () => {
+    if (props.data.rawArgumentsText) {
+      return props.data.rawArgumentsText;
+    }
+    if (props.data.arguments && Object.keys(props.data.arguments).length > 0) {
+      return formatJson(props.data.arguments);
+    }
+    return undefined;
+  };
+
+  return (
+    <>
+      <div {...stylex.props(styles.metaRow)}>
+        <span {...stylex.props(styles.typeTag)}>{props.data.serverName}</span>
+        <span>{props.data.toolName}</span>
+        <Show when={showCwd()}>
+          <span {...stylex.props(styles.metaPath)}>{props.data.cwd}</span>
+        </Show>
+      </div>
+
+      <Show when={argsText()}>
+        {(args) => (
+          <div {...stylex.props(styles.section)}>
+            <div {...stylex.props(styles.sectionHeader)}>
+              <span {...stylex.props(styles.sectionLabel)}>Arguments</span>
+              <CopySectionButton text={args()} label="arguments" />
+            </div>
+            <pre {...stylex.props(styles.pre)}>{args()}</pre>
+          </div>
+        )}
+      </Show>
+
+      <Show when={props.data.output}>
+        {(out) => (
+          <div {...stylex.props(styles.section)}>
+            <div {...stylex.props(styles.sectionHeader)}>
+              <span {...stylex.props(styles.sectionLabel)}>Output</span>
+              <CopySectionButton text={out()} label="output" />
+            </div>
+            <pre {...stylex.props(styles.pre)}>{out()}</pre>
+          </div>
+        )}
+      </Show>
+    </>
+  );
+}
+
 function StructuredToolView(props: { data: StructuredToolData }) {
   return (
     <>
@@ -753,12 +805,16 @@ function StructuredToolView(props: { data: StructuredToolData }) {
       <Show when={props.data.kind === 'codemode'}>
         <StructuredCodemodeView data={props.data as StructuredCodemodeData} />
       </Show>
+      <Show when={props.data.kind === 'mcp'}>
+        <StructuredMcpView data={props.data as StructuredMcpData} />
+      </Show>
       <Show
         when={
           props.data.kind !== 'command' &&
           props.data.kind !== 'file_op' &&
           props.data.kind !== 'steps' &&
-          props.data.kind !== 'codemode'
+          props.data.kind !== 'codemode' &&
+          props.data.kind !== 'mcp'
         }
       >
         <StructuredAgyFastView data={props.data as StructuredAgyFastData} />

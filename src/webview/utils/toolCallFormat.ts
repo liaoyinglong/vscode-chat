@@ -103,12 +103,23 @@ export interface StructuredCodemodeData {
   output?: string;
 }
 
+export interface StructuredMcpData {
+  kind: 'mcp';
+  serverName: string;
+  toolName: string;
+  cwd?: string;
+  arguments?: Record<string, unknown>;
+  rawArgumentsText?: string;
+  output?: string;
+}
+
 export type StructuredToolData =
   | StructuredAgyFastData
   | StructuredCommandData
   | StructuredFileOpData
   | StructuredStepsData
-  | StructuredCodemodeData;
+  | StructuredCodemodeData
+  | StructuredMcpData;
 
 const AGY_FAST_LABELS: Record<AgyFastToolKind, string> = {
   batch_search: 'Fast Search',
@@ -164,6 +175,72 @@ export function extractRawOutputText(rawOutput: unknown): string | undefined {
   return undefined;
 }
 
+interface McpToolCallInput {
+  serverName: string;
+  toolName: string;
+  args: Record<string, unknown> | null;
+  rawArgumentsText?: string;
+}
+
+function extractMcpToolCallInput(input: Record<string, unknown> | null): McpToolCallInput | null {
+  if (!input) {
+    return null;
+  }
+  const serverName = asString(input.ServerName) ?? asString(input.serverName);
+  const toolName = asString(input.ToolName) ?? asString(input.toolName);
+  if (!serverName || !toolName) {
+    return null;
+  }
+
+  const rawArgs = input.Arguments ?? input.arguments;
+  const recordArgs = asRecord(rawArgs);
+  if (recordArgs) {
+    return { serverName, toolName, args: recordArgs };
+  }
+  if (typeof rawArgs === 'string') {
+    const trimmed = rawArgs.trim();
+    if (trimmed.length > 0) {
+      try {
+        const parsed = asRecord(JSON.parse(trimmed));
+        if (parsed) {
+          return { serverName, toolName, args: parsed };
+        }
+      } catch {
+        // Preserve non-JSON string arguments for display.
+      }
+      return { serverName, toolName, args: null, rawArgumentsText: trimmed };
+    }
+  }
+  return { serverName, toolName, args: null };
+}
+
+function stripMcpServerPrefix(server: string, tool: string): string {
+  const doublePrefix = `${server}_`;
+  return tool.startsWith(doublePrefix) ? tool.slice(doublePrefix.length) : tool;
+}
+
+function summarizeMcpArguments(args: Record<string, unknown> | null): string | undefined {
+  if (!args) {
+    return undefined;
+  }
+  const direct =
+    asString(args.toolSummary) ??
+    asString(args.cmd) ??
+    asString(args.command) ??
+    asString(args.CommandLine) ??
+    asString(args.query);
+  if (direct) {
+    return direct;
+  }
+  if (Array.isArray(args.cmds) && args.cmds.length > 0) {
+    return `${args.cmds.length} ${args.cmds.length === 1 ? 'command' : 'commands'}`;
+  }
+  if (Array.isArray(args.jobs) && args.jobs.length > 0) {
+    return `${args.jobs.length} ${args.jobs.length === 1 ? 'job' : 'jobs'}`;
+  }
+  return undefined;
+}
+
 function detectAgyFastKind(rawTitle: string): AgyFastToolKind | undefined {
   const normalized = rawTitle.replace(/^Run\s+/i, '').trim();
   const match = normalized.match(
@@ -208,8 +285,12 @@ function fallbackAgyFastSummary(kind: AgyFastToolKind, input: Record<string, unk
 
 export function formatToolCallTitle(item: ToolCallItem): FormattedToolTitle {
   const rawTitle = item.title || item.toolCallId;
-  const agyKind = detectAgyFastKind(rawTitle);
-  const input = asRecord(item.rawInput);
+  const rawInput = asRecord(item.rawInput);
+  const mcpCall = extractMcpToolCallInput(rawInput);
+  const input = mcpCall ? mcpCall.args : rawInput;
+  const agyKind =
+    detectAgyFastKind(rawTitle) ??
+    (mcpCall ? detectAgyFastKind(`${mcpCall.serverName}_${mcpCall.toolName}`) : undefined);
 
   if (agyKind) {
     const summary = asString(input?.toolSummary) ?? fallbackAgyFastSummary(agyKind, input);
@@ -256,14 +337,18 @@ export function formatToolCallTitle(item: ToolCallItem): FormattedToolTitle {
           : firstCodeLine || 'Script',
     };
   }
+  if (mcpCall) {
+    const tool = stripMcpServerPrefix(mcpCall.serverName, mcpCall.toolName);
+    const summary = summarizeMcpArguments(mcpCall.args);
+    return {
+      badge: mcpCall.serverName,
+      title: summary ? `${tool} · ${summary}` : tool,
+    };
+  }
   const mcpMatch = stripped.match(/^mcp_([a-zA-Z0-9-]+?)_(.+)$/);
   if (mcpMatch) {
     const server = mcpMatch[1];
-    let tool = mcpMatch[2];
-    const doublePrefix = `${server}_`;
-    if (tool.startsWith(doublePrefix)) {
-      tool = tool.slice(doublePrefix.length);
-    }
+    const tool = stripMcpServerPrefix(server, mcpMatch[2]);
     const summary = asString(input?.toolSummary);
     return {
       badge: server,
@@ -311,7 +396,9 @@ export function parseStructuredToolData(item: ToolCallItem): StructuredToolData 
     return agy;
   }
 
-  const input = asRecord(item.rawInput);
+  const rawInput = asRecord(item.rawInput);
+  const mcpCall = extractMcpToolCallInput(rawInput);
+  const input = mcpCall ? mcpCall.args : rawInput;
   const output = asRecord(item.rawOutput);
 
   if (Array.isArray(input?.steps) && input.steps.length > 0) {
@@ -379,8 +466,39 @@ export function parseStructuredToolData(item: ToolCallItem): StructuredToolData 
     };
   }
 
-  const filePath =
-    asString(input?.Path) ?? asString(input?.path) ?? asString(input?.file_path);
+  if (Array.isArray(input?.cmds) || Array.isArray(input?.jobs)) {
+    const checks: ParsedCheckEntry[] = [];
+    if (Array.isArray(input?.cmds)) {
+      for (const cmd of input.cmds) {
+        const text = asString(cmd);
+        if (text) {
+          checks.push({ command: text });
+        }
+      }
+    }
+    if (Array.isArray(input?.jobs)) {
+      for (const job of input.jobs) {
+        const jRec = asRecord(job);
+        const text = asString(jRec?.cmd) ?? asString(jRec?.command);
+        if (text) {
+          checks.push({ name: asString(jRec?.id), command: text });
+        }
+      }
+    }
+    if (checks.length > 0) {
+      return {
+        kind: 'run_checks',
+        cwd: asString(input?.cwd) ?? asString(input?.Cwd),
+        toolSummary: asString(input?.toolSummary),
+        rawOutputText: extractRawOutputText(item.rawOutput),
+        checks,
+      };
+    }
+  }
+
+  const filePath = !mcpCall
+    ? asString(input?.Path) ?? asString(input?.path) ?? asString(input?.file_path)
+    : undefined;
   if (filePath) {
     const offset = typeof input?.offset === 'number' ? input.offset : undefined;
     const limit = typeof input?.limit === 'number' ? input.limit : undefined;
@@ -430,16 +548,32 @@ export function parseStructuredToolData(item: ToolCallItem): StructuredToolData 
     };
   }
 
+  if (mcpCall) {
+    return {
+      kind: 'mcp',
+      serverName: mcpCall.serverName,
+      toolName: mcpCall.toolName,
+      cwd: asString(input?.cwd) ?? asString(input?.Cwd),
+      arguments: mcpCall.args ?? undefined,
+      rawArgumentsText: mcpCall.rawArgumentsText,
+      output: extractRawOutputText(item.rawOutput),
+    };
+  }
+
   return null;
 }
 
 export function parseStructuredAgyFastData(item: ToolCallItem): StructuredAgyFastData | null {
-  const kind = detectAgyFastKind(item.title || '');
+  const rawInput = asRecord(item.rawInput);
+  const mcpCall = extractMcpToolCallInput(rawInput);
+  const kind =
+    detectAgyFastKind(item.title || '') ??
+    (mcpCall ? detectAgyFastKind(`${mcpCall.serverName}_${mcpCall.toolName}`) : undefined);
   if (!kind) {
     return null;
   }
 
-  const input = asRecord(item.rawInput);
+  const input = mcpCall ? mcpCall.args : rawInput;
   const cwd = asString(input?.cwd);
   const toolSummary = asString(input?.toolSummary);
   const rawOutputText = extractRawOutputText(item.rawOutput);
