@@ -1,6 +1,16 @@
 import * as stylex from '@stylexjs/stylex';
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import type { ToolCallItem } from '../types';
+import {
+  formatToolCallTitle,
+  parseStructuredToolData,
+  resolveToolFilePath,
+  type StructuredAgyFastData,
+  type StructuredCommandData,
+  type StructuredFileOpData,
+  type StructuredStepsData,
+  type StructuredToolData,
+} from '../utils/toolCallFormat';
 import { postToExtension } from '../vscodeApi';
 import { CheckIcon, CloseIcon, CopyIcon } from './Icons';
 
@@ -33,9 +43,11 @@ const styles = stylex.create({
   },
   header: {
     display: 'flex',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: '10px',
+    columnGap: '10px',
+    rowGap: '6px',
     padding: '10px 14px',
     borderBottomWidth: '1px',
     borderBottomStyle: 'solid',
@@ -46,7 +58,7 @@ const styles = stylex.create({
     display: 'flex',
     alignItems: 'center',
     gap: '8px',
-    minWidth: 0,
+    minWidth: '180px',
     flex: 1,
   },
   statusBadge: {
@@ -77,6 +89,40 @@ const styles = stylex.create({
     whiteSpace: 'nowrap',
     overflow: 'hidden',
     textOverflow: 'ellipsis',
+  },
+  toolBadge: {
+    fontSize: '11px',
+    fontWeight: 500,
+    padding: '1px 7px',
+    borderRadius: '6px',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent)',
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    flexShrink: 0,
+  },
+  viewToggle: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    borderRadius: '6px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 16%, transparent)',
+    overflow: 'hidden',
+    flexShrink: 0,
+  },
+  viewToggleBtn: {
+    height: '22px',
+    padding: '0 8px',
+    borderWidth: 0,
+    borderStyle: 'none',
+    backgroundColor: 'transparent',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    fontSize: '11px',
+    cursor: 'pointer',
+  },
+  viewToggleBtnActive: {
+    backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 16%, transparent)',
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    fontWeight: 500,
   },
   counter: {
     fontSize: '11px',
@@ -138,6 +184,7 @@ const styles = stylex.create({
     display: 'flex',
     flexDirection: 'column',
     gap: '6px',
+    flexShrink: 0,
   },
   sectionHeader: {
     display: 'flex',
@@ -213,6 +260,135 @@ const styles = stylex.create({
     padding: '20px 12px',
     textAlign: 'center',
     fontSize: '12px',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+  },
+  metaRow: {
+    display: 'flex',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: '8px',
+    fontSize: '11px',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    flexShrink: 0,
+  },
+  metaPath: {
+    fontFamily: 'var(--vscode-editor-font-family, monospace)',
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    opacity: 0.85,
+  },
+  structuredCard: {
+    borderRadius: '8px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 14%, transparent)',
+    backgroundColor: 'rgba(128, 128, 128, 0.04)',
+    overflow: 'hidden',
+    flexShrink: 0,
+  },
+  structuredCardHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '8px',
+    padding: '7px 10px',
+    borderBottomWidth: '1px',
+    borderBottomStyle: 'solid',
+    borderBottomColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 10%, transparent)',
+  },
+  structuredCardLeft: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    minWidth: 0,
+    flex: 1,
+  },
+  typeTag: {
+    fontSize: '10.5px',
+    fontWeight: 600,
+    textTransform: 'uppercase',
+    padding: '1px 6px',
+    borderRadius: '4px',
+    backgroundColor: 'rgba(96, 165, 250, 0.14)',
+    color: 'var(--vscode-textLink-foreground, #60a5fa)',
+    flexShrink: 0,
+  },
+  codePattern: {
+    fontFamily: 'var(--vscode-editor-font-family, monospace)',
+    fontSize: '11.5px',
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+  },
+  subMeta: {
+    fontSize: '11px',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    fontFamily: 'var(--vscode-editor-font-family, monospace)',
+    flexShrink: 0,
+  },
+  structuredBody: {
+    padding: '8px 10px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '6px',
+  },
+  hunkPair: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '4px',
+  },
+  hunkRemove: {
+    margin: 0,
+    padding: '6px 8px',
+    borderRadius: '6px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'rgba(239, 68, 68, 0.25)',
+    backgroundColor: 'rgba(239, 68, 68, 0.08)',
+    fontFamily: 'var(--vscode-editor-font-family, monospace)',
+    fontSize: '11px',
+    lineHeight: 1.45,
+    whiteSpace: 'pre-wrap',
+    wordBreak: 'break-word',
+  },
+  hunkAdd: {
+    margin: 0,
+    padding: '6px 8px',
+    borderRadius: '6px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'rgba(16, 185, 129, 0.25)',
+    backgroundColor: 'rgba(16, 185, 129, 0.08)',
+    fontFamily: 'var(--vscode-editor-font-family, monospace)',
+    fontSize: '11px',
+    lineHeight: 1.45,
+    whiteSpace: 'pre-wrap',
+    wordBreak: 'break-word',
+  },
+  stepList: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '6px',
+    flexShrink: 0,
+  },
+  stepRow: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '10px',
+    padding: '8px 10px',
+    borderRadius: '8px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent)',
+    backgroundColor: 'rgba(128, 128, 128, 0.04)',
+  },
+  stepTitle: {
+    fontSize: '12px',
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    lineHeight: 1.4,
+  },
+  stepTitleMuted: {
     color: 'var(--vscode-descriptionForeground, #71717a)',
   },
 });
@@ -291,12 +467,403 @@ function CopySectionButton(props: { text: string; label: string }) {
   );
 }
 
+function StructuredCommandView(props: { data: StructuredCommandData }) {
+  return (
+    <>
+      <Show when={props.data.toolSummary || props.data.cwd || props.data.exitCode !== undefined}>
+        <div {...stylex.props(styles.metaRow)}>
+          <Show when={props.data.exitCode !== undefined}>
+            <span
+              {...stylex.props(
+                styles.statusBadge,
+                props.data.exitCode === 0 ? styles.statusCompleted : styles.statusFailed
+              )}
+            >
+              exit {props.data.exitCode}
+            </span>
+          </Show>
+          <Show when={props.data.toolSummary}>
+            <span>{props.data.toolSummary}</span>
+          </Show>
+          <Show when={props.data.cwd}>
+            <span {...stylex.props(styles.metaPath)}>{props.data.cwd}</span>
+          </Show>
+        </div>
+      </Show>
+
+      <div {...stylex.props(styles.section)}>
+        <div {...stylex.props(styles.sectionHeader)}>
+          <span {...stylex.props(styles.sectionLabel)}>Command</span>
+          <CopySectionButton text={props.data.command} label="command" />
+        </div>
+        <pre {...stylex.props(styles.pre)}>{`$ ${props.data.command}`}</pre>
+      </div>
+
+      <Show when={props.data.output}>
+        {(out) => (
+          <div {...stylex.props(styles.section)}>
+            <div {...stylex.props(styles.sectionHeader)}>
+              <span {...stylex.props(styles.sectionLabel)}>Output</span>
+              <CopySectionButton text={out()} label="output" />
+            </div>
+            <pre {...stylex.props(styles.pre)}>{out()}</pre>
+          </div>
+        )}
+      </Show>
+
+      <Show when={props.data.stderr}>
+        {(err) => (
+          <div {...stylex.props(styles.section)}>
+            <div {...stylex.props(styles.sectionHeader)}>
+              <span {...stylex.props(styles.sectionLabel)}>Stderr</span>
+              <CopySectionButton text={err()} label="stderr" />
+            </div>
+            <pre {...stylex.props(styles.hunkRemove)}>{err()}</pre>
+          </div>
+        )}
+      </Show>
+    </>
+  );
+}
+
+function StructuredFileOpView(props: { data: StructuredFileOpData }) {
+  const lineSuffix = () => {
+    if (props.data.startLine !== undefined && props.data.endLine !== undefined) {
+      return `:${props.data.startLine}-${props.data.endLine}`;
+    }
+    if (props.data.startLine !== undefined) {
+      return `:${props.data.startLine}`;
+    }
+    return '';
+  };
+
+  return (
+    <>
+      <div {...stylex.props(styles.section)}>
+        <div {...stylex.props(styles.sectionHeader)}>
+          <span {...stylex.props(styles.sectionLabel)}>File</span>
+        </div>
+        <div {...stylex.props(styles.locations)}>
+          <button
+            type="button"
+            {...stylex.props(styles.locationLink)}
+            onClick={() =>
+              postToExtension({
+                type: 'webview/openFile',
+                payload: { path: props.data.path, line: props.data.startLine },
+              })
+            }
+          >
+            {props.data.path}
+            {lineSuffix()}
+          </button>
+        </div>
+      </div>
+
+      <Show when={props.data.target !== undefined || props.data.replacement !== undefined}>
+        <div {...stylex.props(styles.section)}>
+          <div {...stylex.props(styles.sectionHeader)}>
+            <span {...stylex.props(styles.sectionLabel)}>Edit</span>
+          </div>
+          <div {...stylex.props(styles.hunkPair)}>
+            <Show when={props.data.target && props.data.target.length > 0}>
+              <pre {...stylex.props(styles.hunkRemove)}>- {props.data.target}</pre>
+            </Show>
+            <Show when={props.data.replacement !== undefined}>
+              <pre {...stylex.props(styles.hunkAdd)}>+ {props.data.replacement}</pre>
+            </Show>
+          </div>
+        </div>
+      </Show>
+
+      <Show when={props.data.content !== undefined}>
+        <div {...stylex.props(styles.section)}>
+          <div {...stylex.props(styles.sectionHeader)}>
+            <span {...stylex.props(styles.sectionLabel)}>Content</span>
+            <CopySectionButton text={props.data.content!} label="content" />
+          </div>
+          <pre {...stylex.props(styles.pre)}>{props.data.content}</pre>
+        </div>
+      </Show>
+
+      <Show when={props.data.output !== undefined}>
+        <div {...stylex.props(styles.section)}>
+          <div {...stylex.props(styles.sectionHeader)}>
+            <span {...stylex.props(styles.sectionLabel)}>Output</span>
+            <CopySectionButton text={props.data.output!} label="output" />
+          </div>
+          <pre {...stylex.props(styles.pre)}>{props.data.output}</pre>
+        </div>
+      </Show>
+    </>
+  );
+}
+
+function StructuredStepsView(props: { data: StructuredStepsData }) {
+  const doneCount = () => props.data.steps.filter((s) => s.status === 'done').length;
+
+  const stepBadgeStyle = (status: string) => {
+    switch (status) {
+      case 'done':
+        return styles.statusCompleted;
+      case 'failed':
+        return styles.statusFailed;
+      case 'in_progress':
+        return styles.statusRunning;
+      default:
+        return undefined;
+    }
+  };
+
+  return (
+    <>
+      <div {...stylex.props(styles.metaRow)}>
+        <span>
+          Progress: {doneCount()} / {props.data.steps.length} completed
+        </span>
+      </div>
+      <div {...stylex.props(styles.stepList)}>
+        <For each={props.data.steps}>
+          {(step, idx) => (
+            <div {...stylex.props(styles.stepRow)}>
+              <span
+                {...stylex.props(
+                  styles.stepTitle,
+                  (step.status === 'pending' || step.status === 'skipped') &&
+                    styles.stepTitleMuted
+                )}
+              >
+                {idx() + 1}. {step.title}
+              </span>
+              <span {...stylex.props(styles.statusBadge, stepBadgeStyle(step.status))}>
+                {step.status}
+              </span>
+            </div>
+          )}
+        </For>
+      </div>
+    </>
+  );
+}
+
+function StructuredToolView(props: { data: StructuredToolData }) {
+  return (
+    <>
+      <Show when={props.data.kind === 'command'}>
+        <StructuredCommandView data={props.data as StructuredCommandData} />
+      </Show>
+      <Show when={props.data.kind === 'file_op'}>
+        <StructuredFileOpView data={props.data as StructuredFileOpData} />
+      </Show>
+      <Show when={props.data.kind === 'steps'}>
+        <StructuredStepsView data={props.data as StructuredStepsData} />
+      </Show>
+      <Show
+        when={
+          props.data.kind !== 'command' &&
+          props.data.kind !== 'file_op' &&
+          props.data.kind !== 'steps'
+        }
+      >
+        <StructuredAgyFastView data={props.data as StructuredAgyFastData} />
+      </Show>
+    </>
+  );
+}
+
+function StructuredAgyFastView(props: { data: StructuredAgyFastData }) {
+  const openFile = (filePath: string, line?: number) => {
+    const resolved = resolveToolFilePath(filePath, props.data.cwd);
+    postToExtension({
+      type: 'webview/openFile',
+      payload: { path: resolved, line },
+    });
+  };
+
+  return (
+    <>
+      <Show when={props.data.cwd}>
+        {(cwd) => (
+          <div {...stylex.props(styles.metaRow)}>
+            <span>cwd:</span>
+            <span {...stylex.props(styles.metaPath)}>{cwd()}</span>
+          </div>
+        )}
+      </Show>
+
+      <Show when={props.data.kind === 'batch_search' && props.data.searchQueries}>
+        <For each={props.data.searchQueries}>
+          {(q) => (
+            <div {...stylex.props(styles.structuredCard)}>
+              <div {...stylex.props(styles.structuredCardHeader)}>
+                <div {...stylex.props(styles.structuredCardLeft)}>
+                  <span {...stylex.props(styles.typeTag)}>{q.type}</span>
+                  <span {...stylex.props(styles.codePattern)} title={q.pattern}>
+                    {q.pattern || `Query ${q.index}`}
+                  </span>
+                  <Show when={q.path}>
+                    <span {...stylex.props(styles.subMeta)}>in {q.path}</span>
+                  </Show>
+                  <Show when={q.glob}>
+                    <span {...stylex.props(styles.subMeta)}>({q.glob})</span>
+                  </Show>
+                </div>
+                <Show when={q.output}>
+                  {(out) => <CopySectionButton text={out()} label={`query ${q.index}`} />}
+                </Show>
+              </div>
+              <Show when={q.output !== undefined}>
+                <div {...stylex.props(styles.structuredBody)}>
+                  <pre {...stylex.props(styles.pre)}>{q.output || '(no output)'}</pre>
+                </div>
+              </Show>
+            </div>
+          )}
+        </For>
+      </Show>
+
+      <Show when={props.data.kind === 'apply_edits' && props.data.edits}>
+        <For each={props.data.edits}>
+          {(edit) => (
+            <div {...stylex.props(styles.structuredCard)}>
+              <div {...stylex.props(styles.structuredCardHeader)}>
+                <div {...stylex.props(styles.structuredCardLeft)}>
+                  <span {...stylex.props(styles.typeTag)}>{edit.mode}</span>
+                  <button
+                    type="button"
+                    {...stylex.props(styles.locationLink)}
+                    onClick={() => openFile(edit.path, edit.hunks?.[0]?.startLine)}
+                  >
+                    {edit.path}
+                  </button>
+                </div>
+                <Show when={edit.mode === 'hunks' && edit.hunks}>
+                  <span {...stylex.props(styles.subMeta)}>
+                    {edit.hunks!.length} {edit.hunks!.length === 1 ? 'hunk' : 'hunks'}
+                  </span>
+                </Show>
+              </div>
+              <div {...stylex.props(styles.structuredBody)}>
+                <Show when={edit.createContent !== undefined}>
+                  <pre {...stylex.props(styles.pre)}>{edit.createContent}</pre>
+                </Show>
+                <Show when={edit.hunks && edit.hunks.length > 0}>
+                  <For each={edit.hunks}>
+                    {(hunk) => (
+                      <div {...stylex.props(styles.hunkPair)}>
+                        <Show when={hunk.target.length > 0}>
+                          <pre {...stylex.props(styles.hunkRemove)}>- {hunk.target}</pre>
+                        </Show>
+                        <pre {...stylex.props(styles.hunkAdd)}>+ {hunk.replacement}</pre>
+                      </div>
+                    )}
+                  </For>
+                </Show>
+              </div>
+            </div>
+          )}
+        </For>
+        <Show when={props.data.verifyCommand}>
+          {(cmd) => (
+            <div {...stylex.props(styles.section)}>
+              <div {...stylex.props(styles.sectionHeader)}>
+                <span {...stylex.props(styles.sectionLabel)}>Verify</span>
+              </div>
+              <pre {...stylex.props(styles.pre)}>{cmd()}</pre>
+            </div>
+          )}
+        </Show>
+        <Show when={props.data.rawOutputText}>
+          {(out) => (
+            <div {...stylex.props(styles.section)}>
+              <div {...stylex.props(styles.sectionHeader)}>
+                <span {...stylex.props(styles.sectionLabel)}>Result</span>
+                <CopySectionButton text={out()} label="result" />
+              </div>
+              <pre {...stylex.props(styles.pre)}>{out()}</pre>
+            </div>
+          )}
+        </Show>
+      </Show>
+
+      <Show when={props.data.kind === 'run_checks' && props.data.checks}>
+        <For each={props.data.checks}>
+          {(check, idx) => (
+            <div {...stylex.props(styles.structuredCard)}>
+              <div {...stylex.props(styles.structuredCardHeader)}>
+                <div {...stylex.props(styles.structuredCardLeft)}>
+                  <span {...stylex.props(styles.typeTag)}>
+                    {check.name || `Cmd ${idx() + 1}`}
+                  </span>
+                  <span {...stylex.props(styles.codePattern)} title={check.command}>
+                    {check.command}
+                  </span>
+                </div>
+                <CopySectionButton text={check.command} label="command" />
+              </div>
+            </div>
+          )}
+        </For>
+        <Show when={props.data.rawOutputText}>
+          {(out) => (
+            <div {...stylex.props(styles.section)}>
+              <div {...stylex.props(styles.sectionHeader)}>
+                <span {...stylex.props(styles.sectionLabel)}>Output</span>
+                <CopySectionButton text={out()} label="output" />
+              </div>
+              <pre {...stylex.props(styles.pre)}>{out()}</pre>
+            </div>
+          )}
+        </Show>
+      </Show>
+
+      <Show
+        when={
+          (props.data.kind === 'quick_outline' || props.data.kind === 'read_slices') &&
+          props.data.reads
+        }
+      >
+        <div {...stylex.props(styles.section)}>
+          <div {...stylex.props(styles.sectionHeader)}>
+            <span {...stylex.props(styles.sectionLabel)}>Targets</span>
+          </div>
+          <div {...stylex.props(styles.locations)}>
+            <For each={props.data.reads}>
+              {(entry) => (
+                <button
+                  type="button"
+                  {...stylex.props(styles.locationLink)}
+                  onClick={() => openFile(entry.path ?? entry.label, entry.line)}
+                >
+                  [{entry.kind}] {entry.label}
+                </button>
+              )}
+            </For>
+          </div>
+        </div>
+        <Show when={props.data.rawOutputText}>
+          {(out) => (
+            <div {...stylex.props(styles.section)}>
+              <div {...stylex.props(styles.sectionHeader)}>
+                <span {...stylex.props(styles.sectionLabel)}>Output</span>
+                <CopySectionButton text={out()} label="output" />
+              </div>
+              <pre {...stylex.props(styles.pre)}>{out()}</pre>
+            </div>
+          )}
+        </Show>
+      </Show>
+    </>
+  );
+}
+
 export function ToolCallDetailModal(props: {
   items: ToolCallItem[];
   index: number;
   onChangeIndex: (nextIndex: number) => void;
   onClose: () => void;
 }) {
+  const [viewMode, setViewMode] = createSignal<'structured' | 'raw'>('structured');
   const current = () => props.items[props.index] ?? props.items[0];
   const hasMultiple = () => props.items.length > 1;
 
@@ -338,6 +905,9 @@ export function ToolCallDetailModal(props: {
   return (
     <Show when={current()}>
       {(item) => {
+        const formatted = () => formatToolCallTitle(item());
+        const structured = () => parseStructuredToolData(item());
+        const showStructured = () => viewMode() === 'structured' && structured() !== null;
         const inputText = () =>
           item().rawInput !== undefined ? formatJson(item().rawInput) : undefined;
         const outputText = () =>
@@ -350,7 +920,7 @@ export function ToolCallDetailModal(props: {
           <div
             role="dialog"
             aria-modal="true"
-            aria-label={`Tool details: ${item().title}`}
+            aria-label={`Tool details: ${formatted().title}`}
             {...stylex.props(styles.backdrop)}
             onClick={() => props.onClose()}
           >
@@ -360,8 +930,11 @@ export function ToolCallDetailModal(props: {
                   <span {...stylex.props(styles.statusBadge, statusStyle(item().status))}>
                     {item().status ?? item().kind ?? 'tool'}
                   </span>
+                  <Show when={formatted().badge}>
+                    {(badge) => <span {...stylex.props(styles.toolBadge)}>{badge()}</span>}
+                  </Show>
                   <span {...stylex.props(styles.title)} title={item().title}>
-                    {item().title}
+                    {formatted().title}
                   </span>
                   <Show when={hasMultiple()}>
                     <span {...stylex.props(styles.counter)}>
@@ -371,6 +944,30 @@ export function ToolCallDetailModal(props: {
                 </div>
 
                 <div {...stylex.props(styles.controls)}>
+                  <Show when={structured()}>
+                    <div {...stylex.props(styles.viewToggle)} role="group" aria-label="View mode">
+                      <button
+                        type="button"
+                        {...stylex.props(
+                          styles.viewToggleBtn,
+                          viewMode() === 'structured' && styles.viewToggleBtnActive
+                        )}
+                        onClick={() => setViewMode('structured')}
+                      >
+                        Structured
+                      </button>
+                      <button
+                        type="button"
+                        {...stylex.props(
+                          styles.viewToggleBtn,
+                          viewMode() === 'raw' && styles.viewToggleBtnActive
+                        )}
+                        onClick={() => setViewMode('raw')}
+                      >
+                        Raw
+                      </button>
+                    </div>
+                  </Show>
                   <Show when={item().diff}>
                     {(diff) => (
                       <button
@@ -413,55 +1010,64 @@ export function ToolCallDetailModal(props: {
               </div>
 
               <div {...stylex.props(styles.body)}>
-                <Show when={hasLocations()}>
-                  <div {...stylex.props(styles.section)}>
-                    <div {...stylex.props(styles.sectionHeader)}>
-                      <span {...stylex.props(styles.sectionLabel)}>Locations</span>
-                    </div>
-                    <div {...stylex.props(styles.locations)}>
-                      <For each={item().locations}>
-                        {(loc) => (
-                          <button
-                            type="button"
-                            {...stylex.props(styles.locationLink)}
-                            onClick={() =>
-                              postToExtension({
-                                type: 'webview/openFile',
-                                payload: { path: loc.path, line: loc.line },
-                              })
-                            }
-                          >
-                            {loc.path}
-                            {loc.line ? `:${loc.line}` : ''}
-                          </button>
-                        )}
-                      </For>
-                    </div>
-                  </div>
-                </Show>
+                <Show
+                  when={showStructured()}
+                  fallback={
+                    <>
+                      <Show when={hasLocations()}>
+                        <div {...stylex.props(styles.section)}>
+                          <div {...stylex.props(styles.sectionHeader)}>
+                            <span {...stylex.props(styles.sectionLabel)}>Locations</span>
+                          </div>
+                          <div {...stylex.props(styles.locations)}>
+                            <For each={item().locations}>
+                              {(loc) => (
+                                <button
+                                  type="button"
+                                  {...stylex.props(styles.locationLink)}
+                                  onClick={() =>
+                                    postToExtension({
+                                      type: 'webview/openFile',
+                                      payload: { path: loc.path, line: loc.line },
+                                    })
+                                  }
+                                >
+                                  {loc.path}
+                                  {loc.line ? `:${loc.line}` : ''}
+                                </button>
+                              )}
+                            </For>
+                          </div>
+                        </div>
+                      </Show>
 
-                <Show when={inputText() !== undefined}>
-                  <div {...stylex.props(styles.section)}>
-                    <div {...stylex.props(styles.sectionHeader)}>
-                      <span {...stylex.props(styles.sectionLabel)}>Input</span>
-                      <CopySectionButton text={inputText()!} label="input" />
-                    </div>
-                    <pre {...stylex.props(styles.pre)}>{inputText()}</pre>
-                  </div>
-                </Show>
+                      <Show when={inputText() !== undefined}>
+                        <div {...stylex.props(styles.section)}>
+                          <div {...stylex.props(styles.sectionHeader)}>
+                            <span {...stylex.props(styles.sectionLabel)}>Input</span>
+                            <CopySectionButton text={inputText()!} label="input" />
+                          </div>
+                          <pre {...stylex.props(styles.pre)}>{inputText()}</pre>
+                        </div>
+                      </Show>
 
-                <Show when={outputText() !== undefined}>
-                  <div {...stylex.props(styles.section)}>
-                    <div {...stylex.props(styles.sectionHeader)}>
-                      <span {...stylex.props(styles.sectionLabel)}>Output</span>
-                      <CopySectionButton text={outputText()!} label="output" />
-                    </div>
-                    <pre {...stylex.props(styles.pre)}>{outputText()}</pre>
-                  </div>
-                </Show>
+                      <Show when={outputText() !== undefined}>
+                        <div {...stylex.props(styles.section)}>
+                          <div {...stylex.props(styles.sectionHeader)}>
+                            <span {...stylex.props(styles.sectionLabel)}>Output</span>
+                            <CopySectionButton text={outputText()!} label="output" />
+                          </div>
+                          <pre {...stylex.props(styles.pre)}>{outputText()}</pre>
+                        </div>
+                      </Show>
 
-                <Show when={!hasAnyDetails()}>
-                  <div {...stylex.props(styles.emptyState)}>No additional details available.</div>
+                      <Show when={!hasAnyDetails()}>
+                        <div {...stylex.props(styles.emptyState)}>No additional details available.</div>
+                      </Show>
+                    </>
+                  }
+                >
+                  <StructuredToolView data={structured()!} />
                 </Show>
               </div>
             </div>

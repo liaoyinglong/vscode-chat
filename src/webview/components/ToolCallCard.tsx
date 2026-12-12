@@ -1,6 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { createEffect, createSignal, For, Show } from 'solid-js';
 import type { ToolCallItem } from '../types';
+import { formatToolCallTitle } from '../utils/toolCallFormat';
 import { postToExtension } from '../vscodeApi';
 import { ChevronDownIcon } from './Icons';
 
@@ -159,6 +160,15 @@ const styles = stylex.create({
     overflow: 'hidden',
     textOverflow: 'ellipsis',
   },
+  toolBadge: {
+    fontSize: '10.5px',
+    fontWeight: 500,
+    padding: '1px 6px',
+    borderRadius: '5px',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 11%, transparent)',
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    flexShrink: 0,
+  },
   actions: {
     display: 'flex',
     alignItems: 'center',
@@ -200,6 +210,8 @@ export function ToolCallCard(props: {
     }
   };
 
+  const formatted = () => formatToolCallTitle(props.item);
+
   return (
     <div
       {...stylex.props(
@@ -216,7 +228,12 @@ export function ToolCallCard(props: {
           <span {...stylex.props(styles.statusBadge, statusStyle())}>
             {props.item.status ?? props.item.kind ?? 'tool'}
           </span>
-          <span {...stylex.props(styles.title)}>{props.item.title}</span>
+          <Show when={formatted().badge}>
+            {(badge) => <span {...stylex.props(styles.toolBadge)}>{badge()}</span>}
+          </Show>
+          <span {...stylex.props(styles.title)} title={props.item.title}>
+            {formatted().title}
+          </span>
         </div>
         <div {...stylex.props(styles.actions)}>
           <Show when={props.item.diff}>
@@ -278,7 +295,10 @@ export function ToolCallGroup(props: {
   const summaryTitle = () => {
     const active = runningItem();
     if (active) {
-      return `Running ${active.title}`;
+      const formatted = formatToolCallTitle(active);
+      return formatted.badge
+        ? `Running ${formatted.badge} · ${formatted.title}`
+        : `Running ${formatted.title}`;
     }
     const count = props.items.length;
     return `Used ${count} ${count === 1 ? 'tool' : 'tools'}`;
