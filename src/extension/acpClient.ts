@@ -293,7 +293,8 @@ export class AgyAcpClient {
           payload: { sessionId, config },
         });
       }
-      await this.applyPreferredConfig(sessionId, config);
+      // Don't block returning replayed turns on optional preferred config RPCs.
+      void this.applyPreferredConfig(sessionId, config);
       return replayTurns;
     } finally {
       this.replayBuffers.delete(sessionId);
