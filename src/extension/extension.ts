@@ -1,3 +1,4 @@
+import * as crypto from 'node:crypto';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 import * as vscode from 'vscode';
 import type {
@@ -23,9 +24,14 @@ import {
 } from './keepalive.js';
 import { PiBackend } from './piBackend.js';
 import { ReviewCommentManager } from './reviewComments.js';
-import { SessionStore } from './sessionStore.js';
+import { SessionStore, type CachedSessionSummary } from './sessionStore.js';
 import { mergeSlashItems, scanLocalSkills } from './skillScanner.js';
-import { readAgyUsageQuota, readGitBranch } from './usageService.js';
+import {
+  readAgyUsageQuota,
+  readGitBranch,
+  resolveQuotaGroupKey,
+  type QuotaGroupKey,
+} from './usageService.js';
 import {
   ChatSidebarViewProvider,
   openChatTabPanel,
@@ -76,17 +82,31 @@ function readChatSettings(): ChatUiSettings {
   };
 }
 
+const QUOTA_CACHE_KEY = 'vscodeChat.quotaCache.v1';
+const LOCAL_SKILLS_CACHE_TTL_MS = 60_000;
+
+function normalizeWorkspaceKey(cwd: string): string {
+  const normalized = cwd.replace(/\\/g, '/').replace(/\/+$/, '');
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
 interface AgentRuntime {
   backend: AgentBackend;
   store: SessionStore;
   sessionsSyncInFlight: Promise<void> | null;
   localSkills: SlashCommandItem[];
+  skillsLastScannedAt: number;
   skillsScanInFlight: Promise<void> | null;
 }
 
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel('VSCode Chat');
   const workspaceCwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
+  const workspaceCacheScope = crypto
+    .createHash('sha256')
+    .update(normalizeWorkspaceKey(workspaceCwd))
+    .digest('hex')
+    .slice(0, 12);
   const diffProvider = registerDiffProvider(context);
   let currentSettings = readChatSettings();
 
@@ -137,20 +157,49 @@ export function activate(context: vscode.ExtensionContext): void {
   piBackend.setDefaultConfig(resolveEffectiveDefaults('pi'));
 
   const hiddenKey = (agentId: AgentId) => `vscodeChat.hiddenSessions.${agentId}`;
+  const sessionSummariesKey = (agentId: AgentId) =>
+    `vscodeChat.sessionSummaries.${workspaceCacheScope}.${agentId}`;
+  const localSkillsCacheKey = (agentId: AgentId) =>
+    `vscodeChat.localSkills.${workspaceCacheScope}.${agentId}`;
+
+  const loadCachedSummaries = (agentId: AgentId): CachedSessionSummary[] => {
+    const raw = context.workspaceState.get<CachedSessionSummary[]>(sessionSummariesKey(agentId), []);
+    return Array.isArray(raw) ? raw : [];
+  };
+
+  const loadCachedSkills = (agentId: AgentId): SlashCommandItem[] => {
+    const raw = context.workspaceState.get<SlashCommandItem[]>(localSkillsCacheKey(agentId), []);
+    return Array.isArray(raw) ? raw : [];
+  };
+
+  const persistSessionSummaries = (agentId: AgentId): void => {
+    void context.workspaceState.update(
+      sessionSummariesKey(agentId),
+      runtimes[agentId].store.getSessionSummaries()
+    );
+  };
 
   const runtimes: Record<AgentId, AgentRuntime> = {
     agy: {
       backend: agyBackend,
-      store: new SessionStore(context.workspaceState.get<string[]>(hiddenKey('agy'), [])),
+      store: new SessionStore(
+        context.workspaceState.get<string[]>(hiddenKey('agy'), []),
+        loadCachedSummaries('agy')
+      ),
       sessionsSyncInFlight: null,
-      localSkills: [],
+      localSkills: loadCachedSkills('agy'),
+      skillsLastScannedAt: 0,
       skillsScanInFlight: null,
     },
     pi: {
       backend: piBackend,
-      store: new SessionStore(context.workspaceState.get<string[]>(hiddenKey('pi'), [])),
+      store: new SessionStore(
+        context.workspaceState.get<string[]>(hiddenKey('pi'), []),
+        loadCachedSummaries('pi')
+      ),
       sessionsSyncInFlight: null,
-      localSkills: [],
+      localSkills: loadCachedSkills('pi'),
+      skillsLastScannedAt: 0,
       skillsScanInFlight: null,
     },
   };
@@ -176,9 +225,16 @@ export function activate(context: vscode.ExtensionContext): void {
   const activeKeepaliveTurns = new Set<string>();
   const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   statusBarItem.command = 'vscodeChat.focusAttention';
+  const rawQuotaCache = context.globalState.get<Partial<Record<QuotaGroupKey, UsageQuotaState>>>(
+    QUOTA_CACHE_KEY,
+    {}
+  );
+  const quotaCacheByGroup: Partial<Record<QuotaGroupKey, UsageQuotaState>> =
+    rawQuotaCache && typeof rawQuotaCache === 'object' ? { ...rawQuotaCache } : {};
+  const initialQuotaGroup = resolveQuotaGroupKey(resolveEffectiveDefaults('agy').defaultModel);
   let lastActiveWebview: WebviewSender | null = null;
   let latestGitBranch: string | null = null;
-  let latestQuota: UsageQuotaState | null = null;
+  let latestQuota: UsageQuotaState | null = quotaCacheByGroup[initialQuotaGroup] ?? null;
   let telemetryInFlight: Promise<void> | null = null;
 
   const resolveReviewTargetWebview = (): WebviewSender | null => {
@@ -243,14 +299,26 @@ export function activate(context: vscode.ExtensionContext): void {
     });
   };
 
-  const refreshLocalSkillsForAgent = async (agentId: AgentId): Promise<void> => {
+  const refreshLocalSkillsForAgent = async (
+    agentId: AgentId,
+    force = false
+  ): Promise<void> => {
     const runtime = runtimes[agentId];
+    if (
+      !force &&
+      runtime.skillsLastScannedAt > 0 &&
+      Date.now() - runtime.skillsLastScannedAt < LOCAL_SKILLS_CACHE_TTL_MS
+    ) {
+      return;
+    }
     if (runtime.skillsScanInFlight) {
       return runtime.skillsScanInFlight;
     }
     runtime.skillsScanInFlight = (async () => {
       try {
         runtime.localSkills = await scanLocalSkills(agentId, workspaceCwd);
+        runtime.skillsLastScannedAt = Date.now();
+        void context.workspaceState.update(localSkillsCacheKey(agentId), runtime.localSkills);
         broadcastSlashItemsForAgent(agentId);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -262,8 +330,8 @@ export function activate(context: vscode.ExtensionContext): void {
     return runtime.skillsScanInFlight;
   };
 
-  void refreshLocalSkillsForAgent('agy');
-  void refreshLocalSkillsForAgent('pi');
+  void refreshLocalSkillsForAgent('agy', true);
+  void refreshLocalSkillsForAgent('pi', true);
 
   const broadcastKeepaliveStatuses = (): void => {
     for (const [send, view] of webviewStates.entries()) {
@@ -384,7 +452,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const setViewActiveSession = (
     post: WebviewSender,
     agentId: AgentId,
-    sessionId: string | null
+    sessionId: string | null,
+    loadingSessionId: string | null = null
   ): void => {
     const viewState = webviewStates.get(post);
     const runtime = runtimes[agentId];
@@ -401,6 +470,7 @@ export function activate(context: vscode.ExtensionContext): void {
       payload: {
         agentId,
         sessionId,
+        loadingSessionId,
         connectionState: runtime.backend.connectionState,
         connectionError: runtime.backend.connectionError,
         config: runtime.backend.getSessionConfig(sessionId),
@@ -417,21 +487,31 @@ export function activate(context: vscode.ExtensionContext): void {
     }
     telemetryInFlight = (async () => {
       const modelId = runtimes.agy.backend.sessionConfig?.modelId;
-      const [branch, quota] = await Promise.all([
-        readGitBranch(workspaceCwd),
-        readAgyUsageQuota(workspaceCwd, modelId),
-      ]);
-      latestGitBranch = branch;
-      if (quota.error) {
-        output.appendLine(`[telemetry] agy usage failed: ${quota.error}`);
-      }
-      if (quota.windows.length > 0 || !latestQuota) {
-        latestQuota = quota;
-      }
-      broadcastAll({
-        type: 'host/telemetry',
-        payload: { gitBranch: branch, quota: latestQuota },
+      const groupKey = resolveQuotaGroupKey(modelId);
+      const branchTask = readGitBranch(workspaceCwd).then((branch) => {
+        latestGitBranch = branch;
+        broadcastAll({
+          type: 'host/telemetry',
+          payload: { gitBranch: branch },
+        });
       });
+      const quotaTask = readAgyUsageQuota(workspaceCwd, modelId).then((quota) => {
+        if (quota.error) {
+          output.appendLine(`[telemetry] agy usage failed: ${quota.error}`);
+        }
+        if (quota.windows.length > 0) {
+          quotaCacheByGroup[groupKey] = quota;
+          latestQuota = quota;
+          void context.globalState.update(QUOTA_CACHE_KEY, quotaCacheByGroup);
+        } else if (!latestQuota) {
+          latestQuota = quotaCacheByGroup[groupKey] ?? quota;
+        }
+        broadcastAll({
+          type: 'host/telemetry',
+          payload: { quota: latestQuota },
+        });
+      });
+      await Promise.all([branchTask, quotaTask]);
     })().finally(() => {
       telemetryInFlight = null;
     });
@@ -461,6 +541,7 @@ export function activate(context: vscode.ExtensionContext): void {
       try {
         const listed = await runtime.backend.listSessions(workspaceCwd);
         runtime.store.syncFromAcp(listed);
+        persistSessionSummaries(agentId);
         broadcastSessionsForAgent(agentId);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -478,6 +559,7 @@ export function activate(context: vscode.ExtensionContext): void {
       switch (event.type) {
         case 'acp/sessionCreated':
           runtime.store.ensureSession(event.payload.sessionId, false);
+          persistSessionSummaries(agentId);
           broadcastSessionsForAgent(agentId);
           return;
         case 'acp/agentMessageChunk':
@@ -491,6 +573,7 @@ export function activate(context: vscode.ExtensionContext): void {
           break;
         case 'acp/turnFinished':
           runtime.store.finishTurn(event.payload.sessionId, event.payload.stopReason);
+          persistSessionSummaries(agentId);
           keepalive.recordTurnFinished(agentId, event.payload.sessionId);
           notifyNewlyCappedKeepalive();
           broadcastKeepaliveStatuses();
@@ -506,6 +589,15 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
         case 'acp/sessionConfig':
           if (agentId === 'agy') {
+            const cachedForModel =
+              quotaCacheByGroup[resolveQuotaGroupKey(event.payload.config.modelId)];
+            if (cachedForModel && cachedForModel !== latestQuota) {
+              latestQuota = cachedForModel;
+              broadcastAll({
+                type: 'host/telemetry',
+                payload: { quota: latestQuota },
+              });
+            }
             void refreshTelemetry();
           }
           break;
@@ -623,12 +715,19 @@ export function activate(context: vscode.ExtensionContext): void {
         }
         case 'acp/switchSession': {
           const targetId = message.payload.sessionId;
-          setViewActiveSession(post, agentId, targetId);
-          if (!runtime.store.isLoaded(targetId) || !runtime.backend.hasLiveSession(targetId)) {
-            const turns = await runtime.backend.loadSession(targetId, workspaceCwd);
-            runtime.store.setSessionTurns(targetId, turns);
-            broadcastSessionsForAgent(agentId);
-            setViewActiveSession(post, agentId, targetId);
+          const needsLoad =
+            !runtime.store.isLoaded(targetId) || !runtime.backend.hasLiveSession(targetId);
+          setViewActiveSession(post, agentId, targetId, needsLoad ? targetId : null);
+          if (needsLoad) {
+            try {
+              const turns = await runtime.backend.loadSession(targetId, workspaceCwd);
+              runtime.store.setSessionTurns(targetId, turns);
+              broadcastSessionsForAgent(agentId);
+            } finally {
+              if (viewState?.activeSessionId === targetId) {
+                setViewActiveSession(post, agentId, targetId, null);
+              }
+            }
           }
           break;
         }
@@ -643,6 +742,7 @@ export function activate(context: vscode.ExtensionContext): void {
             hiddenKey(agentId),
             runtime.store.getHiddenSessionIds().slice(-200)
           );
+          persistSessionSummaries(agentId);
           for (const [send, view] of webviewStates.entries()) {
             if (view.agentId === agentId && view.activeSessionId === targetId) {
               setViewActiveSession(send, agentId, null);

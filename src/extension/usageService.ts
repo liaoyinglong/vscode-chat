@@ -27,12 +27,21 @@ interface AgyUsageResponse {
   };
 }
 
+export type QuotaGroupKey = 'gemini' | 'claude_gpt';
+
+export function resolveQuotaGroupKey(modelId?: string): QuotaGroupKey {
+  const normalized = (modelId ?? '').toLowerCase();
+  if (normalized.includes('claude') || normalized.includes('gpt') || normalized.includes('oss')) {
+    return 'claude_gpt';
+  }
+  return 'gemini';
+}
+
 function selectGroupForModel(groups: AgyUsageGroup[], modelId?: string): AgyUsageGroup | undefined {
   if (groups.length === 0) {
     return undefined;
   }
-  const normalized = (modelId ?? '').toLowerCase();
-  if (normalized.includes('claude') || normalized.includes('gpt') || normalized.includes('oss')) {
+  if (resolveQuotaGroupKey(modelId) === 'claude_gpt') {
     const match = groups.find((g) => {
       const name = (g.name ?? '').toLowerCase();
       return name.includes('claude') || name.includes('gpt');

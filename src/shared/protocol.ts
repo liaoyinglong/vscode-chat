@@ -188,6 +188,7 @@ export type ExtensionToWebviewMessage =
       payload: {
         agentId?: AgentId;
         sessionId: string | null;
+        loadingSessionId?: string | null;
         connectionState?: AcpConnectionState;
         connectionError?: string;
         config?: SessionConfigState | null;

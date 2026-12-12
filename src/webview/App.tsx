@@ -27,6 +27,11 @@ import {
 } from './state/chatStore';
 import { onExtensionMessage, postToExtension } from './vscodeApi';
 
+const spin = stylex.keyframes({
+  from: { transform: 'rotate(0deg)' },
+  to: { transform: 'rotate(360deg)' },
+});
+
 const styles = stylex.create({
   shell: {
     position: 'relative',
@@ -160,6 +165,29 @@ const styles = stylex.create({
     fontSize: 'var(--vscode-font-size, 13px)',
     color: 'var(--vscode-descriptionForeground, #71717a)',
   },
+  loadingStage: {
+    flex: 1,
+    display: 'flex',
+    flexDirection: 'column',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: '10px',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    fontSize: 'var(--vscode-font-size, 13px)',
+  },
+  loadingSpinner: {
+    width: '18px',
+    height: '18px',
+    borderRadius: '999px',
+    borderWidth: '2px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 18%, transparent)',
+    borderTopColor: 'var(--vscode-foreground, #e4e4e7)',
+    animationName: spin,
+    animationDuration: '700ms',
+    animationTimingFunction: 'linear',
+    animationIterationCount: 'infinite',
+  },
 });
 
 export function App() {
@@ -195,6 +223,8 @@ export function App() {
   });
 
   const activeTurns = () => getActiveSession()?.turns ?? [];
+  const isLoadingActiveSession = () =>
+    Boolean(chatState.activeSessionId && chatState.loadingSessionId === chatState.activeSessionId);
   const orderedSessions = () =>
     chatState.sessionOrder
       .map((id) => chatState.sessions[id])
@@ -338,15 +368,26 @@ export function App() {
       <Show
         when={activeTurns().length > 0}
         fallback={
-          <div {...stylex.props(styles.heroStage)}>
-            <div {...stylex.props(styles.heroHeader)}>
-              <div {...stylex.props(styles.heroTitle)}>What can I help you build?</div>
-              <div {...stylex.props(styles.heroSubtitle)}>
-                Ask about your workspace, edit files, or inspect diffs directly in VSCode.
+          <Show
+            when={isLoadingActiveSession()}
+            fallback={
+              <div {...stylex.props(styles.heroStage)}>
+                <div {...stylex.props(styles.heroHeader)}>
+                  <div {...stylex.props(styles.heroTitle)}>What can I help you build?</div>
+                  <div {...stylex.props(styles.heroSubtitle)}>
+                    Ask about your workspace, edit files, or inspect diffs directly in VSCode.
+                  </div>
+                </div>
+                {renderComposer(true)}
               </div>
+            }
+          >
+            <div {...stylex.props(styles.loadingStage)} role="status" aria-live="polite">
+              <div {...stylex.props(styles.loadingSpinner)} />
+              <span>Loading session history…</span>
             </div>
-            {renderComposer(true)}
-          </div>
+            {renderComposer(false)}
+          </Show>
         }
       >
         <ChatTimeline

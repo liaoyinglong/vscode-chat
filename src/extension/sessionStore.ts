@@ -5,11 +5,19 @@ import type {
 } from '../shared/protocol.js';
 import type { AcpSessionSummary } from './acpClient.js';
 
+export interface CachedSessionSummary {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 const MAX_SESSIONS = 50;
 
 /**
  * In-memory session cache backed by ACP (`session/list` + `session/load`).
- * No duplicate local persistence in VSCode workspaceState.
+ * Optional lightweight summary hydration avoids an empty history drawer on reload
+ * without persisting full conversation turns in VSCode workspaceState.
  */
 export class SessionStore {
   private sessions: PersistedSession[] = [];
@@ -17,7 +25,7 @@ export class SessionStore {
   private readonly loadedSessions = new Set<string>();
   private readonly hiddenSessionIds = new Set<string>();
 
-  constructor(initialHiddenIds?: string[]) {
+  constructor(initialHiddenIds?: string[], initialSummaries?: CachedSessionSummary[]) {
     if (initialHiddenIds) {
       for (const id of initialHiddenIds) {
         if (id) {
@@ -25,6 +33,34 @@ export class SessionStore {
         }
       }
     }
+    if (initialSummaries && initialSummaries.length > 0) {
+      const seen = new Set<string>();
+      const hydrated: PersistedSession[] = [];
+      for (const item of initialSummaries) {
+        if (!item?.id || seen.has(item.id) || this.hiddenSessionIds.has(item.id)) {
+          continue;
+        }
+        seen.add(item.id);
+        hydrated.push({
+          id: item.id,
+          title: item.title || 'Untitled',
+          turns: [],
+          createdAt: Number.isFinite(item.createdAt) ? item.createdAt : Date.now(),
+          updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : Date.now(),
+        });
+      }
+      hydrated.sort((a, b) => b.updatedAt - a.updatedAt);
+      this.sessions = hydrated.slice(0, MAX_SESSIONS);
+    }
+  }
+
+  public getSessionSummaries(): CachedSessionSummary[] {
+    return this.sessions.slice(0, MAX_SESSIONS).map((s) => ({
+      id: s.id,
+      title: s.title,
+      createdAt: s.createdAt,
+      updatedAt: s.updatedAt,
+    }));
   }
 
   public getHiddenSessionIds(): string[] {

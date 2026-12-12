@@ -24,6 +24,7 @@ const [state, setState] = createStore<ChatRootState>({
   ],
   connectionState: 'disconnected',
   activeSessionId: null,
+  loadingSessionId: null,
   sessions: {},
   sessionOrder: [],
   reviewComments: [],
@@ -204,6 +205,7 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
           const {
             agentId,
             sessionId,
+            loadingSessionId,
             connectionState,
             connectionError,
             config,
@@ -237,6 +239,11 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
             }
           }
           draft.activeSessionId = sessionId;
+          if (loadingSessionId !== undefined) {
+            draft.loadingSessionId = loadingSessionId;
+          } else if (draft.loadingSessionId && draft.loadingSessionId !== sessionId) {
+            draft.loadingSessionId = null;
+          }
           if (config !== undefined) {
             draft.sessionConfig = config;
           }

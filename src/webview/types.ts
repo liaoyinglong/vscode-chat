@@ -73,6 +73,7 @@ export interface ChatRootState {
   connectionState: AcpConnectionState;
   connectionError?: string;
   activeSessionId: string | null;
+  loadingSessionId: string | null;
   sessions: Record<string, ChatSessionState>;
   sessionOrder: string[];
   reviewComments: ReviewCommentItem[];
