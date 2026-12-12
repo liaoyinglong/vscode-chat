@@ -43,7 +43,7 @@ export interface PiBackendOptions {
 }
 
 function encodePiSessionDirName(cwd: string): string {
-  const normalized = cwd.replace(/\/+$/, '').replace(/^\//, '').replace(/\//g, '-');
+  const normalized = path.resolve(cwd).replace(/^[/\\]/, '').replace(/[/\\:]/g, '-');
   return `--${normalized}--`;
 }
 

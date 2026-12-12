@@ -36,6 +36,22 @@ export type AcpEvent = Extract<
   | { type: 'acp/error' }
 >;
 
+function normalizeCwdForCompare(raw: string): string {
+  // ACP on Windows may return URL-style paths like `/c:/Users/...` or `/C:/Users/...`,
+  // while VSCode workspace fsPath uses `c:\Users\...`.
+  let normalized = raw.trim().replace(/\\/g, '/');
+  if (/^\/[a-zA-Z]:\//.test(normalized)) {
+    normalized = normalized.slice(1);
+  }
+  if (normalized.length > 1 && !/^[a-zA-Z]:\/$/.test(normalized)) {
+    normalized = normalized.replace(/\/+$/, '');
+  }
+  if (process.platform === 'win32' || /^[a-zA-Z]:\//.test(normalized)) {
+    normalized = normalized.toLowerCase();
+  }
+  return normalized;
+}
+
 export interface AcpSessionSummary {
   sessionId: string;
   title: string;
@@ -227,9 +243,10 @@ export class AgyAcpClient {
 
   public async listSessions(cwd?: string): Promise<AcpSessionSummary[]> {
     const conn = await this.ensureConnected();
-    const targetCwd = (cwd ?? this.defaultCwd).replace(/\/+$/, '');
+    const rawTargetCwd = (cwd ?? this.defaultCwd).replace(/[/\\]+$/, '');
+    const targetCwdKey = normalizeCwdForCompare(rawTargetCwd);
     const res = await conn.agent.request('session/list', {
-      cwd: targetCwd,
+      cwd: rawTargetCwd,
     });
     const rawSessions = Array.isArray(res?.sessions) ? res.sessions : [];
     const results: AcpSessionSummary[] = [];
@@ -238,8 +255,8 @@ export class AgyAcpClient {
         continue;
       }
       const itemCwd =
-        typeof item.cwd === 'string' ? item.cwd.replace(/\/+$/, '') : undefined;
-      if (itemCwd && itemCwd !== targetCwd) {
+        typeof item.cwd === 'string' ? item.cwd.replace(/[/\\]+$/, '') : undefined;
+      if (itemCwd && normalizeCwdForCompare(itemCwd) !== targetCwdKey) {
         continue;
       }
       const parsedTime = item.updatedAt ? Date.parse(item.updatedAt) : Number.NaN;
