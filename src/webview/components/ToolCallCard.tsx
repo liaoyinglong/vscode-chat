@@ -118,6 +118,11 @@ const styles = stylex.create({
     gap: '8px',
     padding: '6px 10px',
     cursor: 'pointer',
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 6%, transparent)',
+    },
+    transition: 'background-color 120ms ease',
   },
   left: {
     display: 'flex',
@@ -173,61 +178,14 @@ const styles = stylex.create({
     fontSize: '11px',
     cursor: 'pointer',
   },
-  body: {
-    borderTopWidth: '1px',
-    borderTopStyle: 'solid',
-    borderTopColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent)',
-    padding: '8px 10px',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '6px',
-  },
-  locations: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    gap: '6px',
-  },
-  locationLink: {
-    borderWidth: 0,
-    borderStyle: 'none',
-    padding: '2px 6px',
-    borderRadius: '4px',
-    backgroundColor: 'rgba(96, 165, 250, 0.14)',
-    color: 'var(--vscode-textLink-foreground, #60a5fa)',
-    fontSize: '11px',
-    cursor: 'pointer',
-    fontFamily: 'var(--vscode-editor-font-family, monospace)',
-  },
-  pre: {
-    margin: 0,
-    padding: '6px 8px',
-    borderRadius: '4px',
-    backgroundColor: 'var(--vscode-textCodeBlock-background, rgba(0,0,0,0.2))',
-    fontFamily: 'var(--vscode-editor-font-family, monospace)',
-    fontSize: '11px',
-    overflowX: 'auto',
-    maxHeight: '220px',
-  },
 });
-
-function formatJson(value: unknown): string {
-  if (typeof value === 'string') {
-    return value;
-  }
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
-}
 
 export function ToolCallCard(props: {
   item: ToolCallItem;
   embedded?: boolean;
   showDivider?: boolean;
+  onOpenDetails?: () => void;
 }) {
-  const [expanded, setExpanded] = createSignal(false);
-
   const statusStyle = () => {
     switch (props.item.status) {
       case 'completed':
@@ -252,7 +210,7 @@ export function ToolCallCard(props: {
     >
       <div
         {...stylex.props(styles.header)}
-        onClick={() => setExpanded((prev) => !prev)}
+        onClick={() => props.onOpenDetails?.()}
       >
         <div {...stylex.props(styles.left)}>
           <span {...stylex.props(styles.statusBadge, statusStyle())}>
@@ -283,43 +241,9 @@ export function ToolCallCard(props: {
               </button>
             )}
           </Show>
-          <span {...stylex.props(styles.statusBadge)}>
-            {expanded() ? 'Hide' : 'Details'}
-          </span>
+          <span {...stylex.props(styles.statusBadge)}>Details</span>
         </div>
       </div>
-
-      <Show when={expanded()}>
-        <div {...stylex.props(styles.body)}>
-          <Show when={props.item.locations && props.item.locations.length > 0}>
-            <div {...stylex.props(styles.locations)}>
-              <For each={props.item.locations}>
-                {(loc) => (
-                  <button
-                    type="button"
-                    {...stylex.props(styles.locationLink)}
-                    onClick={() =>
-                      postToExtension({
-                        type: 'webview/openFile',
-                        payload: { path: loc.path, line: loc.line },
-                      })
-                    }
-                  >
-                    {loc.path}
-                    {loc.line ? `:${loc.line}` : ''}
-                  </button>
-                )}
-              </For>
-            </div>
-          </Show>
-          <Show when={props.item.rawInput !== undefined}>
-            <pre {...stylex.props(styles.pre)}>{formatJson(props.item.rawInput)}</pre>
-          </Show>
-          <Show when={props.item.rawOutput !== undefined}>
-            <pre {...stylex.props(styles.pre)}>{formatJson(props.item.rawOutput)}</pre>
-          </Show>
-        </div>
-      </Show>
     </div>
   );
 }
@@ -328,6 +252,8 @@ export function ToolCallGroup(props: {
   items: ToolCallItem[];
   isStreaming?: boolean;
   defaultExpanded?: boolean;
+  onToggleOpen?: (nextOpen: boolean) => void;
+  onSelectToolCall?: (index: number) => void;
 }) {
   const [open, setOpen] = createSignal(Boolean(props.defaultExpanded));
 
@@ -378,7 +304,11 @@ export function ToolCallGroup(props: {
         type="button"
         aria-expanded={open()}
         {...stylex.props(styles.groupToggle)}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => {
+          const next = !open();
+          setOpen(next);
+          props.onToggleOpen?.(next);
+        }}
       >
         <div {...stylex.props(styles.groupLeft)}>
           <span {...stylex.props(styles.groupDot, dotStyle())} />
@@ -399,7 +329,12 @@ export function ToolCallGroup(props: {
         <div {...stylex.props(styles.groupList)}>
           <For each={props.items}>
             {(toolCall, idx) => (
-              <ToolCallCard item={toolCall} embedded showDivider={idx() > 0} />
+              <ToolCallCard
+                item={toolCall}
+                embedded
+                showDivider={idx() > 0}
+                onOpenDetails={() => props.onSelectToolCall?.(idx())}
+              />
             )}
           </For>
         </div>

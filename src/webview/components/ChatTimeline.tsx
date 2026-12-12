@@ -7,6 +7,7 @@ import { ArrowDownIcon, CheckIcon, CopyIcon, EditIcon, QuoteIcon, RefreshIcon } 
 import { ImagePreviewModal, type PreviewImageItem } from './ImagePreviewModal';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ToolCallGroup } from './ToolCallCard';
+import { ToolCallDetailModal } from './ToolCallDetailModal';
 
 const styles = stylex.create({
   stage: {
@@ -19,6 +20,7 @@ const styles = stylex.create({
   scroller: {
     flex: 1,
     overflowY: 'auto',
+    overflowAnchor: 'none',
     padding: '18px 16px 12px 16px',
     display: 'flex',
     flexDirection: 'column',
@@ -440,6 +442,8 @@ function AssistantTurnView(props: {
   thoughtDefaultState: SectionDisplayMode;
   canRetry?: boolean;
   onRetry?: () => void;
+  onUserExpand?: () => void;
+  onOpenToolDetails?: (index: number) => void;
 }) {
   const [thoughtOpen, setThoughtOpen] = createSignal(props.thoughtDefaultState === 'expanded');
   const [nowMs, setNowMs] = createSignal(Date.now());
@@ -480,7 +484,13 @@ function AssistantTurnView(props: {
           <button
             type="button"
             {...stylex.props(styles.thoughtToggle)}
-            onClick={() => setThoughtOpen((prev) => !prev)}
+            onClick={() => {
+              const next = !thoughtOpen();
+              setThoughtOpen(next);
+              if (next) {
+                props.onUserExpand?.();
+              }
+            }}
           >
             <span>{props.turn.isStreaming ? 'Thinking...' : 'Thought process'}</span>
             <span>{thoughtOpen() ? 'Hide' : 'Show'}</span>
@@ -502,6 +512,12 @@ function AssistantTurnView(props: {
           items={props.turn.toolCalls!}
           isStreaming={props.turn.isStreaming}
           defaultExpanded={props.toolCallsDefaultState === 'expanded'}
+          onToggleOpen={(nextOpen) => {
+            if (nextOpen) {
+              props.onUserExpand?.();
+            }
+          }}
+          onSelectToolCall={(index) => props.onOpenToolDetails?.(index)}
         />
       </Show>
 
@@ -557,6 +573,10 @@ export function ChatTimeline(props: {
   const [showScrollBottom, setShowScrollBottom] = createSignal(false);
   const [previewState, setPreviewState] = createSignal<{
     images: PreviewImageItem[];
+    index: number;
+  } | null>(null);
+  const [toolDetailState, setToolDetailState] = createSignal<{
+    turnId: string;
     index: number;
   } | null>(null);
   const [selectionQuote, setSelectionQuote] = createSignal<{
@@ -631,9 +651,19 @@ export function ChatTimeline(props: {
     let resizeObserver: ResizeObserver | undefined;
     if (trackRef && typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
-        if (pinnedToBottom) {
-          scrollToBottom();
+        if (!scrollerRef) {
+          return;
         }
+        if (pinnedToBottom && props.isStreaming) {
+          scrollToBottom();
+          return;
+        }
+        const distanceFromBottom =
+          scrollerRef.scrollHeight - scrollerRef.scrollTop - scrollerRef.clientHeight;
+        if (distanceFromBottom > 36) {
+          pinnedToBottom = false;
+        }
+        setShowScrollBottom(distanceFromBottom > 80);
       });
       resizeObserver.observe(trackRef);
     }
@@ -700,6 +730,12 @@ export function ChatTimeline(props: {
                       if (prevText) {
                         props.onRetryPrompt(prevText);
                       }
+                    }}
+                    onUserExpand={() => {
+                      pinnedToBottom = false;
+                    }}
+                    onOpenToolDetails={(toolIndex) => {
+                      setToolDetailState({ turnId: turn.id, index: toolIndex });
                     }}
                   />
                 }
@@ -823,6 +859,25 @@ export function ChatTimeline(props: {
             onClose={() => setPreviewState(null)}
           />
         )}
+      </Show>
+
+      <Show when={toolDetailState()}>
+        {(state) => {
+          const items = () =>
+            props.turns.find((t) => t.id === state().turnId)?.toolCalls ?? [];
+          return (
+            <Show when={items().length > 0}>
+              <ToolCallDetailModal
+                items={items()}
+                index={Math.min(state().index, items().length - 1)}
+                onChangeIndex={(next) =>
+                  setToolDetailState((prev) => (prev ? { ...prev, index: next } : null))
+                }
+                onClose={() => setToolDetailState(null)}
+              />
+            </Show>
+          );
+        }}
       </Show>
     </div>
   );
