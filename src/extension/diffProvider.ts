@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { parseFileReference } from '../shared/fileLink.js';
+import { normalizeFileUriPath, parseFileReference } from '../shared/fileLink.js';
 
 const DIFF_SCHEME = 'vscode-chat-diff';
 
@@ -56,19 +56,38 @@ export function resolveWorkspacePath(rawPath: string, workspaceCwd: string): str
   return path.resolve(workspaceCwd, rawPath);
 }
 
-export async function openWorkspaceFile(
-  rawPath: string,
-  workspaceCwd: string,
-  line?: number | null,
-  endLine?: number | null
-): Promise<void> {
-  const parsed = parseFileReference(rawPath);
-  const cleanPath = parsed?.path ?? rawPath;
-  const startLine = line ?? parsed?.line ?? null;
-  const stopLine = endLine ?? parsed?.endLine ?? null;
+async function statPath(uri: vscode.Uri): Promise<vscode.FileStat | null> {
+  try {
+    return await vscode.workspace.fs.stat(uri);
+  } catch {
+    return null;
+  }
+}
 
-  const resolved = resolveWorkspacePath(cleanPath, workspaceCwd);
-  const uri = vscode.Uri.file(resolved);
+async function revealDirectory(uri: vscode.Uri): Promise<void> {
+  const inWorkspace = vscode.workspace.getWorkspaceFolder(uri) !== undefined;
+  await vscode.commands.executeCommand(inWorkspace ? 'revealInExplorer' : 'revealFileInOS', uri);
+}
+
+function expandBraceCandidates(filePath: string, limit = 20): string[] {
+  const match = /^(.*?)\{([^}]+)\}(.*)$/.exec(filePath);
+  if (!match || !match[2].includes(',')) {
+    return [];
+  }
+  const [, prefix, inner, suffix] = match;
+  return inner
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .slice(0, limit)
+    .map((part) => `${prefix}${part}${suffix}`);
+}
+
+async function openFileUriAtRange(
+  uri: vscode.Uri,
+  startLine: number | null,
+  stopLine: number | null
+): Promise<void> {
   const doc = await vscode.workspace.openTextDocument(uri);
   const editor = await vscode.window.showTextDocument(doc, { preview: true });
   if (typeof startLine === 'number' && startLine > 0) {
@@ -87,4 +106,90 @@ export async function openWorkspaceFile(
       );
     }
   }
+}
+
+async function tryHandleBracePath(
+  resolved: string,
+  workspaceCwd: string,
+  startLine: number | null,
+  stopLine: number | null
+): Promise<boolean> {
+  const candidates = expandBraceCandidates(resolved);
+  if (candidates.length === 0) {
+    return false;
+  }
+
+  const existingFiles: { label: string; uri: vscode.Uri }[] = [];
+  const existingDirs: vscode.Uri[] = [];
+  for (const candidate of candidates) {
+    const candidateUri = vscode.Uri.file(resolveWorkspacePath(candidate, workspaceCwd));
+    const stat = await statPath(candidateUri);
+    if (!stat) continue;
+    if ((stat.type & vscode.FileType.Directory) !== 0) {
+      existingDirs.push(candidateUri);
+    } else {
+      existingFiles.push({ label: path.basename(candidate), uri: candidateUri });
+    }
+  }
+
+  if (existingFiles.length === 1) {
+    await openFileUriAtRange(existingFiles[0].uri, startLine, stopLine);
+    return true;
+  }
+  if (existingFiles.length > 1) {
+    const picked = await vscode.window.showQuickPick(
+      existingFiles.map((f) => ({ label: f.label, description: f.uri.fsPath, uri: f.uri })),
+      { placeHolder: 'Select file to open' }
+    );
+    if (picked) {
+      await openFileUriAtRange(picked.uri, startLine, stopLine);
+    }
+    return true;
+  }
+
+  const prefixBeforeBrace = resolved.slice(0, resolved.indexOf('{')).replace(/[/\\]+$/, '');
+  if (prefixBeforeBrace) {
+    const parentUri = vscode.Uri.file(prefixBeforeBrace);
+    const parentStat = await statPath(parentUri);
+    if (parentStat && (parentStat.type & vscode.FileType.Directory) !== 0) {
+      await revealDirectory(parentUri);
+      return true;
+    }
+  }
+  if (existingDirs.length > 0) {
+    await revealDirectory(existingDirs[0]);
+    return true;
+  }
+  return false;
+}
+
+export async function openWorkspaceFile(
+  rawPath: string,
+  workspaceCwd: string,
+  line?: number | null,
+  endLine?: number | null
+): Promise<void> {
+  const parsed = parseFileReference(rawPath);
+  const cleanPath = parsed?.path ?? normalizeFileUriPath(rawPath);
+  const startLine = line ?? parsed?.line ?? null;
+  const stopLine = endLine ?? parsed?.endLine ?? null;
+
+  const resolved = resolveWorkspacePath(cleanPath, workspaceCwd);
+  const uri = vscode.Uri.file(resolved);
+  const stat = await statPath(uri);
+
+  if (stat) {
+    if ((stat.type & vscode.FileType.Directory) !== 0) {
+      await revealDirectory(uri);
+      return;
+    }
+    await openFileUriAtRange(uri, startLine, stopLine);
+    return;
+  }
+
+  if (await tryHandleBracePath(resolved, workspaceCwd, startLine, stopLine)) {
+    return;
+  }
+
+  void vscode.window.showWarningMessage(`File not found: ${resolved}`);
 }

@@ -216,8 +216,10 @@ function renderInlineTokens(tokens: Token[] | undefined): JSX.Element {
           <Match when={token.type === 'link'}>
             {(() => {
               const linkToken = token as Tokens.Link;
-              const localTarget = parseFileReference(linkToken.href);
-              if (localTarget) {
+              const trimmedHref = linkToken.href.trim();
+              const localTarget = parseFileReference(trimmedHref);
+              const isFileScheme = /^file:\/\//i.test(trimmedHref);
+              if (localTarget || isFileScheme) {
                 return (
                   <a
                     href="#"
@@ -227,9 +229,9 @@ function renderInlineTokens(tokens: Token[] | undefined): JSX.Element {
                       postToExtension({
                         type: 'webview/openFile',
                         payload: {
-                          path: localTarget.path,
-                          line: localTarget.line,
-                          endLine: localTarget.endLine,
+                          path: localTarget?.path ?? trimmedHref,
+                          line: localTarget?.line,
+                          endLine: localTarget?.endLine,
                         },
                       });
                     }}
