@@ -230,11 +230,11 @@
     }
   },
   "scripts": {
-    "build:ext": "vite build --config vite.config.ext.ts",
-    "build:webview": "vite build --config vite.config.webview.ts",
+    "build:ext": "vite build --config vite.config.ext.mts",
+    "build:webview": "vite build --config vite.config.webview.mts",
     "build": "pnpm run build:ext && pnpm run build:webview",
-    "watch:ext": "vite build --config vite.config.ext.ts --watch",
-    "watch:webview": "vite build --config vite.config.webview.ts --watch",
+    "watch:ext": "vite build --config vite.config.ext.mts --watch",
+    "watch:webview": "vite build --config vite.config.webview.mts --watch",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.webview.json"
   },
   "dependencies": {
