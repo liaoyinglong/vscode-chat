@@ -607,7 +607,7 @@ export class DaemonServer {
         workspaceKey: row.workspaceKey,
         agentId: row.agentId,
         sessionId: row.sessionId,
-        title: ws?.getSessionTitle(row.agentId, row.sessionId) ?? null,
+        title: ws?.getSessionTitle(row.agentId, row.sessionId) ?? row.title ?? null,
         updatedAt: row.updatedAt,
         todayUsage: {
           inputTokens: row.inputTokens,

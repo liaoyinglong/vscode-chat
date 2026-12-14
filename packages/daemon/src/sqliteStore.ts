@@ -35,6 +35,7 @@ export interface DailySessionUsageRow extends DailyUsageTotals {
   workspaceKey: string;
   agentId: AgentId;
   sessionId: string;
+  title: string | null;
   updatedAt: number;
 }
 
@@ -159,6 +160,7 @@ export class DuneSqliteStore {
         workspace_key TEXT NOT NULL,
         agent_id TEXT NOT NULL,
         session_id TEXT NOT NULL,
+        title TEXT,
         input_tokens INTEGER NOT NULL DEFAULT 0,
         output_tokens INTEGER NOT NULL DEFAULT 0,
         cache_read_tokens INTEGER NOT NULL DEFAULT 0,
@@ -178,6 +180,16 @@ export class DuneSqliteStore {
         PRIMARY KEY (workspace_key, agent_id, session_id)
       );
     `);
+    this.ensureDailyUsageTitleColumn();
+  }
+
+  private ensureDailyUsageTitleColumn(): void {
+    const columns = this.db
+      .prepare('PRAGMA table_info(daily_usage)')
+      .all() as Array<{ name: string }>;
+    if (!columns.some((col) => col.name === 'title')) {
+      this.db.exec('ALTER TABLE daily_usage ADD COLUMN title TEXT');
+    }
   }
 
   public saveTurnImages(params: {
@@ -344,6 +356,7 @@ export class DuneSqliteStore {
     workspaceKey: string;
     agentId: AgentId;
     sessionId: string;
+    title?: string | null;
     inputTokens: number;
     outputTokens: number;
     cacheReadTokens: number;
@@ -359,23 +372,60 @@ export class DuneSqliteStore {
     }
     const date = params.date ?? formatLocalDateKey();
     const now = Date.now();
+    const title = params.title?.trim() || null;
     this.db
       .prepare(
         `
         INSERT INTO daily_usage (
-          date, workspace_key, agent_id, session_id,
+          date, workspace_key, agent_id, session_id, title,
           input_tokens, output_tokens, cache_read_tokens, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(date, workspace_key, agent_id, session_id)
         DO UPDATE SET
+          title = COALESCE(NULLIF(excluded.title, ''), daily_usage.title),
           input_tokens = input_tokens + excluded.input_tokens,
           output_tokens = output_tokens + excluded.output_tokens,
           cache_read_tokens = cache_read_tokens + excluded.cache_read_tokens,
           updated_at = excluded.updated_at
         `
       )
-      .run(date, params.workspaceKey, params.agentId, params.sessionId, input, output, cacheRead, now);
+      .run(
+        date,
+        params.workspaceKey,
+        params.agentId,
+        params.sessionId,
+        title,
+        input,
+        output,
+        cacheRead,
+        now
+      );
+  }
+
+  public updateSessionTitle(params: {
+    workspaceKey: string;
+    agentId: AgentId;
+    sessionId: string;
+    title: string;
+  }): void {
+    if (this.closed) {
+      return;
+    }
+    const trimmed = params.title.trim();
+    if (!trimmed) {
+      return;
+    }
+    this.db
+      .prepare(
+        `
+        UPDATE daily_usage
+        SET title = ?
+        WHERE workspace_key = ? AND agent_id = ? AND session_id = ?
+          AND (title IS NULL OR title = '' OR title != ?)
+        `
+      )
+      .run(trimmed, params.workspaceKey, params.agentId, params.sessionId, trimmed);
   }
 
   public getDailyUsageSummary(date = formatLocalDateKey()): DailyUsageTotals {
@@ -414,6 +464,7 @@ export class DuneSqliteStore {
           workspace_key AS workspaceKey,
           agent_id AS agentId,
           session_id AS sessionId,
+          title,
           input_tokens AS inputTokens,
           output_tokens AS outputTokens,
           cache_read_tokens AS cacheReadTokens,
@@ -428,6 +479,7 @@ export class DuneSqliteStore {
       workspaceKey: string;
       agentId: string;
       sessionId: string;
+      title: string | null;
       inputTokens: number;
       outputTokens: number;
       cacheReadTokens: number;
@@ -438,6 +490,7 @@ export class DuneSqliteStore {
       workspaceKey: row.workspaceKey,
       agentId: row.agentId === 'pi' ? 'pi' : 'agy',
       sessionId: row.sessionId,
+      title: row.title ?? null,
       inputTokens: Number(row.inputTokens ?? 0),
       outputTokens: Number(row.outputTokens ?? 0),
       cacheReadTokens: Number(row.cacheReadTokens ?? 0),

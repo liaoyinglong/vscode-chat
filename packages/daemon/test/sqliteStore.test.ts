@@ -179,6 +179,7 @@ describe('DuneSqliteStore', () => {
         workspaceKey: '/repo-a',
         agentId: 'agy',
         sessionId: 's1',
+        title: 'First Title',
         inputTokens: 100,
         outputTokens: 25,
         cacheReadTokens: 400,
@@ -188,6 +189,7 @@ describe('DuneSqliteStore', () => {
         workspaceKey: '/repo-a',
         agentId: 'agy',
         sessionId: 's1',
+        title: null,
         inputTokens: 50,
         outputTokens: 10,
         cacheReadTokens: 200,
@@ -200,6 +202,12 @@ describe('DuneSqliteStore', () => {
         inputTokens: 30,
         outputTokens: 5,
         cacheReadTokens: 0,
+      });
+      store1.updateSessionTitle({
+        workspaceKey: '/repo-b',
+        agentId: 'pi',
+        sessionId: 's2',
+        title: 'Synced Title',
       });
       store1.setSessionKeepaliveEnabled('/repo-a', 'agy', 's1', false);
     } finally {
@@ -214,7 +222,10 @@ describe('DuneSqliteStore', () => {
         outputTokens: 40,
         cacheReadTokens: 600,
       });
-      expect(store2.getDailyUsageBySession('2026-12-14')).toHaveLength(2);
+      const sessionRows = store2.getDailyUsageBySession('2026-12-14');
+      expect(sessionRows).toHaveLength(2);
+      expect(sessionRows.find((r) => r.sessionId === 's1')?.title).toBe('First Title');
+      expect(sessionRows.find((r) => r.sessionId === 's2')?.title).toBe('Synced Title');
       expect(store2.getSessionKeepaliveEnabled('/repo-a', 'agy', 's1')).toBe(false);
       expect(store2.listDisabledKeepaliveSessions('/repo-a')).toEqual([
         { workspaceKey: '/repo-a', agentId: 'agy', sessionId: 's1' },

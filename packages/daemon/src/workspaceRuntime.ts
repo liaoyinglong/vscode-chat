@@ -273,6 +273,7 @@ export class WorkspaceRuntime {
       const remote = await rt.backend.listSessions();
       rt.store.syncFromAcp(remote);
       this.persistSummaries(agentId);
+      this.persistSessionTitles(agentId);
     })();
     rt.sessionsSyncInFlight = task;
     try {
@@ -442,6 +443,28 @@ export class WorkspaceRuntime {
     this.keepalive.syncOpenSessions(openSessions);
   }
 
+  private persistSessionTitles(agentId: AgentId): void {
+    const rt = this.runtimes[agentId];
+    for (const session of rt.store.getSessions()) {
+      const title = session.title?.trim();
+      if (!title) {
+        continue;
+      }
+      try {
+        this.sqliteStore.updateSessionTitle({
+          workspaceKey: this.workspaceKey,
+          agentId,
+          sessionId: session.id,
+          title,
+        });
+      } catch (err) {
+        this.log(
+          `[sqlite] failed to persist session title: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    }
+  }
+
   private recordDailyUsageDelta(
     agentId: AgentId,
     sessionId: string,
@@ -480,6 +503,7 @@ export class WorkspaceRuntime {
         workspaceKey: this.workspaceKey,
         agentId,
         sessionId,
+        title: this.getSessionTitle(agentId, sessionId),
         inputTokens: deltaIn,
         outputTokens: deltaOut,
         cacheReadTokens: deltaCacheRead,
