@@ -869,7 +869,7 @@ function tokenizeComposerText(
     return [];
   }
   const segments: HighlightSegment[] = [];
-  const tokenPattern = /([^\s,;:!?)"'\]}>，。；：！？]+)/g;
+  const tokenPattern = /(\[#image\d+\]|[^\s,;:!?)"'\]}>，。；：！？]+)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -1265,6 +1265,10 @@ export function Composer(props: {
     const current = text();
     setMentions((prev) => {
       const next = prev.filter((file) => hasMentionToken(current, file));
+      return next.length === prev.length ? prev : next;
+    });
+    setImages((prev) => {
+      const next = prev.filter((img) => current.includes(img.token));
       return next.length === prev.length ? prev : next;
     });
   });
