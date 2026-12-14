@@ -10,6 +10,7 @@
     "install:cli": "node scripts/install-cli.mjs",
     "uninstall:cli": "node scripts/uninstall-cli.mjs",
     "typecheck": "pnpm run build:shared && pnpm run build:daemon && pnpm -r run typecheck",
+    "lint:ast": "ast-grep scan",
     "test:shared": "vitest run packages/shared/test",
     "test:daemon": "vitest run packages/daemon/test",
     "test:vscode": "vitest run apps/vscode/test",
@@ -20,6 +21,7 @@
     "watch:webview": "pnpm --filter vscode-chat run watch:webview"
   },
   "devDependencies": {
+    "@ast-grep/cli": "^0.51.4",
     "@types/node": "^26.6.12",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

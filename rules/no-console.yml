@@ -1,0 +1,11 @@
+id: no-console
+language: TypeScript
+severity: error
+message: Avoid `console.*` in library/extension code. Use the module logger or keep CLI output in `packages/daemon/src/cli.ts`.
+ignores:
+  - packages/daemon/src/cli.ts
+  - "**/test/**"
+  - "**/*.test.ts"
+  - scripts/**
+rule:
+  pattern: console.$METHOD($$$ARGS)

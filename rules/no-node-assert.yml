@@ -1,0 +1,31 @@
+id: no-node-assert-or-test
+language: TypeScript
+severity: error
+message: "Use Vitest (`vitest`: `describe`, `it`, `expect`) instead of `node:assert` or `node:test`."
+rule:
+  any:
+    - all:
+        - kind: import_statement
+        - has:
+            field: source
+            regex: ^['"](node:)?(assert(/strict)?|test)['"]$
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            pattern: require
+        - has:
+            field: arguments
+            has:
+              kind: string
+              regex: ^['"](node:)?(assert(/strict)?|test)['"]$
+    - all:
+        - kind: call_expression
+        - has:
+            field: function
+            kind: import
+        - has:
+            field: arguments
+            has:
+              kind: string
+              regex: ^['"](node:)?(assert(/strict)?|test)['"]$

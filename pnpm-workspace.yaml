@@ -2,4 +2,5 @@ packages:
   - 'packages/*'
   - 'apps/*'
 allowBuilds:
+  '@ast-grep/cli': true
   esbuild: true
