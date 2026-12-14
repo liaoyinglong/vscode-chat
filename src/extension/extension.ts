@@ -56,6 +56,11 @@ function parseAgentId(value: unknown): AgentId {
   return value === 'pi' ? 'pi' : 'agy';
 }
 
+function clampFontSize(value: unknown): number {
+  const num = typeof value === 'number' && Number.isFinite(value) ? value : 14;
+  return Math.min(24, Math.max(10, Math.round(num)));
+}
+
 function readChatSettings(): ChatUiSettings {
   const cfg = vscode.workspace.getConfiguration('vscodeChat');
   const keepalive = clampKeepaliveConfig({
@@ -76,6 +81,7 @@ function readChatSettings(): ChatUiSettings {
     defaultEffort: cfg.get<string>('defaultEffort', '').trim(),
     toolCallsDefaultState: parseSectionMode(cfg.get<string>('toolCallsDefaultState', 'collapsed')),
     thoughtDefaultState: parseSectionMode(cfg.get<string>('thoughtDefaultState', 'collapsed')),
+    fontSize: clampFontSize(cfg.get<number>('fontSize', 14)),
     keepaliveAgents: keepalive.enabledAgents,
     keepaliveIntervalSeconds: keepalive.intervalSeconds,
     keepaliveMaxDurationMinutes: keepalive.maxDurationMinutes,

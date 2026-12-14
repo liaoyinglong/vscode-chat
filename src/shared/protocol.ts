@@ -141,6 +141,7 @@ export interface ChatUiSettings {
   defaultEffort: string;
   toolCallsDefaultState: SectionDisplayMode;
   thoughtDefaultState: SectionDisplayMode;
+  fontSize: number;
   keepaliveAgents: AgentId[];
   keepaliveIntervalSeconds: number;
   keepaliveMaxDurationMinutes: number;

@@ -83,7 +83,7 @@ const styles = stylex.create({
     whiteSpace: 'pre-wrap',
     wordBreak: 'break-word',
     lineHeight: 1.55,
-    fontSize: 'var(--vscode-font-size, 13px)',
+    fontSize: 'var(--chat-font-size, 14px)',
   },
   userImages: {
     display: 'flex',

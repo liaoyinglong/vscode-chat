@@ -202,6 +202,13 @@
           "default": "collapsed",
           "description": "Default display state for assistant thought process blocks."
         },
+        "vscodeChat.fontSize": {
+          "type": "number",
+          "default": 14,
+          "minimum": 10,
+          "maximum": 24,
+          "description": "Base font size in pixels for the chat UI."
+        },
         "vscodeChat.keepaliveAgents": {
           "type": "array",
           "items": {

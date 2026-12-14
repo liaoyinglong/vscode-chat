@@ -405,7 +405,7 @@ const styles = stylex.create({
     backgroundColor: 'transparent',
     color: 'var(--vscode-input-foreground, var(--vscode-foreground, #e4e4e7))',
     fontFamily: 'var(--vscode-font-family, system-ui, sans-serif)',
-    fontSize: 'var(--vscode-font-size, 13px)',
+    fontSize: 'var(--chat-font-size, 14px)',
     lineHeight: 1.5,
     minHeight: '40px',
     maxHeight: '180px',

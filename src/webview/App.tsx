@@ -41,7 +41,7 @@ const styles = stylex.create({
     width: '100%',
     boxSizing: 'border-box',
     fontFamily: 'var(--vscode-font-family, system-ui, sans-serif)',
-    fontSize: 'var(--vscode-font-size, 13px)',
+    fontSize: 'var(--chat-font-size, 14px)',
     color: 'var(--vscode-foreground, #e4e4e7)',
     backgroundColor: 'var(--vscode-editor-background, #18181b)',
   },
@@ -162,7 +162,7 @@ const styles = stylex.create({
     color: 'var(--vscode-foreground, #e4e4e7)',
   },
   heroSubtitle: {
-    fontSize: 'var(--vscode-font-size, 13px)',
+    fontSize: 'var(--chat-font-size, 14px)',
     color: 'var(--vscode-descriptionForeground, #71717a)',
   },
   loadingStage: {
@@ -173,7 +173,7 @@ const styles = stylex.create({
     alignItems: 'center',
     gap: '10px',
     color: 'var(--vscode-descriptionForeground, #71717a)',
-    fontSize: 'var(--vscode-font-size, 13px)',
+    fontSize: 'var(--chat-font-size, 14px)',
   },
   loadingSpinner: {
     width: '18px',
@@ -288,7 +288,10 @@ export function App() {
   );
 
   return (
-    <div {...stylex.props(styles.shell)}>
+    <div
+      {...stylex.props(styles.shell)}
+      style={{ '--chat-font-size': `${chatState.settings.fontSize}px` }}
+    >
       <header {...stylex.props(styles.header)}>
         <div {...stylex.props(styles.headerLeft)}>
           <span

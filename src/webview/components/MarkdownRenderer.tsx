@@ -9,7 +9,7 @@ const styles = stylex.create({
     display: 'flex',
     flexDirection: 'column',
     gap: '8px',
-    fontSize: 'var(--vscode-font-size, 13px)',
+    fontSize: 'var(--chat-font-size, 14px)',
     lineHeight: 1.55,
     wordBreak: 'break-word',
   },

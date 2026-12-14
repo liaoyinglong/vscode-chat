@@ -43,6 +43,7 @@ const [state, setState] = createStore<ChatRootState>({
     defaultEffort: '',
     toolCallsDefaultState: 'collapsed',
     thoughtDefaultState: 'collapsed',
+    fontSize: 14,
     keepaliveAgents: ['agy'],
     keepaliveIntervalSeconds: 150,
     keepaliveMaxDurationMinutes: 60,
