@@ -320,47 +320,130 @@ export interface SpawnDaemonOptions {
   timeoutMs?: number;
 }
 
+const START_LOCK_STALE_MS = 15_000;
+
+export function getDaemonStartLockPath(homeDir?: string): string {
+  return path.join(getDaemonHomeDir(homeDir), 'daemon.start.lock');
+}
+
+function tryAcquireStartLock(lockPath: string): boolean {
+  try {
+    const fd = fs.openSync(lockPath, 'wx', 0o600);
+    try {
+      fs.writeFileSync(
+        fd,
+        JSON.stringify({ pid: process.pid, startedAt: Date.now() }),
+        'utf8'
+      );
+    } finally {
+      fs.closeSync(fd);
+    }
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== 'EEXIST') {
+      throw err;
+    }
+    try {
+      const raw = fs.readFileSync(lockPath, 'utf8');
+      const parsed = JSON.parse(raw) as { pid?: number; startedAt?: number };
+      const isStaleAge =
+        typeof parsed.startedAt === 'number' && Date.now() - parsed.startedAt > START_LOCK_STALE_MS;
+      const isOwnerDead = typeof parsed.pid === 'number' && !isProcessAlive(parsed.pid);
+      if (isStaleAge || isOwnerDead) {
+        fs.unlinkSync(lockPath);
+      }
+    } catch {
+      // Lock may have been released concurrently or is unreadable; retry on next poll.
+      try {
+        const stat = fs.statSync(lockPath);
+        if (Date.now() - stat.mtimeMs > START_LOCK_STALE_MS) {
+          fs.unlinkSync(lockPath);
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return false;
+  }
+}
+
+function releaseStartLock(lockPath: string): void {
+  try {
+    const raw = fs.readFileSync(lockPath, 'utf8');
+    const parsed = JSON.parse(raw) as { pid?: number };
+    if (parsed.pid === process.pid) {
+      fs.unlinkSync(lockPath);
+    }
+  } catch {
+    // ignore already removed lock
+  }
+}
+
 export async function ensureDaemonRunning(
   options: SpawnDaemonOptions = {}
 ): Promise<DaemonStateFile> {
-  const existing = await getRunningDaemon(options.homeDir);
+  const homeDir = getDaemonHomeDir(options.homeDir);
+  const existing = await getRunningDaemon(homeDir);
   if (existing) {
     return existing.state;
   }
 
-  const cliEntryPath = options.cliEntryPath ?? getDaemonCliEntryPath();
-  const homeDir = getDaemonHomeDir(options.homeDir);
   fs.mkdirSync(homeDir, { recursive: true });
+  const lockPath = getDaemonStartLockPath(homeDir);
   const logPath = getDaemonLogPath(homeDir);
-  rotateDaemonLog(homeDir);
-  const logFd = fs.openSync(logPath, 'a');
-
-  const args = [cliEntryPath, 'daemon', 'start', '--foreground', '--home', homeDir];
-  if (options.host) {
-    args.push('--host', options.host);
-  }
-  if (typeof options.port === 'number' && options.port > 0) {
-    args.push('--port', String(options.port));
-  }
-
-  const child = spawn(process.execPath, args, {
-    detached: true,
-    stdio: ['ignore', logFd, logFd],
-    env: {
-      ...process.env,
-      DUNEAGENT_HOME: homeDir,
-    },
-  });
-  child.unref();
-  fs.closeSync(logFd);
-
   const deadline = Date.now() + (options.timeoutMs ?? 8000);
+
   while (Date.now() < deadline) {
-    const running = await getRunningDaemon(homeDir);
-    if (running) {
-      return running.state;
+    const runningBeforeLock = await getRunningDaemon(homeDir);
+    if (runningBeforeLock) {
+      return runningBeforeLock.state;
     }
-    await new Promise((r) => setTimeout(r, 120));
+
+    if (!tryAcquireStartLock(lockPath)) {
+      await new Promise((r) => setTimeout(r, 120));
+      continue;
+    }
+
+    try {
+      const runningAfterLock = await getRunningDaemon(homeDir);
+      if (runningAfterLock) {
+        return runningAfterLock.state;
+      }
+
+      const cliEntryPath = options.cliEntryPath ?? getDaemonCliEntryPath();
+      rotateDaemonLog(homeDir);
+      const logFd = fs.openSync(logPath, 'a');
+
+      const args = [cliEntryPath, 'daemon', 'start', '--foreground', '--home', homeDir];
+      if (options.host) {
+        args.push('--host', options.host);
+      }
+      if (typeof options.port === 'number' && options.port > 0) {
+        args.push('--port', String(options.port));
+      }
+
+      const child = spawn(process.execPath, args, {
+        detached: true,
+        stdio: ['ignore', logFd, logFd],
+        env: {
+          ...process.env,
+          DUNEAGENT_HOME: homeDir,
+        },
+      });
+      child.unref();
+      fs.closeSync(logFd);
+
+      while (Date.now() < deadline) {
+        const running = await getRunningDaemon(homeDir);
+        if (running) {
+          return running.state;
+        }
+        await new Promise((r) => setTimeout(r, 120));
+      }
+    } finally {
+      releaseStartLock(lockPath);
+    }
   }
 
   throw new Error(`Daemon failed to start within ${options.timeoutMs ?? 8000}ms (see ${logPath})`);
