@@ -11,6 +11,9 @@ const nodeBuiltins = new Set([
 ]);
 
 export default defineConfig({
+  define: {
+    'import.meta': '{}',
+  },
   build: {
     outDir: path.resolve(__dirname, 'dist'),
     emptyOutDir: false,
