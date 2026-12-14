@@ -191,6 +191,34 @@ const styles = stylex.create({
     borderColor: 'var(--vscode-focusBorder, #3b82f6)',
     borderStyle: 'dashed',
   },
+  dropOverlay: {
+    position: 'fixed',
+    inset: 0,
+    zIndex: 1000,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: '16px',
+    boxSizing: 'border-box',
+    pointerEvents: 'none',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-editor-background, #18181b) 72%, transparent)',
+    backdropFilter: 'blur(2px)',
+  },
+  dropOverlayBox: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '100%',
+    height: '100%',
+    borderRadius: '12px',
+    borderWidth: '1.5px',
+    borderStyle: 'dashed',
+    borderColor: 'var(--vscode-focusBorder, #3b82f6)',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-focusBorder, #3b82f6) 8%, transparent)',
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    fontSize: '13px',
+    fontWeight: 500,
+  },
   contextRow: {
     display: 'flex',
     flexWrap: 'wrap',
@@ -1128,14 +1156,20 @@ export function Composer(props: {
       }
     };
     let dragDepth = 0;
+    let isInternalDrag = false;
     const resetDrag = () => {
       dragDepth = 0;
+      isInternalDrag = false;
       setIsDragging(false);
     };
+    const onDocumentDragStart = () => {
+      isInternalDrag = true;
+    };
     const onWindowDragEnter = (e: DragEvent) => {
-      if (!isFileOrUriDrag(e.dataTransfer)) {
+      if (isInternalDrag && !isFileOrUriDrag(e.dataTransfer)) {
         return;
       }
+      isInternalDrag = false;
       e.preventDefault();
       if (e.dataTransfer) {
         e.dataTransfer.dropEffect = 'copy';
@@ -1144,43 +1178,52 @@ export function Composer(props: {
       setIsDragging(true);
     };
     const onWindowDragOver = (e: DragEvent) => {
-      if (!isFileOrUriDrag(e.dataTransfer)) {
+      if (isInternalDrag && !isFileOrUriDrag(e.dataTransfer)) {
         return;
       }
+      isInternalDrag = false;
       e.preventDefault();
       if (e.dataTransfer) {
         e.dataTransfer.dropEffect = 'copy';
       }
       setIsDragging(true);
     };
-    const onWindowDragLeave = (e: DragEvent) => {
-      if (dragDepth === 0) {
+    const onWindowDragLeave = () => {
+      if (isInternalDrag || dragDepth === 0) {
         return;
       }
       dragDepth = Math.max(0, dragDepth - 1);
-      if (dragDepth === 0 || e.relatedTarget === null) {
+      if (dragDepth === 0) {
         resetDrag();
       }
     };
     const onWindowDrop = (e: DragEvent) => {
+      const wasInternal = isInternalDrag;
       resetDrag();
+      if (wasInternal) {
+        return;
+      }
       handleFileDrop(e);
     };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
-    window.addEventListener('dragenter', onWindowDragEnter);
-    window.addEventListener('dragover', onWindowDragOver);
-    window.addEventListener('dragleave', onWindowDragLeave);
-    window.addEventListener('drop', onWindowDrop);
-    window.addEventListener('dragend', resetDrag);
+    document.addEventListener('dragstart', onDocumentDragStart, true);
+    window.addEventListener('dragenter', onWindowDragEnter, true);
+    window.addEventListener('dragover', onWindowDragOver, true);
+    window.addEventListener('dragleave', onWindowDragLeave, true);
+    window.addEventListener('drop', onWindowDrop, true);
+    window.addEventListener('dragend', resetDrag, true);
+    window.addEventListener('pointerdown', resetDrag, true);
     onCleanup(() => {
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('dragenter', onWindowDragEnter);
-      window.removeEventListener('dragover', onWindowDragOver);
-      window.removeEventListener('dragleave', onWindowDragLeave);
-      window.removeEventListener('drop', onWindowDrop);
-      window.removeEventListener('dragend', resetDrag);
+      document.removeEventListener('dragstart', onDocumentDragStart, true);
+      window.removeEventListener('dragenter', onWindowDragEnter, true);
+      window.removeEventListener('dragover', onWindowDragOver, true);
+      window.removeEventListener('dragleave', onWindowDragLeave, true);
+      window.removeEventListener('drop', onWindowDrop, true);
+      window.removeEventListener('dragend', resetDrag, true);
+      window.removeEventListener('pointerdown', resetDrag, true);
     });
   });
 
@@ -1489,10 +1532,11 @@ export function Composer(props: {
 
     if (imageFiles.length === 0) {
       const hasNonImageFiles = droppedFiles.some((f) => !f.type.startsWith('image/'));
+      const types = Array.from(dt?.types ?? []).join(', ') || 'empty';
       setPasteError(
         hasNonImageFiles
           ? '无法获取 Finder 拖入的非图片文件路径（受 VS Code Webview 沙箱限制）。请从 VS Code 资源管理器按住 Shift 拖入，或使用 @ 引用文件。'
-          : '未从拖入内容中解析到文件路径。'
+          : `未从拖入内容中解析到文件路径（types: ${types}）。`
       );
     }
   };
@@ -1671,6 +1715,11 @@ export function Composer(props: {
 
   return (
     <div {...stylex.props(styles.wrapper, props.isHero && styles.wrapperHero)}>
+      <Show when={isDragging()}>
+        <div {...stylex.props(styles.dropOverlay)} aria-hidden="true">
+          <div {...stylex.props(styles.dropOverlayBox)}>松开以添加到输入框</div>
+        </div>
+      </Show>
       <div {...stylex.props(styles.container)}>
         <Show when={showSlashPopup()}>
           <div ref={slashPopupRef} {...stylex.props(styles.slashPopup)} role="listbox">
