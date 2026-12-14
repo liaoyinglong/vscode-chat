@@ -3,6 +3,7 @@ import {
   extractRawOutputText,
   formatToolCallTitle,
   isCurrentWorkspaceCwd,
+  parseStructuredAgyFastData,
   resolveToolFilePath,
 } from '../src/webview/utils/toolCallFormat.ts';
 
@@ -59,5 +60,53 @@ describe('workspace path helpers', () => {
     expect(resolveToolFilePath('src/a.ts', '/repo')).toBe('/repo/src/a.ts');
     expect(resolveToolFilePath('/abs/a.ts', '/repo')).toBe('/abs/a.ts');
     expect(resolveToolFilePath('C:\\repo\\a.ts', '/repo')).toBe('C:\\repo\\a.ts');
+  });
+});
+
+describe('parseStructuredAgyFastData', () => {
+  it('parses batch_search queries paired with output sections', () => {
+    const parsed = parseStructuredAgyFastData({
+      toolCallId: 'tc-search',
+      title: 'mcp_agy-fast_fast_batch_search',
+      rawInput: {
+        cwd: '/repo',
+        toolSummary: 'Search tests',
+        queries: [{ type: 'text', pattern: 'vitest', path: 'packages' }],
+      },
+      rawOutput: '## Query 1 [text] vitest\npackages/a.test.ts',
+    });
+    expect(parsed?.kind).toBe('batch_search');
+    expect(parsed?.cwd).toBe('/repo');
+    expect(parsed?.searchQueries).toHaveLength(1);
+    expect(parsed?.searchQueries?.[0].pattern).toBe('vitest');
+    expect(parsed?.searchQueries?.[0].output).toContain('packages/a.test.ts');
+  });
+
+  it('parses apply_edits create, overwrite, and hunk entries', () => {
+    const parsed = parseStructuredAgyFastData({
+      toolCallId: 'tc-edit',
+      title: 'mcp_agy-fast_fast_apply_edits',
+      rawInput: {
+        edits: [
+          { path: 'a.ts', create: 'export const a = 1;' },
+          { path: 'b.ts', create: 'export const b = 2;', overwrite: true },
+          { path: 'c.ts', hunks: [{ target: 'old', replacement: 'new', startLine: 1, endLine: 2 }] },
+        ],
+      },
+    });
+    expect(parsed?.kind).toBe('apply_edits');
+    expect(parsed?.edits?.map((e) => e.mode)).toEqual(['create', 'overwrite', 'hunks']);
+    expect(parsed?.edits?.[2].hunks).toEqual([
+      { target: 'old', replacement: 'new', startLine: 1, endLine: 2 },
+    ]);
+  });
+
+  it('returns null for non agy-fast tool calls', () => {
+    expect(
+      parseStructuredAgyFastData({
+        toolCallId: 'tc-plain',
+        title: 'run_command',
+      })
+    ).toBeNull();
   });
 });

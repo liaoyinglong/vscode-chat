@@ -71,4 +71,32 @@ describe('KeepaliveManager', () => {
     mgr.syncOpenSessions([]);
     expect(mgr.dueSessions(120_000)).toEqual([]);
   });
+
+  it('caps session after maxCount, notifies once, retries on failure, and reacts to updateConfig', () => {
+    const mgr = new KeepaliveManager({
+      enabledAgents: ['agy'],
+      intervalSeconds: 180,
+      maxDurationMinutes: 5, // floor(300 / 180) = 1
+    });
+
+    mgr.recordUserPrompt('agy', 's1', 'Demo', 0);
+    mgr.recordTurnFinished('agy', 's1', 0);
+
+    expect(mgr.markPingStarted('agy', 's1', 180_000)).toContain('reply ok (1/1');
+    mgr.markPingFailed('agy', 's1', 'network', 180_000);
+    expect(mgr.getSessionStatus('agy', 's1')?.lastError).toBe('network');
+    expect(mgr.getSessionStatus('agy', 's1')?.nextPingAt).toBe(240_000);
+
+    expect(mgr.markPingStarted('agy', 's1', 240_000)).toContain('reply ok (1/1');
+    mgr.markPingSent('agy', 's1', 240_000);
+    mgr.recordTurnFinished('agy', 's1', 240_000);
+    expect(mgr.getSessionStatus('agy', 's1')?.capped).toBe(true);
+    expect(mgr.consumeNewlyCapped()).toHaveLength(1);
+    expect(mgr.consumeNewlyCapped()).toHaveLength(0);
+
+    // Expanding maxDurationMinutes un-caps the session.
+    mgr.updateConfig({ enabledAgents: ['agy'], intervalSeconds: 180, maxDurationMinutes: 30 }, 250_000);
+    expect(mgr.getSessionStatus('agy', 's1')?.capped).toBe(false);
+    expect(mgr.getSessionStatus('agy', 's1')?.nextPingAt).toBe(420_000);
+  });
 });

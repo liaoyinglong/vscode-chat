@@ -5,11 +5,13 @@ Current baseline uses **Vitest** (`vitest run`) to cover pure helpers, storage, 
 ## Done (Unit / Integration)
 
 - `packages/shared` (13 tests): `detectCacheDrop`, `normalizeFileUriPath`, `parseFileReference`
-- `packages/daemon` (31 tests): `sqliteStore`, `sessionStore`, `config`, `skillScanner`, `keepalive`, `workspaceRuntime`, `server`, `acpClient`, `piBackend`
-- `apps/vscode` webview (18 tests): `slashTrigger`, `inlineImages`, `toolCallFormat`, `chatStore`
+- `packages/daemon` (38 tests): `sqliteStore`, `sessionStore`, `config`, `skillScanner`, `keepalive`, `workspaceRuntime`, `server`, `acpClient`, `piBackend`, `usageService`, `lifecycle`
+- `apps/vscode` extension (5 tests): `workspaceContext`, `daemonClient`
+- `apps/vscode` webview (21 tests): `slashTrigger`, `inlineImages`, `toolCallFormat`, `chatStore`
 
 ## Remaining Unit / Integration
 
+- `apps/vscode` extension: `diffProvider.ts`, `reviewComments.ts` (mocked `vscode` API)
 - `apps/vscode` components: `Composer.tsx`, `ChatTimeline.tsx`, `ToolCallDetailModal.tsx` (requires DOM / component test harness)
 
 ## Deferred: E2E Smoke Tests
