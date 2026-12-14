@@ -762,6 +762,11 @@ export function activate(context: vscode.ExtensionContext): void {
                 action: 'vscode' as const,
               },
               {
+                label: '$(graph) Open Dashboard',
+                description: '在浏览器中打开本地 duneagent dashboard（用量、会话与 Keep-Alive）',
+                action: 'dashboard' as const,
+              },
+              {
                 label: '$(refresh) Restart Daemon',
                 description: '重启本地 duneagent daemon 并重新连接当前会话',
                 action: 'restartDaemon' as const,
@@ -773,6 +778,8 @@ export function activate(context: vscode.ExtensionContext): void {
             void vscode.commands.executeCommand('vscodeChat.openDaemonConfig');
           } else if (picked?.action === 'vscode') {
             void vscode.commands.executeCommand('workbench.action.openSettings', 'vscodeChat.');
+          } else if (picked?.action === 'dashboard') {
+            void vscode.commands.executeCommand('vscodeChat.openDashboard');
           } else if (picked?.action === 'restartDaemon') {
             void vscode.commands.executeCommand('vscodeChat.restartDaemon');
           }
@@ -1163,6 +1170,24 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(configPath));
       await vscode.window.showTextDocument(doc);
+    }),
+    vscode.commands.registerCommand('vscodeChat.openDashboard', async () => {
+      try {
+        if (!daemon.daemonState) {
+          await daemon.connect();
+        }
+        const state = daemon.daemonState;
+        if (!state) {
+          void vscode.window.showErrorMessage('Dune: Daemon is not running.');
+          return;
+        }
+        const url = `http://${state.host}:${state.port}/dashboard`;
+        await vscode.env.openExternal(vscode.Uri.parse(url));
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        output.appendLine(`[daemon] open dashboard failed: ${message}`);
+        void vscode.window.showErrorMessage(`Dune: Failed to open dashboard — ${message}`);
+      }
     }),
     vscode.commands.registerCommand('vscodeChat.restartDaemon', async () => {
       try {
