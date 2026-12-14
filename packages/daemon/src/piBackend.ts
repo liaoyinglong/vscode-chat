@@ -4,14 +4,15 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 import { BehaviorSubject, Subject } from 'rxjs';
-import type {
-  AcpConnectionState,
-  AcpToolCallPayload,
-  ContextUsageState,
-  ModelOptionItem,
-  PersistedTurn,
-  SessionConfigState,
-  SlashCommandItem,
+import {
+  detectCacheDrop,
+  type AcpConnectionState,
+  type AcpToolCallPayload,
+  type ContextUsageState,
+  type ModelOptionItem,
+  type PersistedTurn,
+  type SessionConfigState,
+  type SlashCommandItem,
 } from '@vscode-chat/shared/protocol';
 import type { AgentBackend, AgentEvent, AgentSessionSummary } from './agentBackend.js';
 
@@ -701,6 +702,11 @@ export class PiBackend implements AgentBackend {
       turnCacheRead !== null && turnPromptTokens > 0
         ? Math.min(100, Math.round((turnCacheRead / turnPromptTokens) * 100))
         : (prev?.lastCacheHitPercent ?? null);
+    const lastCacheDrop = detectCacheDrop({
+      prevHitPercent: prev?.lastCacheHitPercent,
+      turnInputTokens: turnIn,
+      turnCacheReadTokens: turnCacheRead,
+    });
     const totalPromptTokens = metrics.totalIn + metrics.totalCacheRead;
     const avgCacheHitPercent =
       hasCacheData && totalPromptTokens > 0
@@ -724,6 +730,7 @@ export class PiBackend implements AgentBackend {
       lastCacheReadTokens: turnCacheRead ?? prev?.lastCacheReadTokens ?? null,
       lastCacheHitPercent,
       avgCacheHitPercent,
+      lastCacheDrop,
       tokensPerSecond,
       lastTurnDurationMs: durationMs ?? prev?.lastTurnDurationMs ?? null,
     };

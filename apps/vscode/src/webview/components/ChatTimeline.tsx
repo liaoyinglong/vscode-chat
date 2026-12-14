@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
-import type { SectionDisplayMode } from '@vscode-chat/shared/protocol';
+import type { CacheDropInfo, SectionDisplayMode } from '@vscode-chat/shared/protocol';
 import type { ChatTurn } from '../types';
 import { ChangedFilesBar } from './ChangedFilesBar';
 import { ArrowDownIcon, CheckIcon, CopyIcon, EditIcon, QuoteIcon, RefreshIcon } from './Icons';
@@ -312,6 +312,35 @@ const styles = stylex.create({
   keepaliveMeta: {
     opacity: 0.78,
   },
+  cacheDropPill: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '6px',
+    height: '22px',
+    padding: '0 10px',
+    borderRadius: '999px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    fontSize: '11px',
+    fontVariantNumeric: 'tabular-nums',
+    whiteSpace: 'nowrap',
+  },
+  cacheDropWarn: {
+    borderColor: 'color-mix(in srgb, var(--vscode-editorWarning-foreground, #f59e0b) 42%, transparent)',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-editorWarning-foreground, #f59e0b) 10%, transparent)',
+    color: 'var(--vscode-editorWarning-foreground, #f59e0b)',
+  },
+  cacheDropDanger: {
+    borderColor: 'color-mix(in srgb, var(--vscode-errorForeground, #ef4444) 42%, transparent)',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-errorForeground, #ef4444) 10%, transparent)',
+    color: 'var(--vscode-errorForeground, #ef4444)',
+  },
+  cacheDropDotWarn: {
+    backgroundColor: 'var(--vscode-editorWarning-foreground, #f59e0b)',
+  },
+  cacheDropDotDanger: {
+    backgroundColor: 'var(--vscode-errorForeground, #ef4444)',
+  },
   keepaliveList: {
     display: 'flex',
     flexDirection: 'column',
@@ -447,6 +476,53 @@ function formatPingDuration(ms: number | null): string {
     return '';
   }
   return `${(ms / 1000).toFixed(1)}s`;
+}
+
+function formatCacheDropTokens(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) {
+    return '0';
+  }
+  if (value >= 1_000_000) {
+    const m = value / 1_000_000;
+    return Number.isInteger(m) ? `${m}M` : `${m.toFixed(1)}M`;
+  }
+  if (value >= 1_000) {
+    const k = value / 1_000;
+    return k >= 100 ? `${Math.round(k)}k` : `${k.toFixed(1)}k`;
+  }
+  return String(Math.round(value));
+}
+
+function CacheDropDivider(props: { info: CacheDropInfo }) {
+  const isDanger = () => props.info.severity === 'danger';
+  return (
+    <div {...stylex.props(styles.keepaliveGroup)} data-cache-drop-divider={props.info.severity}>
+      <div {...stylex.props(styles.keepaliveDividerRow)}>
+        <span {...stylex.props(styles.keepaliveLine)} />
+        <span
+          {...stylex.props(
+            styles.cacheDropPill,
+            isDanger() ? styles.cacheDropDanger : styles.cacheDropWarn
+          )}
+          title={`Prompt cache dropped from ${props.info.prevHitPercent}% to ${props.info.hitPercent}% (${formatCacheDropTokens(props.info.missedTokens)} uncached / ${formatCacheDropTokens(props.info.promptTokens)} prompt)`}
+        >
+          <span
+            {...stylex.props(
+              styles.keepaliveDot,
+              isDanger() ? styles.cacheDropDotDanger : styles.cacheDropDotWarn
+            )}
+          />
+          <span>
+            Cache drop {props.info.prevHitPercent}% → {props.info.hitPercent}%
+          </span>
+          <span {...stylex.props(styles.keepaliveMeta)}>
+            {formatCacheDropTokens(props.info.missedTokens)} uncached
+          </span>
+        </span>
+        <span {...stylex.props(styles.keepaliveLine)} />
+      </div>
+    </div>
+  );
 }
 
 function KeepaliveGroupView(props: {
@@ -993,24 +1069,29 @@ export function ChatTimeline(props: {
                     <Show
                       when={turn.role === 'user'}
                       fallback={
-                        <AssistantTurnView
-                          turn={turn}
-                          toolCallsDefaultState={props.toolCallsDefaultState}
-                          thoughtDefaultState={props.thoughtDefaultState}
-                          canRetry={!props.isStreaming && Boolean(findPrecedingUserText(idx()))}
-                          onRetry={() => {
-                            const prevText = findPrecedingUserText(idx());
-                            if (prevText) {
-                              props.onRetryPrompt(prevText);
-                            }
-                          }}
-                          onUserExpand={() => {
-                            pinnedToBottom = false;
-                          }}
-                          onOpenToolDetails={(toolIndex) => {
-                            setToolDetailState({ turnId: turn.id, index: toolIndex });
-                          }}
-                        />
+                        <>
+                          <AssistantTurnView
+                            turn={turn}
+                            toolCallsDefaultState={props.toolCallsDefaultState}
+                            thoughtDefaultState={props.thoughtDefaultState}
+                            canRetry={!props.isStreaming && Boolean(findPrecedingUserText(idx()))}
+                            onRetry={() => {
+                              const prevText = findPrecedingUserText(idx());
+                              if (prevText) {
+                                props.onRetryPrompt(prevText);
+                              }
+                            }}
+                            onUserExpand={() => {
+                              pinnedToBottom = false;
+                            }}
+                            onOpenToolDetails={(toolIndex) => {
+                              setToolDetailState({ turnId: turn.id, index: toolIndex });
+                            }}
+                          />
+                          <Show when={turn.cacheDrop}>
+                            {(info) => <CacheDropDivider info={info()} />}
+                          </Show>
+                        </>
                       }
                     >
                       <div {...stylex.props(styles.userRow)} data-turn-role="user">

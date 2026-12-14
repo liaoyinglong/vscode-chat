@@ -104,6 +104,45 @@ export interface SessionConfigState {
   availableEfforts?: ModelOptionItem[];
 }
 
+export interface CacheDropInfo {
+  prevHitPercent: number;
+  hitPercent: number;
+  missedTokens: number;
+  promptTokens: number;
+  severity: 'warn' | 'danger';
+}
+
+export const CACHE_DROP_MIN_PROMPT_TOKENS = 20_000;
+export const CACHE_DROP_WARN_DELTA = 25;
+export const CACHE_DROP_DANGER_DELTA = 50;
+
+export function detectCacheDrop(params: {
+  prevHitPercent: number | null | undefined;
+  turnInputTokens: number;
+  turnCacheReadTokens: number | null;
+}): CacheDropInfo | null {
+  const { prevHitPercent, turnInputTokens, turnCacheReadTokens } = params;
+  if (prevHitPercent === null || prevHitPercent === undefined || turnCacheReadTokens === null) {
+    return null;
+  }
+  const promptTokens = turnInputTokens + turnCacheReadTokens;
+  if (promptTokens <= CACHE_DROP_MIN_PROMPT_TOKENS) {
+    return null;
+  }
+  const hitPercent = Math.min(100, Math.round((turnCacheReadTokens / promptTokens) * 100));
+  const drop = prevHitPercent - hitPercent;
+  if (drop < CACHE_DROP_WARN_DELTA) {
+    return null;
+  }
+  return {
+    prevHitPercent,
+    hitPercent,
+    missedTokens: turnInputTokens,
+    promptTokens,
+    severity: drop >= CACHE_DROP_DANGER_DELTA ? 'danger' : 'warn',
+  };
+}
+
 export interface ContextUsageState {
   usedTokens: number;
   contextWindow: number;
@@ -113,6 +152,7 @@ export interface ContextUsageState {
   lastCacheReadTokens?: number | null;
   lastCacheHitPercent?: number | null;
   avgCacheHitPercent?: number | null;
+  lastCacheDrop?: CacheDropInfo | null;
   tokensPerSecond?: number | null;
   lastTurnDurationMs?: number | null;
   costUsd?: number;

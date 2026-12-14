@@ -318,10 +318,23 @@ export function TelemetryBar(props: {
     props.contextUsage?.lastCacheReadTokens ?? props.contextUsage?.cacheReadTokens ?? null;
   const lastCachePct = () => props.contextUsage?.lastCacheHitPercent ?? null;
   const avgCachePct = () => props.contextUsage?.avgCacheHitPercent ?? null;
+  const lastCacheDrop = () => props.contextUsage?.lastCacheDrop ?? null;
   const tokensPerSec = () => props.contextUsage?.tokensPerSecond ?? null;
+
+  const cacheDropStyle = () => {
+    const drop = lastCacheDrop();
+    if (!drop) return styles.value;
+    return drop.severity === 'danger' ? styles.valueDanger : styles.valueWarn;
+  };
 
   const cacheTitle = () => {
     const parts: string[] = [];
+    const drop = lastCacheDrop();
+    if (drop) {
+      parts.push(
+        `Cache drop: ${drop.prevHitPercent}% → ${drop.hitPercent}% (${formatCompactTokens(drop.missedTokens)} uncached / ${formatCompactTokens(drop.promptTokens)} prompt)`
+      );
+    }
     const lastPct = lastCachePct();
     const lastTok = lastCacheTokens();
     const totalTok = cacheTokens();
@@ -398,10 +411,16 @@ export function TelemetryBar(props: {
           </span>
 
           <Show when={lastCachePct() !== null || lastCacheTokens() !== null}>
-            <span {...stylex.props(styles.metric)} title={cacheTitle()}>
-              <span {...stylex.props(styles.label)}>⚡</span>
+            <span
+              {...stylex.props(styles.metric)}
+              title={cacheTitle()}
+              data-cache-drop={lastCacheDrop()?.severity ?? undefined}
+            >
+              <span {...stylex.props(lastCacheDrop() ? cacheDropStyle() : styles.label)}>
+                {lastCacheDrop() ? '⚠ ⚡' : '⚡'}
+              </span>
               <Show when={lastCachePct() !== null}>
-                <span {...stylex.props(styles.value)}>{lastCachePct()}%</span>
+                <span {...stylex.props(cacheDropStyle())}>{lastCachePct()}%</span>
               </Show>
               <Show when={lastCacheTokens() !== null}>
                 <span {...stylex.props(styles.meta)}>

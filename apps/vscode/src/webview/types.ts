@@ -2,6 +2,7 @@ import type {
   AcpConnectionState,
   AgentDescriptor,
   AgentId,
+  CacheDropInfo,
   ChatUiSettings,
   ContextUsageState,
   ImageAttachment,
@@ -43,6 +44,7 @@ export interface ChatTurn {
   isStreaming?: boolean;
   stopReason?: string;
   error?: string;
+  cacheDrop?: CacheDropInfo;
   createdAt: number;
   completedAt?: number;
 }

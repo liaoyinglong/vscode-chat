@@ -10,16 +10,17 @@ import {
   type SessionUpdate,
 } from '@agentclientprotocol/sdk';
 import { BehaviorSubject, Subject } from 'rxjs';
-import type {
-  AcpConnectionState,
-  AcpToolCallPayload,
-  AgentId,
-  ContextUsageState,
-  ExtensionToWebviewMessage,
-  ModelOptionItem,
-  PersistedTurn,
-  SessionConfigState,
-  SlashCommandItem,
+import {
+  detectCacheDrop,
+  type AcpConnectionState,
+  type AcpToolCallPayload,
+  type AgentId,
+  type ContextUsageState,
+  type ExtensionToWebviewMessage,
+  type ModelOptionItem,
+  type PersistedTurn,
+  type SessionConfigState,
+  type SlashCommandItem,
 } from '@vscode-chat/shared/protocol';
 
 export type AcpEvent = Extract<
@@ -569,6 +570,7 @@ export class AgyAcpClient {
           lastCacheReadTokens: prev?.lastCacheReadTokens ?? null,
           lastCacheHitPercent: prev?.lastCacheHitPercent ?? null,
           avgCacheHitPercent: prev?.avgCacheHitPercent ?? null,
+          lastCacheDrop: prev?.lastCacheDrop ?? null,
           tokensPerSecond: prev?.tokensPerSecond ?? null,
           lastTurnDurationMs: prev?.lastTurnDurationMs ?? null,
           costUsd: update.cost?.amount ?? prev?.costUsd,
@@ -753,6 +755,11 @@ export class AgyAcpClient {
       turnCacheRead !== null && turnPromptTokens > 0
         ? Math.min(100, Math.round((turnCacheRead / turnPromptTokens) * 100))
         : (prev?.lastCacheHitPercent ?? null);
+    const lastCacheDrop = detectCacheDrop({
+      prevHitPercent: prev?.lastCacheHitPercent,
+      turnInputTokens: turnIn,
+      turnCacheReadTokens: turnCacheRead,
+    });
 
     const totalPromptTokens = metrics.totalIn + metrics.totalCacheRead;
     const avgCacheHitPercent =
@@ -777,6 +784,7 @@ export class AgyAcpClient {
       lastCacheReadTokens: turnCacheRead ?? prev?.lastCacheReadTokens ?? null,
       lastCacheHitPercent,
       avgCacheHitPercent,
+      lastCacheDrop,
       tokensPerSecond,
       lastTurnDurationMs: durationMs ?? prev?.lastTurnDurationMs ?? null,
       costUsd: prev?.costUsd,

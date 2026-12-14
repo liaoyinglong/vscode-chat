@@ -1,25 +1,25 @@
 ### What we're doing
 
-将仓库重构为 pnpm monorepo，把 ACP/Pi 连接、会话状态、实时事件广播与保活逻辑抽离到零 `vscode` 依赖的独立 Daemon CLI（本地 HTTP + WebSocket），并将现有 VSCode Extension 改为按需自动拉起并连接该 Daemon。这样多个 VSCode 窗口和后续的 Desktop App 可以共用同一套后台会话与实时对话流，不再重复拉起 agent 进程。
+当会话中某一轮出现较大缓存丢失（本轮 prompt token `> 20k`，且相比上一轮有明显命中率骤降）时，在底部 `TelemetryBar` 的缓存指标上复用现有 warning/danger 配色并加警示图标，同时在对话时间线中插入一条类似保活分割线的紧凑提示。状态仅保存在内存中：底部样式会在下一轮命中率更新后自动恢复，时间线提示挂在对应回复上方便回溯。
 
 ### Steps
 
-1. [x] 搭建 pnpm monorepo 结构（`packages/shared`、`packages/daemon`、`apps/vscode`），迁移现有共享类型与 VSCode Extension/Webview 代码并保证 `pnpm typecheck && pnpm build` 通过。
-2. [x] 将零 `vscode` 依赖的后端模块（`agentBackend`、`acpClient`、`piBackend`、`sessionStore`、`keepalive`、`skillScanner`、`usageService`）迁入 `packages/daemon`，实现独立配置文件（`~/.vscode-chat/config.json`）与按 workspace 管理的 runtime。
-3. [x] 实现 Daemon 的本地 HTTP + WebSocket 服务与 `sessionId` 订阅表，支持多客户端共享会话列表、实时同步同一会话的流式事件，并将 `KeepaliveManager` 改为仅对活跃订阅数 > 0 的会话保活。
-4. [x] 实现 Daemon CLI（`start` / `stop` / `status`）及运行时状态文件（`~/.vscode-chat/daemon.json`，记录 PID、端口与本地 token），支持后台常驻、防重复启动与残留状态清理。
-5. [x] 在 `apps/vscode` 中实现 `DaemonClient`（健康探测、按需自动拉起 Daemon、自动重连与订阅同步），将 `extension.ts` 从直连 backend 切换为走 Daemon，同时保留 VSCode 专属能力（Webview 宿主、Diff、批注、工作区上下文与纯 UI 设置）。
-6. [x] 跑通全量类型检查、构建与端到端验证（CLI 启停、插件自动拉起、多窗口同步、断连停保活），并更新 `README.md`。
+1. [x] 在 `packages/shared/src/protocol.ts` 定义 `CacheDropInfo`（`prevHitPercent`、`hitPercent`、`missedTokens`、`promptTokens`、`severity: 'warn' | 'danger'`）及共享判定函数 `detectCacheDrop`，并在 `ContextUsageState` 中新增可选字段 `lastCacheDrop?: CacheDropInfo | null`。
+2. [x] 在 `packages/daemon/src/acpClient.ts` 和 `packages/daemon/src/piBackend.ts` 的用量更新处调用 `detectCacheDrop`（要求上一轮已有缓存基准、本轮 `turnCacheRead !== null` 且 `turnIn + turnCacheRead > 20_000`；骤降 `>= 25` 个百分点为 `warn`，骤降 `>= 50` 个百分点为 `danger`），将结果写入 `lastCacheDrop` 并随 `acp/usageUpdate` 广播。
+3. [x] 在 `apps/vscode/src/webview/types.ts` 的 `ChatTurn` 中新增可选字段 `cacheDrop?: CacheDropInfo`，并在 `apps/vscode/src/webview/state/chatStore.ts` 处理 `acp/usageUpdate` 时，若存在 `lastCacheDrop` 则挂到当前会话最新一条 assistant turn 上（仅内存）。
+4. [x] 在 `apps/vscode/src/webview/components/TelemetryBar.tsx` 根据 `lastCacheDrop?.severity` 复用 `valueWarn` / `valueDanger` 配色，并在 `⚡` 缓存指标处显示警示图标，tooltip 中补充上一轮与本轮命中率及未缓存 token 数。
+5. [x] 在 `apps/vscode/src/webview/components/ChatTimeline.tsx` 复用 `KeepaliveGroupView` 的分割线视觉风格，在带有 `cacheDrop` 的回复后渲染一条紧凑的缓存丢失提示分割线（含前后命中率变化与未缓存量）。
+6. [x] 运行 `pnpm run typecheck && pnpm run build`，确认 shared、daemon、vscode 三端编译通过。
 
 ### What we're NOT doing
 
-- 暂不开发 Desktop App，也不在本次将 Webview 拆成独立前端 UI 包
-- Daemon CLI 不提供终端交互式聊天或会话管理子命令，只做 `start` / `stop` / `status` 守护进程管理
-- 不支持远程访问、局域网暴露或多用户鉴权（仅绑定 `127.0.0.1` 本地回环 + 本地 token）
-- 不改动现有 Webview UI 交互或重做 Diff/批注功能
+- 不引入 SQLite 或本地持久化（刷新/重载后不保留历史 `cacheDrop` 提示）
+- 不做可配置的阈值设置项或手动忽略/关闭按钮
+- 不修改现有保活（keepalive）触发策略或自动发起补偿请求
+- 不改动 `TelemetryBar` 的两行布局结构或新增独立弹窗/Toast
 
 ### How we'll know it works
 
-1. 手动执行 Daemon CLI 的 `start` / `status` / `stop` 可正常拉起、查询并干净停止常驻进程；停止后直接打开 VSCode Extension，插件能自动拉起 Daemon 并正常对话。
-2. 打开两个 VSCode 窗口（或 Sidebar + Tab）连到同一个 Daemon 并打开同一会话，在一端发送消息时另一端实时同步流式输出与工具调用，会话列表保持一致。
-3. 会话处于打开状态时按配置触发保活；关闭所有订阅该会话的面板/窗口后，Daemon 侧活跃订阅归 0 并停止继续向该会话发送保活 ping。
+1. 模拟或触发一次 `prompt > 20k` 且命中率较上一轮骤降 `>= 25%`（及 `>= 50%`）的回复后，底部 `⚡` 指标变为 warning（或 danger）色并显示警示图标，时间线中对应回复后出现缓存丢失分割线。
+2. 紧接着再进行一轮缓存命中率正常的回复，底部 `⚡` 指标自动恢复默认样式，但上一轮时间线里的提示分割线仍在原位。
+3. 首轮 cold start、无缓存字段的响应，以及 `prompt <= 20k` 的短对话，均不会触发任何警告样式或分割线。

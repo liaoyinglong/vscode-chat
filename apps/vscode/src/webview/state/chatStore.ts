@@ -299,6 +299,18 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
         case 'acp/usageUpdate': {
           if (draft.activeSessionId === message.payload.sessionId) {
             draft.contextUsage = message.payload.usage;
+            const drop = message.payload.usage.lastCacheDrop;
+            if (drop) {
+              const session = draft.sessions[message.payload.sessionId];
+              if (session) {
+                for (let i = session.turns.length - 1; i >= 0; i -= 1) {
+                  if (session.turns[i].role === 'assistant') {
+                    session.turns[i].cacheDrop = drop;
+                    break;
+                  }
+                }
+              }
+            }
           }
           break;
         }
