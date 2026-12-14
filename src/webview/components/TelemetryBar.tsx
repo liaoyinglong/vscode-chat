@@ -6,21 +6,39 @@ import type {
   UsageQuotaState,
 } from '../../shared/protocol';
 
+const RING_SIZE = 12;
+const RING_STROKE = 2;
+const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
 const styles = stylex.create({
   root: {
     display: 'flex',
-    flexWrap: 'nowrap',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: '4px 8px',
-    padding: '4px 4px 0 4px',
+    flexDirection: 'column',
+    gap: '4px',
+    padding: '6px 4px 0 4px',
     fontSize: '11px',
-    lineHeight: 1.4,
+    lineHeight: 1.35,
     color: 'var(--vscode-descriptionForeground, #71717a)',
     fontVariantNumeric: 'tabular-nums',
     userSelect: 'none',
   },
-  group: {
+  row: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '6px 10px',
+    minWidth: 0,
+  },
+  rowPrimary: {
+    justifyContent: 'flex-start',
+    flexWrap: 'wrap',
+    gap: '4px 14px',
+  },
+  rowSecondary: {
+    flexWrap: 'nowrap',
+  },
+  metricsGroup: {
     display: 'flex',
     flex: 1,
     flexWrap: 'wrap',
@@ -31,61 +49,115 @@ const styles = stylex.create({
   metric: {
     display: 'inline-flex',
     alignItems: 'center',
-    gap: '5px',
+    gap: '4px',
     whiteSpace: 'nowrap',
   },
-  divider: {
-    opacity: 0.45,
-  },
-  miniTrack: {
-    width: '22px',
-    height: '3px',
-    borderRadius: '999px',
-    backgroundColor: 'var(--vscode-panel-border, rgba(128, 128, 128, 0.24))',
-    overflow: 'hidden',
-    display: 'inline-block',
-  },
-  miniFill: {
-    height: '100%',
-    borderRadius: '999px',
-    transition: 'width 200ms ease',
-  },
-  fillNormal: {
-    backgroundColor: 'var(--vscode-textLink-foreground, #3b82f6)',
-  },
-  fillWarn: {
-    backgroundColor: 'var(--vscode-editorWarning-foreground, #f59e0b)',
-  },
-  fillDanger: {
-    backgroundColor: 'var(--vscode-errorForeground, #ef4444)',
-  },
-  quotaTime: {
-    opacity: 0.78,
-  },
-  keepaliveBtn: {
+  tokenPair: {
     display: 'inline-flex',
     alignItems: 'center',
-    gap: '4px',
-    padding: '0 4px',
-    margin: '0 -4px',
-    borderRadius: '4px',
+    gap: '6px',
     whiteSpace: 'nowrap',
-    cursor: 'pointer',
-    color: {
-      default: 'var(--vscode-descriptionForeground, #71717a)',
-      ':hover': 'var(--vscode-foreground, #e4e4e7)',
+  },
+  tokenStat: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '2px',
+  },
+  label: {
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    opacity: 0.85,
+  },
+  value: {
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    fontWeight: 500,
+    opacity: 0.88,
+  },
+  valueStrong: {
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    fontWeight: 600,
+  },
+  valueWarn: {
+    color: 'var(--vscode-editorWarning-foreground, #f59e0b)',
+    fontWeight: 600,
+  },
+  valueDanger: {
+    color: 'var(--vscode-errorForeground, #ef4444)',
+    fontWeight: 600,
+  },
+  meta: {
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    fontSize: '10.5px',
+    opacity: 0.72,
+  },
+  ringSvg: {
+    display: 'block',
+    flexShrink: 0,
+    transform: 'rotate(-90deg)',
+  },
+  ringTrack: {
+    stroke: 'color-mix(in srgb, var(--vscode-foreground, #888) 16%, transparent)',
+  },
+  ringFillNormal: {
+    stroke: 'var(--vscode-textLink-foreground, #3b82f6)',
+  },
+  ringFillWarn: {
+    stroke: 'var(--vscode-editorWarning-foreground, #f59e0b)',
+  },
+  ringFillDanger: {
+    stroke: 'var(--vscode-errorForeground, #ef4444)',
+  },
+  keepalivePill: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '5px',
+    flexShrink: 0,
+    height: '18px',
+    padding: '0 7px',
+    borderRadius: '999px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: {
+      default: 'color-mix(in srgb, var(--vscode-foreground, #888) 14%, transparent)',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 28%, transparent)',
     },
     backgroundColor: {
-      default: 'transparent',
-      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 8%, transparent)',
+      default: 'color-mix(in srgb, var(--vscode-foreground, #888) 5%, transparent)',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 10%, transparent)',
     },
+    color: {
+      default: 'var(--vscode-foreground, #e4e4e7)',
+      ':hover': 'var(--vscode-foreground, #e4e4e7)',
+    },
+    fontSize: '10.5px',
+    fontWeight: 500,
+    lineHeight: 1,
+    whiteSpace: 'nowrap',
+    cursor: 'pointer',
+    transition: 'background-color 120ms ease, border-color 120ms ease',
   },
   keepalivePaused: {
     opacity: 0.65,
   },
   keepaliveCapped: {
     color: 'var(--vscode-editorWarning-foreground, #f59e0b)',
-    fontWeight: 500,
+    borderColor: 'color-mix(in srgb, var(--vscode-editorWarning-foreground, #f59e0b) 40%, transparent)',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-editorWarning-foreground, #f59e0b) 10%, transparent)',
+  },
+  statusDot: {
+    width: '6px',
+    height: '6px',
+    borderRadius: '999px',
+    flexShrink: 0,
+  },
+  dotActive: {
+    backgroundColor: 'var(--vscode-testing-iconPassed, #10b981)',
+  },
+  dotPaused: {
+    backgroundColor: 'var(--vscode-descriptionForeground, #71717a)',
+    opacity: 0.6,
+  },
+  dotWarn: {
+    backgroundColor: 'var(--vscode-editorWarning-foreground, #f59e0b)',
   },
 });
 
@@ -140,10 +212,53 @@ function formatSecondsCountdown(targetMs: number | null, nowMs: number): string 
   return `${secs}s`;
 }
 
-function fillStyleForPercent(pct: number) {
-  if (pct >= 90) return styles.fillDanger;
-  if (pct >= 70) return styles.fillWarn;
-  return styles.fillNormal;
+function ringFillStyle(pct: number) {
+  if (pct >= 90) return styles.ringFillDanger;
+  if (pct >= 70) return styles.ringFillWarn;
+  return styles.ringFillNormal;
+}
+
+function valueStyleForPercent(pct: number) {
+  if (pct >= 90) return styles.valueDanger;
+  if (pct >= 70) return styles.valueWarn;
+  return styles.valueStrong;
+}
+
+function RingGauge(props: { percent: number }) {
+  const clamped = () => Math.max(0, Math.min(100, props.percent));
+  const dashOffset = () => RING_CIRCUMFERENCE * (1 - clamped() / 100);
+
+  return (
+    <svg
+      width={RING_SIZE}
+      height={RING_SIZE}
+      viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`}
+      aria-hidden="true"
+      {...stylex.props(styles.ringSvg)}
+    >
+      <circle
+        cx={RING_SIZE / 2}
+        cy={RING_SIZE / 2}
+        r={RING_RADIUS}
+        fill="none"
+        stroke-width={RING_STROKE}
+        {...stylex.props(styles.ringTrack)}
+      />
+      <Show when={clamped() > 0}>
+        <circle
+          cx={RING_SIZE / 2}
+          cy={RING_SIZE / 2}
+          r={RING_RADIUS}
+          fill="none"
+          stroke-width={RING_STROKE}
+          stroke-linecap="round"
+          stroke-dasharray={`${RING_CIRCUMFERENCE}`}
+          stroke-dashoffset={`${dashOffset()}`}
+          {...stylex.props(ringFillStyle(clamped()))}
+        />
+      </Show>
+    </svg>
+  );
 }
 
 export function TelemetryBar(props: {
@@ -162,12 +277,19 @@ export function TelemetryBar(props: {
   const keepaliveLabel = () => {
     const ka = props.keepaliveStatus;
     if (!ka) return '';
-    const ratio = `${ka.count}/${ka.maxCount}`;
-    if (ka.capped) return `! Keepalive ${ratio}`;
-    if (ka.paused) return `Keepalive paused (${ratio})`;
-    if (ka.sending) return `Keepalive ${ratio} · pinging…`;
+    if (ka.capped) return `${ka.count}/${ka.maxCount}`;
+    if (ka.paused) return 'paused';
+    if (ka.sending) return 'pinging…';
     const cd = formatSecondsCountdown(ka.nextPingAt, nowMs());
-    return cd ? `Keepalive ${ratio} · ${cd}` : `Keepalive ${ratio}`;
+    return cd || `${ka.count}/${ka.maxCount}`;
+  };
+
+  const keepaliveDotStyle = () => {
+    const ka = props.keepaliveStatus;
+    if (!ka) return styles.dotPaused;
+    if (ka.capped || ka.sending) return styles.dotWarn;
+    if (ka.paused) return styles.dotPaused;
+    return styles.dotActive;
   };
 
   const keepaliveTitle = () => {
@@ -198,25 +320,17 @@ export function TelemetryBar(props: {
   const avgCachePct = () => props.contextUsage?.avgCacheHitPercent ?? null;
   const tokensPerSec = () => props.contextUsage?.tokensPerSecond ?? null;
 
-  const cacheText = () => {
-    const tokens = lastCacheTokens();
-    const lastPct = lastCachePct();
-    const avgPct = avgCachePct();
-    if (tokens === null && lastPct === null) {
-      return 'Cache —';
-    }
+  const cacheTitle = () => {
     const parts: string[] = [];
-    if (lastPct !== null && tokens !== null) {
-      parts.push(`Cache ${lastPct}% (${formatCompactTokens(tokens)})`);
-    } else if (tokens !== null) {
-      parts.push(`Cache ${formatCompactTokens(tokens)}`);
-    } else if (lastPct !== null) {
-      parts.push(`Cache ${lastPct}%`);
-    }
-    if (avgPct !== null) {
-      parts.push(`avg ${avgPct}%`);
-    }
-    return parts.join(' · ');
+    const lastPct = lastCachePct();
+    const lastTok = lastCacheTokens();
+    const totalTok = cacheTokens();
+    const avgPct = avgCachePct();
+    if (lastPct !== null) parts.push(`Latest hit: ${lastPct}%`);
+    if (lastTok !== null) parts.push(`Latest read: ${formatCompactTokens(lastTok)}`);
+    if (avgPct !== null) parts.push(`Session avg: ${avgPct}%`);
+    if (totalTok !== null) parts.push(`Total read: ${formatCompactTokens(totalTok)}`);
+    return parts.length > 0 ? parts.join(' · ') : 'Cache hit rate';
   };
 
   const fallbackWindows = [
@@ -231,17 +345,16 @@ export function TelemetryBar(props: {
 
   return (
     <div {...stylex.props(styles.root)}>
-      <div {...stylex.props(styles.group)}>
-        <span {...stylex.props(styles.metric)} title="Context window usage">
-          <span>
-            Ctx {ctxPercent()}% {formatCompactTokens(ctxUsed())}/
-            {formatCompactTokens(ctxWindow())}
-          </span>
-          <span {...stylex.props(styles.miniTrack)}>
-            <span
-              {...stylex.props(styles.miniFill, fillStyleForPercent(ctxPercent()))}
-              style={{ width: `${ctxPercent()}%` }}
-            />
+      <div {...stylex.props(styles.row, styles.rowPrimary)}>
+        <span
+          {...stylex.props(styles.metric)}
+          title={`Context window: ${formatCompactTokens(ctxUsed())} / ${formatCompactTokens(ctxWindow())} (${ctxPercent()}%)`}
+        >
+          <RingGauge percent={ctxPercent()} />
+          <span {...stylex.props(styles.label)}>Ctx</span>
+          <span {...stylex.props(valueStyleForPercent(ctxPercent()))}>{ctxPercent()}%</span>
+          <span {...stylex.props(styles.meta)}>
+            {formatCompactTokens(ctxUsed())}/{formatCompactTokens(ctxWindow())}
           </span>
         </span>
 
@@ -257,44 +370,57 @@ export function TelemetryBar(props: {
                     : win.label
                 }
               >
-                <span>
-                  {win.label} {win.usedPercent}%
+                <RingGauge percent={win.usedPercent} />
+                <span {...stylex.props(styles.label)}>{win.label}</span>
+                <span {...stylex.props(valueStyleForPercent(win.usedPercent))}>
+                  {win.usedPercent}%
                 </span>
                 <Show when={countdown()}>
-                  <span {...stylex.props(styles.quotaTime)}>({countdown()})</span>
+                  <span {...stylex.props(styles.meta)}>{countdown()}</span>
                 </Show>
-                <span {...stylex.props(styles.miniTrack)}>
-                  <span
-                    {...stylex.props(styles.miniFill, fillStyleForPercent(win.usedPercent))}
-                    style={{ width: `${win.usedPercent}%` }}
-                  />
-                </span>
               </span>
             );
           }}
         </For>
+      </div>
 
-        <Show when={tokensPerSec() !== null && tokensPerSec()! > 0}>
-          <span {...stylex.props(styles.metric)} title="Latest turn output speed">
-            ≈{tokensPerSec()} tok/s
+      <div {...stylex.props(styles.row, styles.rowSecondary)}>
+        <div {...stylex.props(styles.metricsGroup)}>
+          <span {...stylex.props(styles.tokenPair)} title="Session uncached input / output tokens">
+            <span {...stylex.props(styles.tokenStat)}>
+              <span {...stylex.props(styles.label)}>↑</span>
+              <span {...stylex.props(styles.value)}>{formatCompactTokens(inTokens())}</span>
+            </span>
+            <span {...stylex.props(styles.tokenStat)}>
+              <span {...stylex.props(styles.label)}>↓</span>
+              <span {...stylex.props(styles.value)}>{formatCompactTokens(outTokens())}</span>
+            </span>
           </span>
-        </Show>
 
-        <span {...stylex.props(styles.metric)} title="Session input, output & cache tokens">
-          <span>
-            In {formatCompactTokens(inTokens())} · Out {formatCompactTokens(outTokens())}
-          </span>
-          <span {...stylex.props(styles.divider)}>·</span>
-          <span
-            title={
-              cacheTokens() !== null
-                ? `Total cache read: ${formatCompactTokens(cacheTokens()!)}`
-                : 'Cache hit rate'
-            }
-          >
-            {cacheText()}
-          </span>
-        </span>
+          <Show when={lastCachePct() !== null || lastCacheTokens() !== null}>
+            <span {...stylex.props(styles.metric)} title={cacheTitle()}>
+              <span {...stylex.props(styles.label)}>⚡</span>
+              <Show when={lastCachePct() !== null}>
+                <span {...stylex.props(styles.value)}>{lastCachePct()}%</span>
+              </Show>
+              <Show when={lastCacheTokens() !== null}>
+                <span {...stylex.props(styles.meta)}>
+                  {formatCompactTokens(lastCacheTokens()!)}
+                </span>
+              </Show>
+              <Show when={avgCachePct() !== null && avgCachePct() !== lastCachePct()}>
+                <span {...stylex.props(styles.meta)}>avg {avgCachePct()}%</span>
+              </Show>
+            </span>
+          </Show>
+
+          <Show when={tokensPerSec() !== null && tokensPerSec()! > 0}>
+            <span {...stylex.props(styles.metric)} title="Latest turn output speed">
+              <span {...stylex.props(styles.value)}>{tokensPerSec()}</span>
+              <span {...stylex.props(styles.meta)}>t/s</span>
+            </span>
+          </Show>
+        </div>
 
         <Show when={props.keepaliveStatus}>
           {(ka) => (
@@ -302,13 +428,14 @@ export function TelemetryBar(props: {
               type="button"
               title={keepaliveTitle()}
               {...stylex.props(
-                styles.keepaliveBtn,
+                styles.keepalivePill,
                 ka().paused && styles.keepalivePaused,
                 ka().capped && styles.keepaliveCapped
               )}
               onClick={() => props.onToggleKeepalivePause?.()}
             >
-              {keepaliveLabel()}
+              <span {...stylex.props(styles.statusDot, keepaliveDotStyle())} />
+              <span>{keepaliveLabel()}</span>
             </button>
           )}
         </Show>
