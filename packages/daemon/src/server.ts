@@ -626,6 +626,9 @@ export class DaemonServer {
             sessionId: params.sessionId,
             prompt: params.displayPrompt,
             timestamp,
+            ...(params.skillRefs && params.skillRefs.length > 0
+              ? { skillRefs: params.skillRefs }
+              : {}),
           },
         });
         void ws
@@ -634,7 +637,8 @@ export class DaemonServer {
             params.sessionId,
             params.prompt as string | ContentBlock[],
             params.displayPrompt,
-            false
+            false,
+            params.skillRefs
           )
           .then(() => {
             this.broadcastToWorkspace(ws.workspaceKey, params.agentId, {

@@ -7,6 +7,7 @@ import type {
   ContextUsageState,
   ImageAttachment,
   KeepaliveSessionStatus,
+  PersistedTurnSkillRef,
   ReviewCommentItem,
   SessionConfigState,
   SlashCommandItem,
@@ -39,6 +40,7 @@ export interface ChatTurn {
   role: 'user' | 'assistant';
   text: string;
   images?: ChatTurnImage[];
+  skillRefs?: PersistedTurnSkillRef[];
   thought?: string;
   toolCalls?: ToolCallItem[];
   isStreaming?: boolean;

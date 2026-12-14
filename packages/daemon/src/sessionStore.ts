@@ -3,6 +3,7 @@ import type {
   PersistedSession,
   PersistedTurn,
   PersistedTurnImage,
+  PersistedTurnSkillRef,
 } from '@vscode-chat/shared/protocol';
 import type { AcpSessionSummary } from './acpClient.js';
 
@@ -165,7 +166,8 @@ export class SessionStore {
   public appendUserTurn(
     sessionId: string,
     text: string,
-    images?: PersistedTurnImage[]
+    images?: PersistedTurnImage[],
+    skillRefs?: PersistedTurnSkillRef[]
   ): number {
     const session = this.ensureSession(sessionId);
     if (session.turns.length === 0) {
@@ -177,6 +179,7 @@ export class SessionStore {
       role: 'user',
       text,
       ...(images && images.length > 0 ? { images } : {}),
+      ...(skillRefs && skillRefs.length > 0 ? { skillRefs } : {}),
       createdAt: Date.now(),
     });
     session.turns.push({

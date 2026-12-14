@@ -114,7 +114,17 @@ function hydrateSessions(
             : prev && prev.role === 'user' && prev.text === t.text
               ? prev.images
               : undefined;
-        return hydratedImages ? { ...t, images: hydratedImages } : { ...t, images: undefined };
+        const hydratedSkillRefs =
+          t.skillRefs && t.skillRefs.length > 0
+            ? t.skillRefs
+            : prev && prev.role === 'user' && prev.text === t.text
+              ? prev.skillRefs
+              : undefined;
+        return {
+          ...t,
+          images: hydratedImages,
+          ...(hydratedSkillRefs ? { skillRefs: hydratedSkillRefs } : {}),
+        };
       }),
       createdAt: s.createdAt,
       updatedAt: s.updatedAt,

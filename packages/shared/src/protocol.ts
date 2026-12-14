@@ -39,6 +39,53 @@ export interface PersistedTurnImage {
   name?: string;
 }
 
+export interface PersistedTurnSkillRef {
+  name: string;
+  filePath: string;
+}
+
+export const REFERENCED_SKILLS_HEADER =
+  'Referenced skills (read the SKILL.md file and follow its instructions):';
+
+export function formatReferencedSkillsBlock(skills: PersistedTurnSkillRef[]): string {
+  const lines = skills.filter((s) => Boolean(s.filePath)).map((s) => `- ${s.name}: ${s.filePath}`);
+  return `${REFERENCED_SKILLS_HEADER}\n${lines.join('\n')}`;
+}
+
+export function splitReferencedSkillsSuffix(text: string): {
+  text: string;
+  skillRefs: PersistedTurnSkillRef[];
+} {
+  const marker = `\n\n${REFERENCED_SKILLS_HEADER}\n`;
+  let idx = text.indexOf(marker);
+  let startOffset = 2;
+  if (idx === -1) {
+    if (text.startsWith(`${REFERENCED_SKILLS_HEADER}\n`)) {
+      idx = 0;
+      startOffset = 0;
+    } else {
+      return { text, skillRefs: [] };
+    }
+  }
+  const blockBody = text.slice(idx + startOffset + REFERENCED_SKILLS_HEADER.length + 1);
+  const lines = blockBody.split('\n');
+  const refs: PersistedTurnSkillRef[] = [];
+  for (const line of lines) {
+    const match = /^- (.+?): (.+)$/.exec(line.trim());
+    if (!match) {
+      return { text, skillRefs: [] };
+    }
+    refs.push({ name: match[1].trim(), filePath: match[2].trim() });
+  }
+  if (refs.length === 0) {
+    return { text, skillRefs: [] };
+  }
+  return {
+    text: text.slice(0, idx).trimEnd(),
+    skillRefs: refs,
+  };
+}
+
 export interface PersistedTurn {
   id: string;
   role: 'user' | 'assistant';
@@ -46,6 +93,7 @@ export interface PersistedTurn {
   thought?: string;
   toolCalls?: AcpToolCallPayload[];
   images?: PersistedTurnImage[];
+  skillRefs?: PersistedTurnSkillRef[];
   isStreaming?: boolean;
   stopReason?: string;
   error?: string;

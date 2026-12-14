@@ -7,6 +7,7 @@ import type {
   ContextUsageState,
   KeepaliveSessionStatus,
   PersistedSession,
+  PersistedTurnSkillRef,
   SessionConfigState,
   SlashCommandItem,
   UsageQuotaState,
@@ -54,7 +55,16 @@ export type DaemonBroadcastEvent =
   | { type: 'acp/turnFinished'; payload: AcpTurnFinishedPayload }
   | { type: 'acp/error'; payload: { agentId?: AgentId; sessionId?: string; message: string } }
   | { type: 'daemon/sessionsUpdated'; payload: { sessions: PersistedSession[] } }
-  | { type: 'daemon/userTurnAppended'; payload: { sessionId: string; prompt: string; timestamp: number; isKeepalive?: boolean } }
+  | {
+      type: 'daemon/userTurnAppended';
+      payload: {
+        sessionId: string;
+        prompt: string;
+        timestamp: number;
+        isKeepalive?: boolean;
+        skillRefs?: PersistedTurnSkillRef[];
+      };
+    }
   | { type: 'daemon/keepaliveStatus'; payload: { sessionId: string; status: KeepaliveSessionStatus } }
   | {
       type: 'daemon/keepaliveCapped';
@@ -96,6 +106,7 @@ export interface DaemonRpcRequestMap {
     sessionId: string;
     prompt: string | unknown[];
     displayPrompt: string;
+    skillRefs?: PersistedTurnSkillRef[];
   };
   'prompt/cancel': { cwd: string; agentId: AgentId; sessionId: string };
   'config/setOption': {

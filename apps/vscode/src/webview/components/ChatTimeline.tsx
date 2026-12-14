@@ -1,16 +1,23 @@
 import * as stylex from '@stylexjs/stylex';
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
-import type { CacheDropInfo, SectionDisplayMode } from '@vscode-chat/shared/protocol';
+import {
+  splitReferencedSkillsSuffix,
+  type CacheDropInfo,
+  type PersistedTurnSkillRef,
+  type SectionDisplayMode,
+} from '@vscode-chat/shared/protocol';
 import type { ChatTurn } from '../types';
 import { ChangedFilesBar } from './ChangedFilesBar';
 import {
   ArrowDownIcon,
   CheckIcon,
+  ChevronDownIcon,
   CloseIcon,
   CopyIcon,
   EditIcon,
   QuoteIcon,
   RefreshIcon,
+  SparkleIcon,
   TrashIcon,
   ZapIcon,
 } from './Icons';
@@ -145,6 +152,69 @@ const styles = stylex.create({
     display: 'flex',
     flexDirection: 'column',
     gap: '6px',
+  },
+  userSkillRefsWrap: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: '4px',
+  },
+  userSkillRefsToggle: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '4px',
+    padding: '2px 7px',
+    borderRadius: '999px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 14%, transparent)',
+    backgroundColor: {
+      default: 'color-mix(in srgb, var(--vscode-foreground, #888) 5%, transparent)',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 10%, transparent)',
+    },
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    fontSize: '11px',
+    lineHeight: 1.4,
+    cursor: 'pointer',
+    fontFamily: 'inherit',
+  },
+  userSkillRefsChevron: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    transition: 'transform 120ms ease',
+  },
+  userSkillRefsChevronCollapsed: {
+    transform: 'rotate(-90deg)',
+  },
+  userSkillRefsList: {
+    width: '100%',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '3px',
+    padding: '5px 8px',
+    borderRadius: '6px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 10%, transparent)',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 5%, transparent)',
+    fontSize: '11px',
+    lineHeight: 1.4,
+    boxSizing: 'border-box',
+  },
+  userSkillRefRow: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '1px',
+  },
+  userSkillRefName: {
+    color: 'var(--vscode-foreground, inherit)',
+    fontWeight: 500,
+  },
+  userSkillRefPath: {
+    fontFamily: 'var(--vscode-editor-font-family, monospace)',
+    fontSize: '10.5px',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    wordBreak: 'break-all',
   },
   selectionToolbarWrap: {
     position: 'fixed',
@@ -863,6 +933,50 @@ function TurnMetaBar(props: {
   );
 }
 
+function SkillRefsChip(props: { refs: PersistedTurnSkillRef[] }) {
+  const [expanded, setExpanded] = createSignal(false);
+  const label = () =>
+    props.refs.length === 1 ? props.refs[0].name : `${props.refs.length} skill refs`;
+  const tooltip = () => props.refs.map((r) => `${r.name}: ${r.filePath}`).join('\n');
+
+  return (
+    <div {...stylex.props(styles.userSkillRefsWrap)}>
+      <button
+        type="button"
+        {...stylex.props(styles.userSkillRefsToggle)}
+        title={tooltip()}
+        aria-expanded={expanded()}
+        onClick={() => setExpanded((v) => !v)}
+      >
+        <SparkleIcon size={11} />
+        <span>{label()}</span>
+        <span
+          {...stylex.props(
+            styles.userSkillRefsChevron,
+            !expanded() && styles.userSkillRefsChevronCollapsed
+          )}
+        >
+          <ChevronDownIcon size={11} />
+        </span>
+      </button>
+      <Show when={expanded()}>
+        <div {...stylex.props(styles.userSkillRefsList)}>
+          <For each={props.refs}>
+            {(ref) => (
+              <div {...stylex.props(styles.userSkillRefRow)}>
+                <span {...stylex.props(styles.userSkillRefName)}>{ref.name}</span>
+                <span {...stylex.props(styles.userSkillRefPath)} title={ref.filePath}>
+                  {ref.filePath}
+                </span>
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
 function parseUserMessageSegments(
   text: string
 ): Array<{ kind: 'quote' | 'text'; content: string }> {
@@ -1287,61 +1401,78 @@ export function ChatTimeline(props: {
                         </>
                       }
                     >
-                      <div {...stylex.props(styles.userRow)} data-turn-role="user">
-                        <div {...stylex.props(styles.userBubble)}>
-                  <Show when={turn.images && turn.images.length > 0}>
-                    <div {...stylex.props(styles.userImages)}>
-                      <For each={turn.images}>
-                        {(img, index) => (
-                          <button
-                            type="button"
-                            aria-label={`Preview ${img.token}`}
-                            {...stylex.props(styles.userImageCard)}
-                            title={`Click to preview ${img.name ?? img.token}`}
-                            onClick={() =>
-                              setPreviewState({
-                                images: turn.images ?? [],
-                                index: index(),
-                              })
-                            }
-                          >
-                            <img
-                              src={img.dataUrl}
-                              alt={img.token}
-                              {...stylex.props(styles.userImageThumb)}
+                      {(() => {
+                        const parsed = createMemo(() => splitReferencedSkillsSuffix(turn.text));
+                        const displayText = () => parsed().text;
+                        const skillRefs = () =>
+                          turn.skillRefs && turn.skillRefs.length > 0
+                            ? turn.skillRefs
+                            : parsed().skillRefs;
+                        return (
+                          <div {...stylex.props(styles.userRow)} data-turn-role="user">
+                            <div {...stylex.props(styles.userBubble)}>
+                              <Show when={turn.images && turn.images.length > 0}>
+                                <div {...stylex.props(styles.userImages)}>
+                                  <For each={turn.images}>
+                                    {(img, index) => (
+                                      <button
+                                        type="button"
+                                        aria-label={`Preview ${img.token}`}
+                                        {...stylex.props(styles.userImageCard)}
+                                        title={`Click to preview ${img.name ?? img.token}`}
+                                        onClick={() =>
+                                          setPreviewState({
+                                            images: turn.images ?? [],
+                                            index: index(),
+                                          })
+                                        }
+                                      >
+                                        <img
+                                          src={img.dataUrl}
+                                          alt={img.token}
+                                          {...stylex.props(styles.userImageThumb)}
+                                        />
+                                        <span {...stylex.props(styles.userImageLabel)}>
+                                          {img.token}
+                                        </span>
+                                      </button>
+                                    )}
+                                  </For>
+                                </div>
+                              </Show>
+                              <Show when={displayText().length > 0}>
+                                <div {...stylex.props(styles.userContentStack)}>
+                                  <For each={parseUserMessageSegments(displayText())}>
+                                    {(seg) => (
+                                      <Show
+                                        when={seg.kind === 'quote'}
+                                        fallback={<div>{seg.content}</div>}
+                                      >
+                                        <div {...stylex.props(styles.userQuoteBlock)}>
+                                          {seg.content}
+                                        </div>
+                                      </Show>
+                                    )}
+                                  </For>
+                                </div>
+                              </Show>
+                              <Show when={skillRefs().length > 0}>
+                                <SkillRefsChip refs={skillRefs()} />
+                              </Show>
+                            </div>
+                            <TurnMetaBar
+                              createdAt={turn.createdAt}
+                              copyText={displayText()}
+                              onEdit={
+                                displayText().trim().length > 0
+                                  ? () => props.onEditPrompt(displayText().trim())
+                                  : undefined
+                              }
+                              alignRight
                             />
-                            <span {...stylex.props(styles.userImageLabel)}>{img.token}</span>
-                          </button>
-                        )}
-                      </For>
-                    </div>
-                  </Show>
-                  <Show when={turn.text.length > 0}>
-                    <div {...stylex.props(styles.userContentStack)}>
-                      <For each={parseUserMessageSegments(turn.text)}>
-                        {(seg) => (
-                          <Show
-                            when={seg.kind === 'quote'}
-                            fallback={<div>{seg.content}</div>}
-                          >
-                            <div {...stylex.props(styles.userQuoteBlock)}>{seg.content}</div>
-                          </Show>
-                        )}
-                      </For>
-                    </div>
-                  </Show>
-                </div>
-                <TurnMetaBar
-                  createdAt={turn.createdAt}
-                  copyText={turn.text}
-                  onEdit={
-                    turn.text.trim().length > 0
-                      ? () => props.onEditPrompt(turn.text.trim())
-                      : undefined
-                  }
-                  alignRight
-                />
-              </div>
+                          </div>
+                        );
+                      })()}
                     </Show>
                   );
                 })()}

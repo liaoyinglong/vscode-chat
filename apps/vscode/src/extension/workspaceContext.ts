@@ -1,10 +1,12 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { normalizeFileUriPath } from '@vscode-chat/shared/fileLink';
-import type {
-  ReviewCommentItem,
-  SlashCommandItem,
-  WorkspaceFileItem,
+import {
+  formatReferencedSkillsBlock,
+  type PersistedTurnSkillRef,
+  type ReviewCommentItem,
+  type SlashCommandItem,
+  type WorkspaceFileItem,
 } from '@vscode-chat/shared/protocol';
 
 export async function searchWorkspaceFiles(
@@ -129,10 +131,10 @@ export function resolveReferencedSkills(
 }
 
 export function formatReferencedSkillsSection(skills: SlashCommandItem[]): string {
-  const lines = skills
-    .filter((s) => Boolean(s.filePath))
-    .map((s) => `- ${s.name}: ${s.filePath}`);
-  return `Referenced skills (read the SKILL.md file and follow its instructions):\n${lines.join('\n')}`;
+  const refs: PersistedTurnSkillRef[] = skills
+    .filter((s): s is SlashCommandItem & { filePath: string } => Boolean(s.filePath))
+    .map((s) => ({ name: s.name, filePath: s.filePath }));
+  return formatReferencedSkillsBlock(refs);
 }
 
 export function buildPromptWithContext(

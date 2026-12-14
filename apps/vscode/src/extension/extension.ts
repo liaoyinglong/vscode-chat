@@ -389,7 +389,7 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
 
         case 'daemon/userTurnAppended': {
-          const { sessionId, prompt, timestamp, isKeepalive } = event.payload;
+          const { sessionId, prompt, timestamp, isKeepalive, skillRefs } = event.payload;
           if (isKeepalive) {
             activeKeepaliveTurns.add(`${agentId}:${sessionId}`);
           }
@@ -400,6 +400,7 @@ export function activate(context: vscode.ExtensionContext): void {
               id: `u-${timestamp}-${Math.random().toString(36).slice(2, 6)}`,
               role: 'user',
               text: prompt,
+              ...(skillRefs && skillRefs.length > 0 ? { skillRefs } : {}),
               createdAt: timestamp,
             });
             session.updatedAt = timestamp;
@@ -856,12 +857,16 @@ export function activate(context: vscode.ExtensionContext): void {
                   ),
                 ]
               : promptText;
+          const turnSkillRefs = skillRefs
+            .filter((s): s is SlashCommandItem & { filePath: string } => Boolean(s.filePath))
+            .map((s) => ({ name: s.name, filePath: s.filePath }));
           await daemon.request('prompt/send', {
             cwd: workspaceCwd,
             agentId: activeAgent,
             sessionId: liveSessionId,
             prompt: promptPayload,
             displayPrompt,
+            ...(turnSkillRefs.length > 0 ? { skillRefs: turnSkillRefs } : {}),
           });
           break;
         }

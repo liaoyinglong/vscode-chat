@@ -4,6 +4,8 @@ import {
   CACHE_DROP_MIN_PROMPT_TOKENS,
   CACHE_DROP_WARN_DELTA,
   detectCacheDrop,
+  formatReferencedSkillsBlock,
+  splitReferencedSkillsSuffix,
 } from '../src/protocol.js';
 
 describe('detectCacheDrop', () => {
@@ -111,6 +113,35 @@ describe('detectCacheDrop', () => {
       missedTokens: 25_000,
       promptTokens: 25_000,
       severity: 'danger',
+    });
+  });
+});
+
+describe('splitReferencedSkillsSuffix', () => {
+  it('splits a formatted referenced skills block back into text and skillRefs', () => {
+    const refs = [
+      { name: 'skill:upskill', filePath: '/Users/me/.skills/upskill/SKILL.md' },
+      { name: 'skill:commit', filePath: '/Users/me/.skills/commit/SKILL.md' },
+    ];
+    const combined = `/skill:upskill\n\n${formatReferencedSkillsBlock(refs)}`;
+    expect(splitReferencedSkillsSuffix(combined)).toEqual({
+      text: '/skill:upskill',
+      skillRefs: refs,
+    });
+  });
+
+  it('returns original text and empty refs when no valid suffix exists', () => {
+    expect(splitReferencedSkillsSuffix('plain prompt')).toEqual({
+      text: 'plain prompt',
+      skillRefs: [],
+    });
+    expect(
+      splitReferencedSkillsSuffix(
+        '/skill:upskill\n\nReferenced skills (read the SKILL.md file and follow its instructions):\nnot a bullet'
+      )
+    ).toEqual({
+      text: '/skill:upskill\n\nReferenced skills (read the SKILL.md file and follow its instructions):\nnot a bullet',
+      skillRefs: [],
     });
   });
 });

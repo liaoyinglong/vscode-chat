@@ -5,6 +5,7 @@ import type {
   ContextUsageState,
   KeepaliveSessionStatus,
   PersistedSession,
+  PersistedTurnSkillRef,
   SessionConfigState,
   SlashCommandItem,
 } from '@vscode-chat/shared/protocol';
@@ -315,7 +316,8 @@ export class WorkspaceRuntime {
     sessionId: string,
     prompt: string | ContentBlock[],
     displayPrompt: string,
-    isKeepalive = false
+    isKeepalive = false,
+    skillRefs?: PersistedTurnSkillRef[]
   ): Promise<void> {
     const rt = this.runtimes[agentId];
     if (!rt.backend.hasLiveSession(sessionId)) {
@@ -330,7 +332,12 @@ export class WorkspaceRuntime {
             dataUrl: `data:${img.mimeType};base64,${img.data}`,
           }))
         : undefined;
-    const userTurnIndex = rt.store.appendUserTurn(sessionId, displayPrompt, savedImages);
+    const userTurnIndex = rt.store.appendUserTurn(
+      sessionId,
+      displayPrompt,
+      savedImages,
+      skillRefs
+    );
     if (promptImages.length > 0) {
       try {
         this.sqliteStore.saveTurnImages({

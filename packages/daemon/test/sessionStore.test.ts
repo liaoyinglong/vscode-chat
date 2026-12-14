@@ -90,4 +90,11 @@ describe('SessionStore', () => {
     ]);
     expect(store.getSessions().some((s) => s.id === 'remote-1')).toBe(false);
   });
+
+  it('stores skillRefs on appended user turns when provided', () => {
+    const store = new SessionStore();
+    const skillRefs = [{ name: 'skill:upskill', filePath: '/skills/upskill/SKILL.md' }];
+    store.appendUserTurn('s1', '/skill:upskill', undefined, skillRefs);
+    expect(store.getSessions()[0].turns[0].skillRefs).toEqual(skillRefs);
+  });
 });
