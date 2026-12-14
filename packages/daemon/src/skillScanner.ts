@@ -78,11 +78,12 @@ async function getSkillRoots(agentId: AgentId, workspaceCwd: string): Promise<Sk
   ];
 }
 
-async function readSkillFile(dirPath: string): Promise<string | null> {
+async function readSkillFile(dirPath: string): Promise<{ filePath: string; content: string } | null> {
   for (const fileName of ['SKILL.md', 'skill.md']) {
+    const filePath = path.join(dirPath, fileName);
     try {
-      const content = await fs.readFile(path.join(dirPath, fileName), 'utf8');
-      return content.slice(0, 4096);
+      const content = await fs.readFile(filePath, 'utf8');
+      return { filePath, content: content.slice(0, 4096) };
     } catch {
       // Try next filename.
     }
@@ -111,11 +112,11 @@ export async function scanLocalSkills(
         continue;
       }
       const skillDir = path.join(root.dir, entry.name);
-      const raw = await readSkillFile(skillDir);
-      if (!raw) {
+      const found = await readSkillFile(skillDir);
+      if (!found) {
         continue;
       }
-      const fm = parseFrontmatter(raw);
+      const fm = parseFrontmatter(found.content);
       const name = (fm.name || entry.name).trim();
       if (!name) {
         continue;
@@ -131,6 +132,7 @@ export async function scanLocalSkills(
         kind: 'skill',
         insertText: name.startsWith('skill:') ? `/${name}` : `/skill:${name}`,
         source: root.source,
+        filePath: found.filePath,
       });
     }
   }
@@ -164,11 +166,19 @@ export function mergeSlashItems(
 
     // Some backends (e.g. agy ACP) report skills without a `skill:` prefix.
     // Reconcile against scanned local skills so they appear once as a skill.
-    const matchedSkill = item.kind === 'command' ? localSkillMap.get(key) : undefined;
-    if (matchedSkill) {
+    const matchedLocalSkill = localSkillMap.get(key);
+    if (item.kind === 'command' && matchedLocalSkill) {
       merged.push({
-        ...matchedSkill,
-        description: matchedSkill.description || item.description,
+        ...matchedLocalSkill,
+        description: matchedLocalSkill.description || item.description,
+      });
+      continue;
+    }
+
+    if (item.kind === 'skill' && matchedLocalSkill?.filePath && !item.filePath) {
+      merged.push({
+        ...item,
+        filePath: matchedLocalSkill.filePath,
       });
       continue;
     }

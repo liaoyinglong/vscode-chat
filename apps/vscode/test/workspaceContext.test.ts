@@ -22,6 +22,7 @@ const {
   buildPromptWithContext,
   formatReviewCommentsSection,
   resolveDroppedFilePaths,
+  resolveReferencedSkills,
   searchWorkspaceFiles,
 } = await import('../src/extension/workspaceContext');
 
@@ -94,5 +95,63 @@ describe('workspaceContext', () => {
     expect(full).toContain('Referenced workspace files:\n- src/a.ts');
     expect(full).toContain('Code review comments:');
     expect(full.endsWith('Fix this')).toBe(true);
+  });
+
+  it('resolves referenced skills from prompt text and appends SKILL.md paths', () => {
+    const skills = [
+      {
+        name: 'upskill',
+        description: 'Upskill',
+        kind: 'skill' as const,
+        insertText: '/skill:upskill',
+        filePath: '/repo/.agents/skills/upskill/SKILL.md',
+      },
+      {
+        name: 'd-ste',
+        description: 'STE report',
+        kind: 'skill' as const,
+        insertText: '/skill:d-ste',
+        filePath: '/home/u/.gemini/antigravity-cli/skills/d-ste/SKILL.md',
+      },
+      {
+        name: 'compact',
+        description: 'Compact',
+        kind: 'command' as const,
+        insertText: '/compact',
+      },
+      {
+        name: 'remote-only',
+        description: 'Skill without local file',
+        kind: 'skill' as const,
+        insertText: '/skill:remote-only',
+      },
+    ];
+
+    const matched = resolveReferencedSkills(
+      '请用 /skill:upskill 检查，再按 /d-ste 输出。忽略 https://example.com/upskill、/compact、/skill:remote-only 与 /repo/upskill',
+      skills
+    );
+    expect(matched.map((s) => s.name)).toEqual(['upskill', 'd-ste']);
+
+    const punctuated = resolveReferencedSkills(
+      '先看 (/SKILL:Upskill)，再用 /skill:d-ste。',
+      skills
+    );
+    expect(punctuated.map((s) => s.name)).toEqual(['upskill', 'd-ste']);
+
+    const deduped = resolveReferencedSkills('/skill:upskill /upskill', skills);
+    expect(deduped.map((s) => s.name)).toEqual(['upskill']);
+
+    const built = buildPromptWithContext('/skill:upskill', undefined, null, [
+      ...deduped,
+      {
+        name: 'remote-only',
+        description: 'Skill without local file',
+        kind: 'skill',
+      },
+    ]);
+    expect(built).toBe(
+      '/skill:upskill\n\nReferenced skills (read the SKILL.md file and follow its instructions):\n- upskill: /repo/.agents/skills/upskill/SKILL.md'
+    );
   });
 });

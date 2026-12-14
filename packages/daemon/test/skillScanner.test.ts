@@ -31,6 +31,7 @@ describe('mergeSlashItems', () => {
           kind: 'skill',
           insertText: '/skill:my-skill',
           source: 'workspace',
+          filePath: '/repo/.agents/skills/my-skill/SKILL.md',
         },
         {
           name: 'other',
@@ -38,25 +39,42 @@ describe('mergeSlashItems', () => {
           kind: 'skill',
           insertText: '/skill:other',
           source: 'user',
+          filePath: '/home/u/.agents/skills/other/SKILL.md',
         },
       ]
     );
     expect(
-      merged.map((i) => ({ name: i.name, kind: i.kind, description: i.description }))
+      merged.map((i) => ({
+        name: i.name,
+        kind: i.kind,
+        description: i.description,
+        filePath: i.filePath,
+      }))
     ).toEqual([
-      { name: 'new', kind: 'command', description: 'New thread' },
-      { name: 'my-skill', kind: 'skill', description: 'Local skill desc' },
-      { name: 'other', kind: 'skill', description: 'Other skill' },
+      { name: 'new', kind: 'command', description: 'New thread', filePath: undefined },
+      {
+        name: 'my-skill',
+        kind: 'skill',
+        description: 'Local skill desc',
+        filePath: '/repo/.agents/skills/my-skill/SKILL.md',
+      },
+      {
+        name: 'other',
+        kind: 'skill',
+        description: 'Other skill',
+        filePath: '/home/u/.agents/skills/other/SKILL.md',
+      },
     ]);
   });
 
-  it('normalizes leading slashes and skill: prefix when deduplicating', () => {
+  it('normalizes leading slashes and skill: prefix when deduplicating and preserves local filePath', () => {
     const merged = mergeSlashItems(
       [{ name: '/skill:Foo', description: 'Backend', kind: 'skill' }],
-      [{ name: 'foo', description: 'Local', kind: 'skill' }]
+      [{ name: 'foo', description: 'Local', kind: 'skill', filePath: '/repo/.agents/skills/foo/SKILL.md' }]
     );
     expect(merged).toHaveLength(1);
     expect(merged[0].description).toBe('Backend');
+    expect(merged[0].filePath).toBe('/repo/.agents/skills/foo/SKILL.md');
   });
 });
 
@@ -86,5 +104,6 @@ describe('scanLocalSkills', () => {
     expect(found?.source).toBe('workspace');
     expect(found?.description).toBe('First line second line');
     expect(found?.insertText).toBe('/skill:demo-skill-unit-test');
+    expect(found?.filePath).toBe(path.join(skillDir, 'SKILL.md'));
   });
 });

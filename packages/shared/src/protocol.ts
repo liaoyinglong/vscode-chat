@@ -86,6 +86,7 @@ export interface SlashCommandItem {
   kind: SlashItemKind;
   insertText?: string;
   source?: string;
+  filePath?: string;
 }
 
 export interface ImageAttachment {

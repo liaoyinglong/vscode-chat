@@ -39,6 +39,7 @@ import {
   buildPromptWithContext,
   formatReviewCommentsSection,
   resolveDroppedFilePaths,
+  resolveReferencedSkills,
   searchWorkspaceFiles,
 } from './workspaceContext.js';
 
@@ -831,10 +832,15 @@ export function activate(context: vscode.ExtensionContext): void {
                 ? `${formatReviewCommentsSection(attachedReviews)}\n\n${rawUserText}`
                 : formatReviewCommentsSection(attachedReviews)
               : message.payload.text;
+          const skillRefs =
+            activeAgent === 'agy'
+              ? resolveReferencedSkills(rawUserText, mirrors[activeAgent].slashItems)
+              : [];
           const promptText = buildPromptWithContext(
             rawUserText,
             message.payload.mentions,
-            attachedReviews
+            attachedReviews,
+            skillRefs
           );
           const images = message.payload.images ?? [];
           const promptPayload: string | ContentBlock[] =

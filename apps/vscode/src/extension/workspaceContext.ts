@@ -1,7 +1,11 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { normalizeFileUriPath } from '@vscode-chat/shared/fileLink';
-import type { ReviewCommentItem, WorkspaceFileItem } from '@vscode-chat/shared/protocol';
+import type {
+  ReviewCommentItem,
+  SlashCommandItem,
+  WorkspaceFileItem,
+} from '@vscode-chat/shared/protocol';
 
 export async function searchWorkspaceFiles(
   query: string,
@@ -88,26 +92,77 @@ export function formatReviewCommentsSection(comments: ReviewCommentItem[]): stri
   return `Code review comments:\n\n${blocks.join('\n\n')}`;
 }
 
+export function resolveReferencedSkills(
+  text: string,
+  slashItems: SlashCommandItem[]
+): SlashCommandItem[] {
+  if (!text || slashItems.length === 0) {
+    return [];
+  }
+  const byName = new Map<string, SlashCommandItem>();
+  for (const item of slashItems) {
+    if (item.kind !== 'skill' || !item.filePath) {
+      continue;
+    }
+    const key = item.name.replace(/^\/+/, '').replace(/^skill:/i, '').toLowerCase();
+    if (key && !byName.has(key)) {
+      byName.set(key, item);
+    }
+  }
+  if (byName.size === 0) {
+    return [];
+  }
+
+  const matched: SlashCommandItem[] = [];
+  const seen = new Set<string>();
+  const tokenPattern = /(?<![A-Za-z0-9_./:-])\/(?:skill:)?([A-Za-z0-9][A-Za-z0-9._-]*)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = tokenPattern.exec(text)) !== null) {
+    const key = match[1].replace(/\.+$/, '').toLowerCase();
+    const skill = byName.get(key);
+    if (skill && !seen.has(key)) {
+      seen.add(key);
+      matched.push(skill);
+    }
+  }
+  return matched;
+}
+
+export function formatReferencedSkillsSection(skills: SlashCommandItem[]): string {
+  const lines = skills
+    .filter((s) => Boolean(s.filePath))
+    .map((s) => `- ${s.name}: ${s.filePath}`);
+  return `Referenced skills (read the SKILL.md file and follow its instructions):\n${lines.join('\n')}`;
+}
+
 export function buildPromptWithContext(
   text: string,
   mentions?: string[],
-  reviewComments?: ReviewCommentItem[] | null
+  reviewComments?: ReviewCommentItem[] | null,
+  referencedSkills?: SlashCommandItem[] | null
 ): string {
-  const sections: string[] = [];
+  const prefixSections: string[] = [];
   if (mentions && mentions.length > 0) {
-    sections.push(
+    prefixSections.push(
       `Referenced workspace files:\n${mentions.map((m) => `- ${m}`).join('\n')}`
     );
   }
   if (reviewComments && reviewComments.length > 0) {
-    sections.push(formatReviewCommentsSection(reviewComments));
+    prefixSections.push(formatReviewCommentsSection(reviewComments));
   }
-  if (sections.length === 0) {
+  const suffixSections: string[] = [];
+  const validSkills = referencedSkills?.filter((s) => Boolean(s.filePath)) ?? [];
+  if (validSkills.length > 0) {
+    suffixSections.push(formatReferencedSkillsSection(validSkills));
+  }
+  if (prefixSections.length === 0 && suffixSections.length === 0) {
     return text;
   }
+  const parts: string[] = [...prefixSections];
   const trimmed = text.trim();
-  if (!trimmed) {
-    return sections.join('\n\n');
+  if (trimmed) {
+    parts.push(trimmed);
   }
-  return `${sections.join('\n\n')}\n\n${trimmed}`;
+  parts.push(...suffixSections);
+  return parts.join('\n\n');
 }
