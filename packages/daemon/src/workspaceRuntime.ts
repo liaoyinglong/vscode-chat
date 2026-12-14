@@ -22,9 +22,33 @@ import { KeepaliveManager, type OpenSessionDescriptor } from './keepalive.js';
 import { PiBackend } from './piBackend.js';
 import { SessionStore } from './sessionStore.js';
 import { mergeSlashItems, scanLocalSkills } from './skillScanner.js';
+import { type AttachmentInput, DuneSqliteStore } from './sqliteStore.js';
 import { readGitBranch } from './usageService.js';
 
 const LOCAL_SKILLS_CACHE_TTL_MS = 60_000;
+
+function extractPromptImages(
+  prompt: string | ContentBlock[],
+  displayPrompt: string
+): AttachmentInput[] {
+  if (!Array.isArray(prompt)) {
+    return [];
+  }
+  const tokens = Array.from(displayPrompt.matchAll(/\[#image\d+\]/g)).map((m) => m[0]);
+  const images: AttachmentInput[] = [];
+  for (const block of prompt) {
+    if (block.type !== 'image' || typeof block.data !== 'string' || !block.data.trim()) {
+      continue;
+    }
+    const index = images.length;
+    images.push({
+      token: tokens[index] ?? `[#image${index + 1}]`,
+      mimeType: typeof block.mimeType === 'string' && block.mimeType ? block.mimeType : 'image/png',
+      data: block.data,
+    });
+  }
+  return images;
+}
 
 export interface AgentRuntime {
   agentId: AgentId;
@@ -49,6 +73,7 @@ export type WorkspaceEventListener = (evt: WorkspaceRuntimeEvent) => void;
 export interface WorkspaceRuntimeOptions {
   cwd: string;
   homeDir?: string;
+  sqliteStore: DuneSqliteStore;
   getConfig: () => DaemonConfig;
   log?: (msg: string) => void;
   onEvent?: WorkspaceEventListener;
@@ -58,6 +83,7 @@ export class WorkspaceRuntime {
   public readonly workspaceKey: string;
   public readonly cwd: string;
   private readonly homeDir?: string;
+  private readonly sqliteStore: DuneSqliteStore;
   private readonly getConfig: () => DaemonConfig;
   private readonly log: (msg: string) => void;
   private readonly onEvent?: WorkspaceEventListener;
@@ -69,6 +95,7 @@ export class WorkspaceRuntime {
     this.cwd = options.cwd;
     this.workspaceKey = normalizeWorkspacePath(options.cwd);
     this.homeDir = options.homeDir;
+    this.sqliteStore = options.sqliteStore;
     this.getConfig = options.getConfig;
     this.log = options.log ?? (() => {});
     this.onEvent = options.onEvent;
@@ -244,7 +271,21 @@ export class WorkspaceRuntime {
     const rt = this.runtimes[agentId];
     if (!rt.store.isLoaded(sessionId) || !rt.backend.hasLiveSession(sessionId)) {
       const turns = await rt.backend.loadSession(sessionId);
-      rt.store.setSessionTurns(sessionId, turns);
+      const sessionImages = this.sqliteStore.getSessionImages(
+        this.workspaceKey,
+        agentId,
+        sessionId
+      );
+      const hydratedTurns =
+        sessionImages.size > 0
+          ? turns.map((turn, idx) => {
+              const images = sessionImages.get(idx);
+              return turn.role === 'user' && images && images.length > 0
+                ? { ...turn, images }
+                : turn;
+            })
+          : turns;
+      rt.store.setSessionTurns(sessionId, hydratedTurns);
       this.persistSummaries(agentId);
     }
     return rt.store.getSessions().find((s) => s.id === sessionId) ?? null;
@@ -264,6 +305,8 @@ export class WorkspaceRuntime {
       await rt.backend.deleteSession(sessionId);
     }
     rt.store.removeSession(sessionId);
+    this.sqliteStore.deleteSessionData(this.workspaceKey, agentId, sessionId);
+    this.sqliteStore.runGarbageCollection();
     this.persistSummaries(agentId);
   }
 
@@ -278,7 +321,31 @@ export class WorkspaceRuntime {
     if (!rt.backend.hasLiveSession(sessionId)) {
       await rt.backend.loadSession(sessionId);
     }
-    rt.store.appendUserTurn(sessionId, displayPrompt);
+    const promptImages = extractPromptImages(prompt, displayPrompt);
+    const savedImages =
+      promptImages.length > 0
+        ? promptImages.map((img) => ({
+            token: img.token,
+            mimeType: img.mimeType,
+            dataUrl: `data:${img.mimeType};base64,${img.data}`,
+          }))
+        : undefined;
+    const userTurnIndex = rt.store.appendUserTurn(sessionId, displayPrompt, savedImages);
+    if (promptImages.length > 0) {
+      try {
+        this.sqliteStore.saveTurnImages({
+          workspaceKey: this.workspaceKey,
+          agentId,
+          sessionId,
+          turnIndex: userTurnIndex,
+          images: promptImages,
+        });
+      } catch (err) {
+        this.log(
+          `[sqlite] failed to persist turn images: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+    }
     this.persistSummaries(agentId);
     if (!isKeepalive) {
       const session = rt.store.getSessions().find((s) => s.id === sessionId);
@@ -362,6 +429,7 @@ export class WorkspaceRuntime {
 export class WorkspaceRuntimeManager {
   private readonly workspaces = new Map<string, WorkspaceRuntime>();
   private readonly homeDir?: string;
+  private readonly sqliteStore: DuneSqliteStore;
   private readonly getConfig: () => DaemonConfig;
   private readonly log: (msg: string) => void;
   private readonly onEvent?: WorkspaceEventListener;
@@ -376,6 +444,10 @@ export class WorkspaceRuntimeManager {
     this.getConfig = options.getConfig;
     this.log = options.log ?? (() => {});
     this.onEvent = options.onEvent;
+    this.sqliteStore = new DuneSqliteStore({
+      homeDir: this.homeDir,
+      log: this.log,
+    });
   }
 
   public getOrCreate(cwd: string): WorkspaceRuntime {
@@ -387,6 +459,7 @@ export class WorkspaceRuntimeManager {
     const created = new WorkspaceRuntime({
       cwd,
       homeDir: this.homeDir,
+      sqliteStore: this.sqliteStore,
       getConfig: this.getConfig,
       log: this.log,
       onEvent: this.onEvent,
@@ -414,5 +487,6 @@ export class WorkspaceRuntimeManager {
       ws.dispose();
     }
     this.workspaces.clear();
+    this.sqliteStore.close();
   }
 }

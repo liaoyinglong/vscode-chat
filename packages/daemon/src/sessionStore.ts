@@ -2,6 +2,7 @@ import type {
   AcpToolCallPayload,
   PersistedSession,
   PersistedTurn,
+  PersistedTurnImage,
 } from '@vscode-chat/shared/protocol';
 import type { AcpSessionSummary } from './acpClient.js';
 
@@ -161,15 +162,21 @@ export class SessionStore {
     this.activeSessionId = sessionId;
   }
 
-  public appendUserTurn(sessionId: string, text: string): void {
+  public appendUserTurn(
+    sessionId: string,
+    text: string,
+    images?: PersistedTurnImage[]
+  ): number {
     const session = this.ensureSession(sessionId);
     if (session.turns.length === 0) {
       session.title = text.trim().slice(0, 48) || 'New Thread';
     }
+    const userTurnIndex = session.turns.length;
     session.turns.push({
       id: `user-${Date.now()}`,
       role: 'user',
       text,
+      ...(images && images.length > 0 ? { images } : {}),
       createdAt: Date.now(),
     });
     session.turns.push({
@@ -183,6 +190,7 @@ export class SessionStore {
     });
     session.updatedAt = Date.now();
     this.loadedSessions.add(sessionId);
+    return userTurnIndex;
   }
 
   public appendAssistantChunk(sessionId: string, text: string): void {

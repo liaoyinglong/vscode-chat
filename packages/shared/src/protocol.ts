@@ -32,12 +32,20 @@ export interface AcpTurnFinishedPayload {
   stopReason: string;
 }
 
+export interface PersistedTurnImage {
+  token: string;
+  mimeType: string;
+  dataUrl: string;
+  name?: string;
+}
+
 export interface PersistedTurn {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   thought?: string;
   toolCalls?: AcpToolCallPayload[];
+  images?: PersistedTurnImage[];
   isStreaming?: boolean;
   stopReason?: string;
   error?: string;

@@ -108,9 +108,13 @@ function hydrateSessions(
       title: s.title,
       turns: s.turns.map((t, idx) => {
         const prev = prevTurns[idx];
-        const preservedImages =
-          prev && prev.role === 'user' && prev.text === t.text ? prev.images : undefined;
-        return preservedImages ? { ...t, images: preservedImages } : { ...t };
+        const hydratedImages =
+          t.images && t.images.length > 0
+            ? t.images.map((img) => ({ ...img, id: `${t.id}:${img.token}` }))
+            : prev && prev.role === 'user' && prev.text === t.text
+              ? prev.images
+              : undefined;
+        return hydratedImages ? { ...t, images: hydratedImages } : { ...t, images: undefined };
       }),
       createdAt: s.createdAt,
       updatedAt: s.updatedAt,
