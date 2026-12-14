@@ -8,3 +8,8 @@
 ## Lint
 
 - Run `pnpm run lint:ast` (`ast-grep scan`) to enforce repository AST rules (`rules/`).
+- Run `pnpm run check` (`lint:ast && typecheck && test && build`) as the full pre-finish gate.
+
+## Daemon
+
+- Do not restart `duneagent` or add auto-restart steps to `build` scripts unless explicitly asked; active chat sessions may depend on the running daemon.

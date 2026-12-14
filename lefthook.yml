@@ -1,0 +1,8 @@
+pre-commit:
+  commands:
+    lint-ast:
+      run: pnpm run lint:ast
+    typecheck:
+      run: pnpm run typecheck
+    test-affected:
+      run: pnpm run test:affected

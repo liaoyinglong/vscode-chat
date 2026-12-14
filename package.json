@@ -11,6 +11,7 @@
     "uninstall:cli": "node scripts/uninstall-cli.mjs",
     "typecheck": "pnpm run build:shared && pnpm run build:daemon && pnpm -r run typecheck",
     "lint:ast": "ast-grep scan",
+    "check": "pnpm run lint:ast && pnpm run typecheck && pnpm run test && pnpm run build",
     "test:shared": "vitest run packages/shared/test",
     "test:daemon": "vitest run packages/daemon/test",
     "test:vscode": "vitest run apps/vscode/test",
@@ -23,6 +24,7 @@
   "devDependencies": {
     "@ast-grep/cli": "^0.51.4",
     "@types/node": "^26.6.12",
+    "lefthook": "^2.3.2",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }
