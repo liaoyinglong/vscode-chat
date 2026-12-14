@@ -43,6 +43,7 @@ function runOrExit(cmd, args, opts = {}) {
   const result = spawnSync(cmd, args, {
     cwd: repoRoot,
     stdio: 'inherit',
+    shell: process.platform === 'win32',
     ...opts,
   });
   if (result.error) {
@@ -69,27 +70,38 @@ function main() {
     process.exit(1);
   }
 
-  fs.chmodSync(cliPath, 0o755);
+  if (process.platform !== 'win32') {
+    fs.chmodSync(cliPath, 0o755);
+  }
   fs.mkdirSync(binDir, { recursive: true });
 
-  let existingStat = null;
-  try {
-    existingStat = fs.lstatSync(linkPath);
-  } catch (err) {
-    if (err && err.code !== 'ENOENT') {
-      throw err;
+  if (process.platform === 'win32') {
+    const cmdPath = path.join(binDir, `${binName}.cmd`);
+    const shPath = linkPath;
+    const cmdContent = `@echo off\r\n"${process.execPath}" "${cliPath}" %*\r\n`;
+    const shContent = `#!/bin/sh\nexec "${process.execPath.replace(/\\/g, '/')}" "${cliPath.replace(/\\/g, '/')}" "$@"\n`;
+    fs.writeFileSync(cmdPath, cmdContent, 'utf8');
+    fs.writeFileSync(shPath, shContent, 'utf8');
+  } else {
+    let existingStat = null;
+    try {
+      existingStat = fs.lstatSync(linkPath);
+    } catch (err) {
+      if (err && err.code !== 'ENOENT') {
+        throw err;
+      }
     }
-  }
 
-  if (existingStat) {
-    if (existingStat.isDirectory() && !existingStat.isSymbolicLink()) {
-      console.error(`Refusing to overwrite directory: ${linkPath}`);
-      process.exit(1);
+    if (existingStat) {
+      if (existingStat.isDirectory() && !existingStat.isSymbolicLink()) {
+        console.error(`Refusing to overwrite directory: ${linkPath}`);
+        process.exit(1);
+      }
+      fs.unlinkSync(linkPath);
     }
-    fs.unlinkSync(linkPath);
-  }
 
-  fs.symlinkSync(cliPath, linkPath);
+    fs.symlinkSync(cliPath, linkPath);
+  }
 
   const versionResult = spawnSync(process.execPath, [cliPath, '--version'], {
     encoding: 'utf8',
@@ -97,7 +109,11 @@ function main() {
   const version = versionResult.status === 0 ? versionResult.stdout.trim() : 'unknown';
 
   console.log(`Installed ${binName} ${version}`);
-  console.log(`  ${linkPath} -> ${cliPath}`);
+  if (process.platform === 'win32') {
+    console.log(`  ${path.join(binDir, `${binName}.cmd`)} -> ${cliPath}`);
+  } else {
+    console.log(`  ${linkPath} -> ${cliPath}`);
+  }
 
   if (restart) {
     const restartResult = spawnSync(process.execPath, [cliPath, 'daemon', 'restart', '--if-running'], {
@@ -123,12 +139,23 @@ function main() {
 
   const pathDirs = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
   const resolvedBinDir = path.resolve(binDir);
-  const inPath = pathDirs.some((dir) => path.resolve(dir) === resolvedBinDir);
+  const isWin = process.platform === 'win32';
+  const inPath = pathDirs.some((dir) => {
+    const resolved = path.resolve(dir);
+    return isWin
+      ? resolved.toLowerCase() === resolvedBinDir.toLowerCase()
+      : resolved === resolvedBinDir;
+  });
   if (!inPath) {
     console.warn('');
     console.warn(`Warning: ${binDir} is not in your PATH.`);
-    console.warn(`Add this to your shell profile:`);
-    console.warn(`  export PATH="${binDir}:$PATH"`);
+    if (isWin) {
+      console.warn(`Add it to your User PATH in PowerShell:`);
+      console.warn(`  [Environment]::SetEnvironmentVariable("Path", "$env:Path;${binDir}", "User")`);
+    } else {
+      console.warn(`Add this to your shell profile:`);
+      console.warn(`  export PATH="${binDir}:$PATH"`);
+    }
   }
 }
 

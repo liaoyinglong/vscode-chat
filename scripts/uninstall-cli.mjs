@@ -34,43 +34,70 @@ function parseArgs(argv) {
   return { binDir, force };
 }
 
-function main() {
-  const { binDir, force } = parseArgs(process.argv.slice(2));
-  const linkPath = path.join(binDir, binName);
-
+function removeIfOwned(targetPath, force) {
   let stat = null;
   try {
-    stat = fs.lstatSync(linkPath);
+    stat = fs.lstatSync(targetPath);
   } catch (err) {
     if (err && err.code === 'ENOENT') {
-      console.log(`${binName} is not installed at ${linkPath}`);
-      return;
+      return false;
     }
     throw err;
   }
 
   if (stat.isDirectory() && !stat.isSymbolicLink()) {
-    console.error(`Refusing to remove directory: ${linkPath}`);
+    console.error(`Refusing to remove directory: ${targetPath}`);
     process.exit(1);
   }
 
   if (!force) {
-    if (!stat.isSymbolicLink()) {
-      console.error(`Refusing to remove non-symlink file: ${linkPath} (use --force to override)`);
-      process.exit(1);
-    }
-    const target = fs.readlinkSync(linkPath);
-    const resolvedTarget = path.resolve(path.dirname(linkPath), target);
-    if (resolvedTarget !== cliPath) {
-      console.error(
-        `Refusing to remove symlink pointing elsewhere: ${linkPath} -> ${target} (use --force to override)`
-      );
+    if (stat.isSymbolicLink()) {
+      const target = fs.readlinkSync(targetPath);
+      const resolvedTarget = path.resolve(path.dirname(targetPath), target);
+      if (resolvedTarget !== cliPath) {
+        console.error(
+          `Refusing to remove symlink pointing elsewhere: ${targetPath} -> ${target} (use --force to override)`
+        );
+        process.exit(1);
+      }
+    } else if (process.platform === 'win32') {
+      const content = fs.readFileSync(targetPath, 'utf8');
+      const normalizedCli = cliPath.replace(/\\/g, '/');
+      if (!content.includes(cliPath) && !content.includes(normalizedCli)) {
+        console.error(
+          `Refusing to remove shim not pointing to this repo: ${targetPath} (use --force to override)`
+        );
+        process.exit(1);
+      }
+    } else {
+      console.error(`Refusing to remove non-symlink file: ${targetPath} (use --force to override)`);
       process.exit(1);
     }
   }
 
-  fs.unlinkSync(linkPath);
-  console.log(`Removed ${linkPath}`);
+  fs.unlinkSync(targetPath);
+  console.log(`Removed ${targetPath}`);
+  return true;
+}
+
+function main() {
+  const { binDir, force } = parseArgs(process.argv.slice(2));
+  const linkPath = path.join(binDir, binName);
+  const targets =
+    process.platform === 'win32' ? [path.join(binDir, `${binName}.cmd`), linkPath] : [linkPath];
+
+  let removedAny = false;
+  for (const targetPath of targets) {
+    if (removeIfOwned(targetPath, force)) {
+      removedAny = true;
+    }
+  }
+
+  if (!removedAny) {
+    console.log(`${binName} is not installed at ${targets[0]}`);
+    return;
+  }
+
   console.log(`Config and session data in ~/.config/duneagent/ were preserved.`);
 }
 
