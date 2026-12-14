@@ -5,6 +5,7 @@ import type { ContentBlock } from '@agentclientprotocol/sdk';
 import {
   DEFAULT_DAEMON_CONFIG,
   getDaemonConfigPath,
+  loadDaemonConfig,
   normalizeWorkspacePath,
   resolveQuotaGroupKey,
   saveDaemonConfig,
@@ -226,7 +227,7 @@ export function activate(context: vscode.ExtensionContext): void {
     viewState.setTitle(
       label && label !== 'New Thread'
         ? `${statusPrefix}${agentPrefix}${label.slice(0, 28)}`
-        : `${statusPrefix}${agentPrefix}VSCode Chat`
+        : `${statusPrefix}${agentPrefix}${viewState.placement === 'sidebar' ? 'New Thread' : 'Dune'}`
     );
   };
 
@@ -620,9 +621,29 @@ export function activate(context: vscode.ExtensionContext): void {
         case 'webview/openTab':
           void vscode.commands.executeCommand('vscodeChat.openTab');
           break;
-        case 'webview/openSettings':
-          void vscode.commands.executeCommand('workbench.action.openSettings', 'vscodeChat.');
+        case 'webview/openSettings': {
+          const picked = await vscode.window.showQuickPick(
+            [
+              {
+                label: '$(gear) Daemon Config (~/.config/duneagent/config.json)',
+                description: '默认 Agent、模型、推理强度、CLI 路径与 Keep-Alive',
+                action: 'daemon' as const,
+              },
+              {
+                label: '$(paintcan) VS Code UI Settings',
+                description: '字号、工具调用与思考过程默认折叠状态',
+                action: 'vscode' as const,
+              },
+            ],
+            { placeHolder: '选择要打开的设置' }
+          );
+          if (picked?.action === 'daemon') {
+            void vscode.commands.executeCommand('vscodeChat.openDaemonConfig');
+          } else if (picked?.action === 'vscode') {
+            void vscode.commands.executeCommand('workbench.action.openSettings', 'vscodeChat.');
+          }
           break;
+        }
         case 'webview/openDiff':
           await openNativeDiff(diffProvider, message.payload);
           break;
@@ -955,6 +976,16 @@ export function activate(context: vscode.ExtensionContext): void {
         broadcastAll({
           type: 'host/settingsUpdated',
           payload: { settings: getCombinedSettings() },
+        });
+      }
+    }),
+    vscode.workspace.onDidSaveTextDocument((doc) => {
+      const configPath = path.resolve(getDaemonConfigPath());
+      if (path.resolve(doc.uri.fsPath) === configPath) {
+        const next = loadDaemonConfig();
+        void daemon.request('config/update', { patch: next }).catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          output.appendLine(`[daemon] failed to reload saved config: ${msg}`);
         });
       }
     }),

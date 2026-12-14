@@ -254,19 +254,6 @@ export function App() {
       .map((id) => chatState.sessions[id])
       .filter((s): s is NonNullable<typeof s> => Boolean(s));
 
-  const dotStyle = () => {
-    switch (chatState.connectionState) {
-      case 'ready':
-        return styles.dotReady;
-      case 'connecting':
-        return styles.dotConnecting;
-      case 'error':
-        return styles.dotError;
-      default:
-        return styles.dotDisconnected;
-    }
-  };
-
   const activeQueuedPrompts = () => {
     const sid = chatState.activeSessionId;
     if (!sid) {
@@ -321,15 +308,11 @@ export function App() {
       <header {...stylex.props(styles.header)}>
         <div {...stylex.props(styles.headerLeft)}>
           <span
-            {...stylex.props(styles.statusDot, dotStyle())}
-            title={`ACP: ${chatState.connectionState}`}
-          />
-          <span {...stylex.props(styles.title)}>
+            {...stylex.props(styles.title)}
+            title={getActiveSession()?.title ?? 'New Thread'}
+          >
             {getActiveSession()?.title ?? 'New Thread'}
           </span>
-          <Show when={chatState.workspaceName}>
-            <span {...stylex.props(styles.workspaceTag)}>{chatState.workspaceName}</span>
-          </Show>
         </div>
 
         <div {...stylex.props(styles.headerActions)}>

@@ -210,6 +210,9 @@ export class ChatSidebarViewProvider implements vscode.WebviewViewProvider {
         placement: 'sidebar',
       },
       {
+        setTitle: (title) => {
+          webviewView.title = title;
+        },
         setBadge: (badge) => {
           webviewView.badge = badge;
         },

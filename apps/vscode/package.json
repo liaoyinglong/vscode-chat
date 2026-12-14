@@ -17,7 +17,7 @@
       "activitybar": [
         {
           "id": "vscode-chat",
-          "title": "VSCode Chat",
+          "title": "Dune",
           "icon": "media/chat-icon.svg"
         }
       ]
