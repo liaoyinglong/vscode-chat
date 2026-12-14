@@ -134,4 +134,70 @@ describe('DaemonServer HTTP & WS', () => {
       await server.close();
     }
   });
+
+  it('falls back to an ephemeral port when the requested port is in use', async () => {
+    const homeDir = makeTempDir();
+    const server1 = new DaemonServer({ host: '127.0.0.1', port: 0, homeDir });
+    const info1 = await server1.start();
+    const server2 = new DaemonServer({ host: '127.0.0.1', port: info1.port, homeDir });
+    try {
+      const info2 = await server2.start();
+      expect(info2.port).toBeGreaterThan(0);
+      expect(info2.port).not.toBe(info1.port);
+    } finally {
+      await server2.close();
+      await server1.close();
+    }
+  });
+
+  it('serves dashboard HTML and loopback APIs without bearer token', async () => {
+    const homeDir = makeTempDir();
+    const server = new DaemonServer({ host: '127.0.0.1', port: 0, homeDir });
+    try {
+      const info = await server.start();
+      const base = `http://${info.host}:${info.port}`;
+
+      const htmlRes = await fetch(`${base}/dashboard`);
+      expect(htmlRes.status).toBe(200);
+      expect(htmlRes.headers.get('content-type')).toContain('text/html');
+      expect(await htmlRes.text()).toContain('Dune Daemon Dashboard');
+
+      const apiRes = await fetch(`${base}/api/dashboard`);
+      expect(apiRes.status).toBe(200);
+      const payload = (await apiRes.json()) as {
+        daemon: { port: number };
+        todayUsage: { inputTokens: number; outputTokens: number; cacheReadTokens: number };
+        sessions: unknown[];
+      };
+      expect(payload.daemon.port).toBe(info.port);
+      expect(payload.todayUsage.inputTokens).toBe(0);
+      expect(payload.sessions).toEqual([]);
+
+      const badToggle = await fetch(`${base}/api/keepalive/session`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enabled: false }),
+      });
+      expect(badToggle.status).toBe(400);
+
+      const okToggle = await fetch(`${base}/api/keepalive/session`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          workspaceKey: '/repo-test',
+          agentId: 'agy',
+          sessionId: 'sess-1',
+          enabled: false,
+        }),
+      });
+      expect(okToggle.status).toBe(200);
+      expect(await okToggle.json()).toEqual({ ok: true, enabled: false });
+
+      // Existing config endpoint remains token-protected.
+      const cfgUnauth = await fetch(`${base}/api/config`);
+      expect(cfgUnauth.status).toBe(401);
+    } finally {
+      await server.close();
+    }
+  });
 });

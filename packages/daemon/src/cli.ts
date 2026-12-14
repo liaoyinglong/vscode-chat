@@ -9,7 +9,7 @@ import {
   requestDaemonShutdown,
   writeDaemonState,
 } from './lifecycle.js';
-import { DAEMON_VERSION, DaemonServer } from './server.js';
+import { DAEMON_VERSION, DEFAULT_DAEMON_PORT, DaemonServer } from './server.js';
 
 interface ParsedArgs {
   command: string;
@@ -33,7 +33,7 @@ function parseArgs(argv: string[]): ParsedArgs {
   let ifRunning = false;
   let json = false;
   let host = '127.0.0.1';
-  let port = 0;
+  let port = DEFAULT_DAEMON_PORT;
   let homeDir: string | undefined;
 
   for (let i = cursor + 1; i < args.length; i += 1) {
@@ -72,7 +72,7 @@ function printUsage(): void {
       '  --foreground, -f   Run in foreground instead of detaching',
       '  --if-running       With restart, do nothing if daemon is not running',
       '  --host <host>      Bind host (default: 127.0.0.1)',
-      '  --port <port>      Bind port (default: ephemeral)',
+      '  --port <port>      Bind port (default: 53827, falls back if in use)',
       '  --home <dir>       Override config/state directory (~/.config/duneagent)',
       '  --json             Output status as JSON',
       '  --version, -v      Show duneagent version',

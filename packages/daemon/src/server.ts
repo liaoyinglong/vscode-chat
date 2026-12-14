@@ -19,11 +19,13 @@ import {
   normalizeWorkspacePath,
   saveDaemonConfig,
 } from './config.js';
+import { renderDashboardHtml } from './dashboard.js';
 import { formatKeepalivePrompt, type OpenSessionDescriptor } from './keepalive.js';
 import { DaemonQuotaCache } from './usageService.js';
 import { WorkspaceRuntimeManager } from './workspaceRuntime.js';
 
 export const DAEMON_VERSION = '0.1.0';
+export const DEFAULT_DAEMON_PORT = 53827;
 const KEEPALIVE_TICK_MS = 10_000;
 
 interface PanelSubscription {
@@ -70,7 +72,7 @@ export class DaemonServer {
 
   constructor(options: DaemonServerOptions = {}) {
     this.host = options.host ?? '127.0.0.1';
-    this.requestedPort = options.port ?? 0;
+    this.requestedPort = options.port ?? DEFAULT_DAEMON_PORT;
     this.token = options.token ?? crypto.randomBytes(24).toString('hex');
     this.homeDir = options.homeDir;
     this.log = options.log ?? (() => {});
@@ -147,6 +149,30 @@ export class DaemonServer {
   }
 
   public async start(): Promise<StartedDaemonInfo> {
+    try {
+      await this.listenOnPort(this.requestedPort);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (this.requestedPort > 0 && code === 'EADDRINUSE') {
+        this.log(
+          `Port ${this.requestedPort} is already in use; falling back to an ephemeral port`
+        );
+        await this.listenOnPort(0);
+      } else {
+        throw err;
+      }
+    }
+
+    this.keepaliveTimer = setInterval(() => {
+      void this.runKeepaliveTick();
+    }, KEEPALIVE_TICK_MS);
+    this.keepaliveTimer.unref?.();
+
+    this.log(`Daemon listening on http://${this.host}:${this.actualPort}`);
+    return this.address;
+  }
+
+  private async listenOnPort(port: number): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       const onError = (err: Error) => {
         this.httpServer.off('listening', onListening);
@@ -162,16 +188,8 @@ export class DaemonServer {
       };
       this.httpServer.once('error', onError);
       this.httpServer.once('listening', onListening);
-      this.httpServer.listen(this.requestedPort, this.host);
+      this.httpServer.listen(port, this.host);
     });
-
-    this.keepaliveTimer = setInterval(() => {
-      void this.runKeepaliveTick();
-    }, KEEPALIVE_TICK_MS);
-    this.keepaliveTimer.unref?.();
-
-    this.log(`Daemon listening on http://${this.host}:${this.actualPort}`);
-    return this.address;
   }
 
   public async close(): Promise<void> {
@@ -279,6 +297,81 @@ export class DaemonServer {
       return;
     }
 
+    const isLoopback = this.isLoopbackAddress(req.socket.remoteAddress);
+
+    if (method === 'GET' && url.pathname === '/dashboard') {
+      if (!isLoopback) {
+        this.writeJson(res, 403, { error: 'Dashboard is only accessible from localhost' });
+        return;
+      }
+      const html = renderDashboardHtml();
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Content-Length': Buffer.byteLength(html),
+      });
+      res.end(html);
+      return;
+    }
+
+    if (method === 'GET' && url.pathname === '/api/dashboard') {
+      if (!isLoopback && !this.isValidToken(this.extractBearerToken(req))) {
+        this.writeJson(res, 401, { error: 'Unauthorized' });
+        return;
+      }
+      this.writeJson(res, 200, this.buildDashboardPayload());
+      return;
+    }
+
+    if (method === 'POST' && url.pathname === '/api/keepalive/session') {
+      if (!isLoopback && !this.isValidToken(this.extractBearerToken(req))) {
+        this.writeJson(res, 401, { error: 'Unauthorized' });
+        return;
+      }
+      try {
+        const body = (await this.readJsonBody(req)) as {
+          workspaceKey?: unknown;
+          agentId?: unknown;
+          sessionId?: unknown;
+          enabled?: unknown;
+        };
+        if (
+          typeof body.workspaceKey !== 'string' ||
+          !body.workspaceKey ||
+          (body.agentId !== 'agy' && body.agentId !== 'pi') ||
+          typeof body.sessionId !== 'string' ||
+          !body.sessionId ||
+          typeof body.enabled !== 'boolean'
+        ) {
+          this.writeJson(res, 400, {
+            error: 'Invalid payload: expected workspaceKey, agentId, sessionId, enabled',
+          });
+          return;
+        }
+        const applied = this.workspaceManager.setSessionKeepaliveEnabled(
+          body.workspaceKey,
+          body.agentId,
+          body.sessionId,
+          body.enabled
+        );
+        if (applied) {
+          const ws = this.findWorkspaceByKey(body.workspaceKey);
+          const status = ws?.getKeepaliveStatus(body.agentId, body.sessionId) ?? null;
+          if (status) {
+            this.broadcastToWorkspace(body.workspaceKey, body.agentId, {
+              type: 'daemon/keepaliveStatus',
+              payload: { sessionId: body.sessionId, status },
+            });
+          }
+        }
+        this.writeJson(res, 200, { ok: true, enabled: body.enabled });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.writeJson(res, 500, { error: message });
+      }
+      return;
+    }
+
     if (!this.isValidToken(this.extractBearerToken(req))) {
       this.writeJson(res, 401, { error: 'Unauthorized' });
       return;
@@ -311,6 +404,73 @@ export class DaemonServer {
       const message = err instanceof Error ? err.message : String(err);
       this.writeJson(res, 500, { error: message });
     }
+  }
+
+  private isLoopbackAddress(remoteAddress?: string): boolean {
+    if (!remoteAddress) {
+      return false;
+    }
+    return (
+      remoteAddress === '127.0.0.1' ||
+      remoteAddress === '::1' ||
+      remoteAddress === '::ffff:127.0.0.1'
+    );
+  }
+
+  private buildDashboardPayload() {
+    const todayUsage = this.workspaceManager.getDailyUsageSummary();
+    const sessionUsageRows = this.workspaceManager.getDailyUsageBySession(todayUsage.date);
+    const usageMap = new Map<string, { inputTokens: number; outputTokens: number; cacheReadTokens: number }>();
+    for (const row of sessionUsageRows) {
+      usageMap.set(`${row.workspaceKey}:${row.agentId}:${row.sessionId}`, {
+        inputTokens: row.inputTokens,
+        outputTokens: row.outputTokens,
+        cacheReadTokens: row.cacheReadTokens,
+      });
+    }
+
+    const sessions = [];
+    for (const ws of this.workspaceManager.list()) {
+      for (const s of ws.keepalive.listSessions()) {
+        const usage = usageMap.get(`${ws.workspaceKey}:${s.agentId}:${s.sessionId}`) ?? {
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+        };
+        sessions.push({
+          workspaceKey: ws.workspaceKey,
+          agentId: s.agentId,
+          sessionId: s.sessionId,
+          title: s.title,
+          hasActivity: s.hasActivity,
+          count: s.count,
+          maxCount: s.maxCount,
+          capped: s.capped,
+          paused: s.paused,
+          keepaliveEnabled: !ws.keepalive.isSessionPaused(s.agentId, s.sessionId),
+          idleSince: s.idleSince,
+          lastPingAt: s.lastPingAt,
+          nextPingAt: s.nextPingAt,
+          sending: s.sending,
+          lastError: s.lastError,
+          todayUsage: usage,
+        });
+      }
+    }
+
+    return {
+      daemon: {
+        pid: process.pid,
+        version: DAEMON_VERSION,
+        host: this.host,
+        port: this.actualPort,
+        uptimeMs: Date.now() - this.startedAt,
+        activeClients: this.clientSubs.size,
+      },
+      todayUsage,
+      quotas: this.quotaCache.getCached(),
+      sessions,
+    };
   }
 
   private updateConfig(patch: Partial<DaemonConfigPayload>): DaemonConfig {

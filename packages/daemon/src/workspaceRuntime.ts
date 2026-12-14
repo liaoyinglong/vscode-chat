@@ -23,7 +23,12 @@ import { KeepaliveManager, type OpenSessionDescriptor } from './keepalive.js';
 import { PiBackend } from './piBackend.js';
 import { SessionStore } from './sessionStore.js';
 import { mergeSlashItems, scanLocalSkills } from './skillScanner.js';
-import { type AttachmentInput, DuneSqliteStore } from './sqliteStore.js';
+import {
+  type AttachmentInput,
+  type DailySessionUsageRow,
+  type DailyUsageTotals,
+  DuneSqliteStore,
+} from './sqliteStore.js';
 import { readGitBranch } from './usageService.js';
 
 const LOCAL_SKILLS_CACHE_TTL_MS = 60_000;
@@ -90,6 +95,10 @@ export class WorkspaceRuntime {
   private readonly onEvent?: WorkspaceEventListener;
   private readonly persistedState: WorkspacePersistedState;
   private readonly runtimes: Record<AgentId, AgentRuntime>;
+  private readonly lastSeenUsage = new Map<
+    string,
+    { inputTokens: number; outputTokens: number; cacheReadTokens: number }
+  >();
   public readonly keepalive: KeepaliveManager;
 
   constructor(options: WorkspaceRuntimeOptions) {
@@ -108,6 +117,9 @@ export class WorkspaceRuntime {
       intervalSeconds: cfg.keepaliveIntervalSeconds,
       maxDurationMinutes: cfg.keepaliveMaxDurationMinutes,
     });
+    for (const disabled of this.sqliteStore.listDisabledKeepaliveSessions(this.workspaceKey)) {
+      this.keepalive.setSessionPaused(disabled.agentId, disabled.sessionId, true);
+    }
 
     this.runtimes = {
       agy: this.createAgentRuntime('agy'),
@@ -189,6 +201,9 @@ export class WorkspaceRuntime {
           runtime.store.recordError(event.payload.sessionId, event.payload.message);
           this.keepalive.recordTurnError(agentId, event.payload.sessionId, event.payload.message);
         }
+        break;
+      case 'acp/usageUpdate':
+        this.recordDailyUsageDelta(agentId, event.payload.sessionId, event.payload.usage);
         break;
       case 'acp/sessionConfig':
         if (event.payload.config.modelId || event.payload.config.effortId) {
@@ -418,10 +433,69 @@ export class WorkspaceRuntime {
     this.keepalive.syncOpenSessions(openSessions);
   }
 
+  private recordDailyUsageDelta(
+    agentId: AgentId,
+    sessionId: string,
+    usage: ContextUsageState
+  ): void {
+    const key = `${agentId}:${sessionId}`;
+    const currentIn = Math.max(0, usage.inputTokens ?? 0);
+    const currentOut = Math.max(0, usage.outputTokens ?? 0);
+    const currentCacheRead = Math.max(0, usage.cacheReadTokens ?? 0);
+
+    const prev = this.lastSeenUsage.get(key);
+    this.lastSeenUsage.set(key, {
+      inputTokens: currentIn,
+      outputTokens: currentOut,
+      cacheReadTokens: currentCacheRead,
+    });
+
+    const deltaIn = prev ? (currentIn >= prev.inputTokens ? currentIn - prev.inputTokens : currentIn) : currentIn;
+    const deltaOut = prev
+      ? currentOut >= prev.outputTokens
+        ? currentOut - prev.outputTokens
+        : currentOut
+      : currentOut;
+    const deltaCacheRead = prev
+      ? currentCacheRead >= prev.cacheReadTokens
+        ? currentCacheRead - prev.cacheReadTokens
+        : currentCacheRead
+      : currentCacheRead;
+
+    if (deltaIn === 0 && deltaOut === 0 && deltaCacheRead === 0) {
+      return;
+    }
+
+    try {
+      this.sqliteStore.addDailyUsage({
+        workspaceKey: this.workspaceKey,
+        agentId,
+        sessionId,
+        inputTokens: deltaIn,
+        outputTokens: deltaOut,
+        cacheReadTokens: deltaCacheRead,
+      });
+    } catch (err) {
+      this.log(
+        `[sqlite] failed to persist daily usage: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
   public getKeepaliveStatus(agentId: AgentId, sessionId: string | null): KeepaliveSessionStatus | null {
     if (!sessionId) {
       return null;
     }
+    return this.keepalive.getSessionStatus(agentId, sessionId);
+  }
+
+  public setSessionKeepaliveEnabled(
+    agentId: AgentId,
+    sessionId: string,
+    enabled: boolean
+  ): KeepaliveSessionStatus | null {
+    this.keepalive.setSessionPaused(agentId, sessionId, !enabled);
+    this.sqliteStore.setSessionKeepaliveEnabled(this.workspaceKey, agentId, sessionId, enabled);
     return this.keepalive.getSessionStatus(agentId, sessionId);
   }
 
@@ -481,6 +555,29 @@ export class WorkspaceRuntimeManager {
 
   public list(): WorkspaceRuntime[] {
     return Array.from(this.workspaces.values());
+  }
+
+  public getDailyUsageSummary(date?: string): DailyUsageTotals {
+    return this.sqliteStore.getDailyUsageSummary(date);
+  }
+
+  public getDailyUsageBySession(date?: string): DailySessionUsageRow[] {
+    return this.sqliteStore.getDailyUsageBySession(date);
+  }
+
+  public setSessionKeepaliveEnabled(
+    workspaceKey: string,
+    agentId: AgentId,
+    sessionId: string,
+    enabled: boolean
+  ): boolean {
+    this.sqliteStore.setSessionKeepaliveEnabled(workspaceKey, agentId, sessionId, enabled);
+    const ws = this.workspaces.get(workspaceKey);
+    if (ws) {
+      ws.keepalive.setSessionPaused(agentId, sessionId, !enabled);
+      return true;
+    }
+    return false;
   }
 
   public applyConfig(cfg: DaemonConfig): void {

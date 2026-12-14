@@ -1,25 +1,28 @@
 ### What we're doing
 
-当会话中某一轮出现较大缓存丢失（本轮 prompt token `> 20k`，且相比上一轮有明显命中率骤降）时，在底部 `TelemetryBar` 的缓存指标上复用现有 warning/danger 配色并加警示图标，同时在对话时间线中插入一条类似保活分割线的紧凑提示。状态仅保存在内存中：底部样式会在下一轮命中率更新后自动恢复，时间线提示挂在对应回复上方便回溯。
+Add a zero-build local web dashboard served directly by the daemon at `http://127.0.0.1:53827/dashboard` so you can inspect all active sessions across workspaces, toggle keepalive per session, and see today's cumulative token/cache usage and quota windows in one place. Both today's usage totals and per-session keepalive overrides persist in the existing SQLite database so restarting the daemon does not lose them.
 
 ### Steps
 
-1. [x] 在 `packages/shared/src/protocol.ts` 定义 `CacheDropInfo`（`prevHitPercent`、`hitPercent`、`missedTokens`、`promptTokens`、`severity: 'warn' | 'danger'`）及共享判定函数 `detectCacheDrop`，并在 `ContextUsageState` 中新增可选字段 `lastCacheDrop?: CacheDropInfo | null`。
-2. [x] 在 `packages/daemon/src/acpClient.ts` 和 `packages/daemon/src/piBackend.ts` 的用量更新处调用 `detectCacheDrop`（要求上一轮已有缓存基准、本轮 `turnCacheRead !== null` 且 `turnIn + turnCacheRead > 20_000`；骤降 `>= 25` 个百分点为 `warn`，骤降 `>= 50` 个百分点为 `danger`），将结果写入 `lastCacheDrop` 并随 `acp/usageUpdate` 广播。
-3. [x] 在 `apps/vscode/src/webview/types.ts` 的 `ChatTurn` 中新增可选字段 `cacheDrop?: CacheDropInfo`，并在 `apps/vscode/src/webview/state/chatStore.ts` 处理 `acp/usageUpdate` 时，若存在 `lastCacheDrop` 则挂到当前会话最新一条 assistant turn 上（仅内存）。
-4. [x] 在 `apps/vscode/src/webview/components/TelemetryBar.tsx` 根据 `lastCacheDrop?.severity` 复用 `valueWarn` / `valueDanger` 配色，并在 `⚡` 缓存指标处显示警示图标，tooltip 中补充上一轮与本轮命中率及未缓存 token 数。
-5. [x] 在 `apps/vscode/src/webview/components/ChatTimeline.tsx` 复用 `KeepaliveGroupView` 的分割线视觉风格，在带有 `cacheDrop` 的回复后渲染一条紧凑的缓存丢失提示分割线（含前后命中率变化与未缓存量）。
-6. [x] 运行 `pnpm run typecheck && pnpm run build`，确认 shared、daemon、vscode 三端编译通过。
+1. **Default daemon port with fallback**: Set `DEFAULT_DAEMON_PORT = 53827` in `packages/daemon/src/server.ts` and `packages/daemon/src/cli.ts`; if binding that port fails with `EADDRINUSE`, log a warning and automatically retry on port `0` (ephemeral).
+2. **SQLite tables for usage and keepalive overrides**: Extend `packages/daemon/src/sqliteStore.ts` with `daily_usage` (keyed by local `date`, `workspace_key`, `agent_id`, `session_id` storing `input_tokens`, `output_tokens`, `cache_read_tokens`, `updated_at`) and `session_keepalive_overrides` (keyed by `workspace_key`, `agent_id`, `session_id` storing `enabled`, `updated_at`), plus read/write helpers and unit tests.
+3. **Per-session keepalive toggle**: Add `setSessionPaused` / `isSessionPaused` support to `packages/daemon/src/keepalive.ts` (persisted via SQLite in `workspaceRuntime.ts`) so disabled sessions stay tracked in the UI without sending keepalive pings.
+4. **Daily token/cache accumulation**: In `packages/daemon/src/workspaceRuntime.ts`, track the last seen cumulative `ContextUsageState` per session on `acp/usageUpdate` and write positive deltas into `sqliteStore` for the current local date (also expose today's aggregate and per-session rows).
+5. **Loopback dashboard API routes**: In `packages/daemon/src/server.ts`, allow unauthenticated loopback-only (`127.0.0.1` / `::1` / `::ffff:127.0.0.1`) access to `GET /dashboard`, `GET /api/dashboard`, and `POST /api/keepalive/session` while keeping auth unchanged for `/api/config`, `/api/shutdown`, and `/ws`.
+6. **Single-file dashboard HTML**: Create `packages/daemon/src/dashboard.ts` rendering a clean self-contained HTML page (no bundler or external CDN) with summary cards (active sessions, today's input/output/cache tokens and hit rate, `usageService` 5h/weekly quota windows), an active sessions table with per-session keepalive toggle buttons, manual refresh, and 5-second polling.
+7. **Tests and verification**: Add focused tests for port fallback, SQLite persistence, per-session keepalive override, and loopback auth/API routes, then run `pnpm run check` (`lint:ast && typecheck && test && build`).
 
 ### What we're NOT doing
 
-- 不引入 SQLite 或本地持久化（刷新/重载后不保留历史 `cacheDrop` 提示）
-- 不做可配置的阈值设置项或手动忽略/关闭按钮
-- 不修改现有保活（keepalive）触发策略或自动发起补偿请求
-- 不改动 `TelemetryBar` 的两行布局结构或新增独立弹窗/Toast
+- No historical trend charts, chart libraries, or multi-day analytics views.
+- No separate frontend build step or external CDN assets inside the daemon.
+- No WebSocket/SSE live push for the dashboard (5-second polling + manual refresh is enough).
+- No new `duneagent daemon dashboard` CLI subcommand or token-in-URL shortcut.
+- No backfilling of historical token usage prior to this change.
+- No relaxing token authentication on `/api/config`, `/api/shutdown`, or `/ws`.
 
 ### How we'll know it works
 
-1. 模拟或触发一次 `prompt > 20k` 且命中率较上一轮骤降 `>= 25%`（及 `>= 50%`）的回复后，底部 `⚡` 指标变为 warning（或 danger）色并显示警示图标，时间线中对应回复后出现缓存丢失分割线。
-2. 紧接着再进行一轮缓存命中率正常的回复，底部 `⚡` 指标自动恢复默认样式，但上一轮时间线里的提示分割线仍在原位。
-3. 首轮 cold start、无缓存字段的响应，以及 `prompt <= 20k` 的短对话，均不会触发任何警告样式或分割线。
+1. Start the daemon and open `http://127.0.0.1:53827/dashboard` in a browser (with no token in the URL) — active sessions across workspaces, today's token/cache totals, and quota windows load and auto-refresh every 5 seconds.
+2. Toggle keepalive off for one session on the dashboard, restart the daemon, and reload the page — that session remains disabled and stops receiving keepalive pings.
+3. Run a prompt that consumes tokens, verify today's input/output/cache totals increase on the dashboard, restart the daemon, and confirm today's totals are still there.

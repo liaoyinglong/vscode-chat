@@ -99,4 +99,27 @@ describe('KeepaliveManager', () => {
     expect(mgr.getSessionStatus('agy', 's1')?.capped).toBe(false);
     expect(mgr.getSessionStatus('agy', 's1')?.nextPingAt).toBe(420_000);
   });
+
+  it('skips due pings and exposes paused state for individually disabled sessions', () => {
+    const mgr = new KeepaliveManager({
+      enabledAgents: ['agy'],
+      intervalSeconds: 60,
+      maxDurationMinutes: 10,
+    });
+
+    mgr.recordUserPrompt('agy', 's1', 'Keep hot', 0);
+    mgr.recordTurnFinished('agy', 's1', 0);
+    mgr.recordUserPrompt('agy', 's2', 'Paused', 0);
+    mgr.recordTurnFinished('agy', 's2', 0);
+
+    mgr.setSessionPaused('agy', 's2', true);
+    expect(mgr.isSessionPaused('agy', 's2')).toBe(true);
+    expect(mgr.dueSessions(60_000)).toEqual([{ agentId: 'agy', sessionId: 's1' }]);
+    expect(mgr.getSessionStatus('agy', 's2')?.paused).toBe(true);
+    expect(mgr.getSessionStatus('agy', 's2')?.nextPingAt).toBeNull();
+    expect(mgr.listSessions()).toHaveLength(2);
+
+    mgr.setSessionPaused('agy', 's2', false);
+    expect(mgr.dueSessions(60_000)).toHaveLength(2);
+  });
 });

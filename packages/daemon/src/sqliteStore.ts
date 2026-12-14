@@ -24,6 +24,28 @@ export interface GcSummary {
   freedBytes: number;
 }
 
+export interface DailyUsageTotals {
+  date: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+}
+
+export interface DailySessionUsageRow extends DailyUsageTotals {
+  workspaceKey: string;
+  agentId: AgentId;
+  sessionId: string;
+  updatedAt: number;
+}
+
+export function formatLocalDateKey(now = Date.now()): string {
+  const d = new Date(now);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export interface DuneSqliteStoreOptions {
   homeDir?: string;
   maxAgeMs?: number;
@@ -130,6 +152,30 @@ export class DuneSqliteStore {
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
         PRIMARY KEY (workspace_key, agent_id, session_id, turn_index)
+      );
+
+      CREATE TABLE IF NOT EXISTS daily_usage (
+        date TEXT NOT NULL,
+        workspace_key TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (date, workspace_key, agent_id, session_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_daily_usage_date
+        ON daily_usage (date);
+
+      CREATE TABLE IF NOT EXISTS session_keepalive_overrides (
+        workspace_key TEXT NOT NULL,
+        agent_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        enabled INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (workspace_key, agent_id, session_id)
       );
     `);
   }
@@ -286,6 +332,197 @@ export class DuneSqliteStore {
     this.db
       .prepare('DELETE FROM turn_meta WHERE workspace_key = ? AND agent_id = ? AND session_id = ?')
       .run(workspaceKey, agentId, sessionId);
+    this.db
+      .prepare(
+        'DELETE FROM session_keepalive_overrides WHERE workspace_key = ? AND agent_id = ? AND session_id = ?'
+      )
+      .run(workspaceKey, agentId, sessionId);
+  }
+
+  public addDailyUsage(params: {
+    date?: string;
+    workspaceKey: string;
+    agentId: AgentId;
+    sessionId: string;
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+  }): void {
+    if (this.closed) {
+      return;
+    }
+    const input = Math.max(0, Math.round(params.inputTokens));
+    const output = Math.max(0, Math.round(params.outputTokens));
+    const cacheRead = Math.max(0, Math.round(params.cacheReadTokens));
+    if (input === 0 && output === 0 && cacheRead === 0) {
+      return;
+    }
+    const date = params.date ?? formatLocalDateKey();
+    const now = Date.now();
+    this.db
+      .prepare(
+        `
+        INSERT INTO daily_usage (
+          date, workspace_key, agent_id, session_id,
+          input_tokens, output_tokens, cache_read_tokens, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(date, workspace_key, agent_id, session_id)
+        DO UPDATE SET
+          input_tokens = input_tokens + excluded.input_tokens,
+          output_tokens = output_tokens + excluded.output_tokens,
+          cache_read_tokens = cache_read_tokens + excluded.cache_read_tokens,
+          updated_at = excluded.updated_at
+        `
+      )
+      .run(date, params.workspaceKey, params.agentId, params.sessionId, input, output, cacheRead, now);
+  }
+
+  public getDailyUsageSummary(date = formatLocalDateKey()): DailyUsageTotals {
+    if (this.closed) {
+      return { date, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
+    }
+    const row = this.db
+      .prepare(
+        `
+        SELECT
+          COALESCE(SUM(input_tokens), 0) AS inputTokens,
+          COALESCE(SUM(output_tokens), 0) AS outputTokens,
+          COALESCE(SUM(cache_read_tokens), 0) AS cacheReadTokens
+        FROM daily_usage
+        WHERE date = ?
+        `
+      )
+      .get(date) as { inputTokens: number; outputTokens: number; cacheReadTokens: number } | undefined;
+    return {
+      date,
+      inputTokens: Number(row?.inputTokens ?? 0),
+      outputTokens: Number(row?.outputTokens ?? 0),
+      cacheReadTokens: Number(row?.cacheReadTokens ?? 0),
+    };
+  }
+
+  public getDailyUsageBySession(date = formatLocalDateKey()): DailySessionUsageRow[] {
+    if (this.closed) {
+      return [];
+    }
+    const rows = this.db
+      .prepare(
+        `
+        SELECT
+          date,
+          workspace_key AS workspaceKey,
+          agent_id AS agentId,
+          session_id AS sessionId,
+          input_tokens AS inputTokens,
+          output_tokens AS outputTokens,
+          cache_read_tokens AS cacheReadTokens,
+          updated_at AS updatedAt
+        FROM daily_usage
+        WHERE date = ?
+        ORDER BY updated_at DESC
+        `
+      )
+      .all(date) as Array<{
+      date: string;
+      workspaceKey: string;
+      agentId: string;
+      sessionId: string;
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens: number;
+      updatedAt: number;
+    }>;
+    return rows.map((row) => ({
+      date: row.date,
+      workspaceKey: row.workspaceKey,
+      agentId: row.agentId === 'pi' ? 'pi' : 'agy',
+      sessionId: row.sessionId,
+      inputTokens: Number(row.inputTokens ?? 0),
+      outputTokens: Number(row.outputTokens ?? 0),
+      cacheReadTokens: Number(row.cacheReadTokens ?? 0),
+      updatedAt: Number(row.updatedAt ?? 0),
+    }));
+  }
+
+  public setSessionKeepaliveEnabled(
+    workspaceKey: string,
+    agentId: AgentId,
+    sessionId: string,
+    enabled: boolean
+  ): void {
+    if (this.closed) {
+      return;
+    }
+    const now = Date.now();
+    this.db
+      .prepare(
+        `
+        INSERT INTO session_keepalive_overrides (
+          workspace_key, agent_id, session_id, enabled, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(workspace_key, agent_id, session_id)
+        DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at
+        `
+      )
+      .run(workspaceKey, agentId, sessionId, enabled ? 1 : 0, now);
+  }
+
+  public getSessionKeepaliveEnabled(
+    workspaceKey: string,
+    agentId: AgentId,
+    sessionId: string
+  ): boolean | null {
+    if (this.closed) {
+      return null;
+    }
+    const row = this.db
+      .prepare(
+        `
+        SELECT enabled FROM session_keepalive_overrides
+        WHERE workspace_key = ? AND agent_id = ? AND session_id = ?
+        `
+      )
+      .get(workspaceKey, agentId, sessionId) as { enabled: number } | undefined;
+    if (!row) {
+      return null;
+    }
+    return Boolean(row.enabled);
+  }
+
+  public listDisabledKeepaliveSessions(
+    workspaceKey?: string
+  ): Array<{ workspaceKey: string; agentId: AgentId; sessionId: string }> {
+    if (this.closed) {
+      return [];
+    }
+    const rows = (
+      workspaceKey
+        ? this.db
+            .prepare(
+              `
+              SELECT workspace_key AS workspaceKey, agent_id AS agentId, session_id AS sessionId
+              FROM session_keepalive_overrides
+              WHERE enabled = 0 AND workspace_key = ?
+              `
+            )
+            .all(workspaceKey)
+        : this.db
+            .prepare(
+              `
+              SELECT workspace_key AS workspaceKey, agent_id AS agentId, session_id AS sessionId
+              FROM session_keepalive_overrides
+              WHERE enabled = 0
+              `
+            )
+            .all()
+    ) as Array<{ workspaceKey: string; agentId: string; sessionId: string }>;
+    return rows.map((row) => ({
+      workspaceKey: row.workspaceKey,
+      agentId: row.agentId === 'pi' ? 'pi' : 'agy',
+      sessionId: row.sessionId,
+    }));
   }
 
   public runGarbageCollection(now = Date.now()): GcSummary {

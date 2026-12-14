@@ -169,4 +169,63 @@ describe('DuneSqliteStore', () => {
       store.close();
     }
   });
+
+  it('persists daily usage deltas and session keepalive overrides across reopen', () => {
+    const homeDir = makeTempDir();
+    const store1 = new DuneSqliteStore({ homeDir, gcIntervalMs: 0 });
+    try {
+      store1.addDailyUsage({
+        date: '2026-12-14',
+        workspaceKey: '/repo-a',
+        agentId: 'agy',
+        sessionId: 's1',
+        inputTokens: 100,
+        outputTokens: 25,
+        cacheReadTokens: 400,
+      });
+      store1.addDailyUsage({
+        date: '2026-12-14',
+        workspaceKey: '/repo-a',
+        agentId: 'agy',
+        sessionId: 's1',
+        inputTokens: 50,
+        outputTokens: 10,
+        cacheReadTokens: 200,
+      });
+      store1.addDailyUsage({
+        date: '2026-12-14',
+        workspaceKey: '/repo-b',
+        agentId: 'pi',
+        sessionId: 's2',
+        inputTokens: 30,
+        outputTokens: 5,
+        cacheReadTokens: 0,
+      });
+      store1.setSessionKeepaliveEnabled('/repo-a', 'agy', 's1', false);
+    } finally {
+      store1.close();
+    }
+
+    const store2 = new DuneSqliteStore({ homeDir, gcIntervalMs: 0 });
+    try {
+      expect(store2.getDailyUsageSummary('2026-12-14')).toEqual({
+        date: '2026-12-14',
+        inputTokens: 180,
+        outputTokens: 40,
+        cacheReadTokens: 600,
+      });
+      expect(store2.getDailyUsageBySession('2026-12-14')).toHaveLength(2);
+      expect(store2.getSessionKeepaliveEnabled('/repo-a', 'agy', 's1')).toBe(false);
+      expect(store2.listDisabledKeepaliveSessions('/repo-a')).toEqual([
+        { workspaceKey: '/repo-a', agentId: 'agy', sessionId: 's1' },
+      ]);
+
+      store2.deleteSessionData('/repo-a', 'agy', 's1');
+      expect(store2.getSessionKeepaliveEnabled('/repo-a', 'agy', 's1')).toBeNull();
+      // Daily usage stays intact even after deleting a session.
+      expect(store2.getDailyUsageSummary('2026-12-14').inputTokens).toBe(180);
+    } finally {
+      store2.close();
+    }
+  });
 });

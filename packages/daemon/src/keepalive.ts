@@ -83,6 +83,7 @@ export function formatKeepalivePrompt(count: number, maxCount: number, now = Dat
 export class KeepaliveManager {
   private config: KeepaliveConfig;
   private paused = false;
+  private readonly pausedSessions = new Set<string>();
   private readonly sessions = new Map<string, TrackedSession>();
   private readonly notifiedCapped = new Set<string>();
 
@@ -121,6 +122,19 @@ export class KeepaliveManager {
   public togglePaused(): boolean {
     this.paused = !this.paused;
     return this.paused;
+  }
+
+  public isSessionPaused(agentId: AgentId, sessionId: string): boolean {
+    return this.pausedSessions.has(sessionKey(agentId, sessionId));
+  }
+
+  public setSessionPaused(agentId: AgentId, sessionId: string, paused: boolean): void {
+    const key = sessionKey(agentId, sessionId);
+    if (paused) {
+      this.pausedSessions.add(key);
+    } else {
+      this.pausedSessions.delete(key);
+    }
   }
 
   public updateConfig(raw: Partial<KeepaliveConfig>, now = Date.now()): void {
@@ -277,6 +291,9 @@ export class KeepaliveManager {
       if (!this.isAgentEnabled(session.agentId)) {
         continue;
       }
+      if (this.pausedSessions.has(sessionKey(session.agentId, session.sessionId))) {
+        continue;
+      }
       if (!session.hasActivity || session.capped || session.sending || session.inKeepaliveTurn) {
         continue;
       }
@@ -372,23 +389,63 @@ export class KeepaliveManager {
     if (!sessionId || !this.isAgentEnabled(agentId)) {
       return null;
     }
-    const session = this.sessions.get(sessionKey(agentId, sessionId));
+    const key = sessionKey(agentId, sessionId);
+    const session = this.sessions.get(key);
     if (!session || !session.hasActivity) {
       return null;
     }
+    const effectivePaused = this.paused || this.pausedSessions.has(key);
     return {
       agentId: session.agentId,
       sessionId: session.sessionId,
       enabled: true,
-      paused: this.paused,
+      paused: effectivePaused,
       count: session.count,
       maxCount: this.getMaxCount(),
       maxDurationMinutes: this.config.maxDurationMinutes,
       capped: session.capped,
-      nextPingAt: this.paused ? null : session.nextPingAt,
+      nextPingAt: effectivePaused ? null : session.nextPingAt,
       lastPingAt: session.lastPingAt,
       sending: session.sending,
       lastError: session.lastError,
     };
+  }
+
+  public listSessions(): Array<{
+    agentId: AgentId;
+    sessionId: string;
+    title: string;
+    hasActivity: boolean;
+    count: number;
+    maxCount: number;
+    capped: boolean;
+    paused: boolean;
+    idleSince: number | null;
+    lastPingAt: number | null;
+    nextPingAt: number | null;
+    sending: boolean;
+    lastError: string | null;
+  }> {
+    const maxCount = this.getMaxCount();
+    const out = [];
+    for (const [key, session] of this.sessions.entries()) {
+      const effectivePaused = this.paused || this.pausedSessions.has(key);
+      out.push({
+        agentId: session.agentId,
+        sessionId: session.sessionId,
+        title: session.title,
+        hasActivity: session.hasActivity,
+        count: session.count,
+        maxCount,
+        capped: session.capped,
+        paused: effectivePaused,
+        idleSince: session.idleSince,
+        lastPingAt: session.lastPingAt,
+        nextPingAt: effectivePaused ? null : session.nextPingAt,
+        sending: session.sending,
+        lastError: session.lastError,
+      });
+    }
+    return out;
   }
 }
