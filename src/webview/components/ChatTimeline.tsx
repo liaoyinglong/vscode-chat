@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import type { SectionDisplayMode } from '../../shared/protocol';
 import type { ChatTurn } from '../types';
 import { ChangedFilesBar } from './ChangedFilesBar';
@@ -254,7 +254,261 @@ const styles = stylex.create({
   copyBtnCopied: {
     color: 'var(--vscode-testing-iconPassed, #10b981)',
   },
+  keepaliveGroup: {
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    gap: '6px',
+    margin: '4px 0',
+  },
+  keepaliveDividerRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+    width: '100%',
+  },
+  keepaliveLine: {
+    flex: 1,
+    height: '1px',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 10%, transparent)',
+  },
+  keepaliveToggle: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '6px',
+    height: '22px',
+    padding: '0 10px',
+    borderRadius: '999px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: {
+      default: 'color-mix(in srgb, var(--vscode-foreground, #888) 14%, transparent)',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 26%, transparent)',
+    },
+    backgroundColor: {
+      default: 'color-mix(in srgb, var(--vscode-foreground, #888) 4%, transparent)',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 8%, transparent)',
+    },
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    fontSize: '11px',
+    fontVariantNumeric: 'tabular-nums',
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+    transition: 'background-color 120ms ease, border-color 120ms ease',
+  },
+  keepaliveDot: {
+    width: '6px',
+    height: '6px',
+    borderRadius: '999px',
+    backgroundColor: 'var(--vscode-testing-iconPassed, #10b981)',
+    opacity: 0.85,
+    flexShrink: 0,
+  },
+  keepaliveTitle: {
+    fontWeight: 500,
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    opacity: 0.82,
+  },
+  keepaliveMeta: {
+    opacity: 0.78,
+  },
+  keepaliveList: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '3px',
+    padding: '6px 10px',
+    borderRadius: '8px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent)',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 4%, transparent)',
+    fontSize: '11px',
+    fontVariantNumeric: 'tabular-nums',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    maxWidth: '100%',
+  },
+  keepaliveEntryRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    whiteSpace: 'nowrap',
+  },
+  keepaliveEntryIndex: {
+    minWidth: '34px',
+    opacity: 0.78,
+  },
+  keepaliveEntryReply: {
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    opacity: 0.85,
+  },
 });
+
+const KEEPALIVE_PROMPT_RE = /^reply ok \((\d+)\/(\d+) (\d{2}:\d{2}:\d{2})\)$/;
+
+interface KeepalivePingEntry {
+  id: string;
+  count: number;
+  maxCount: number;
+  time: string;
+  replyText: string;
+  durationMs: number | null;
+  isStreaming: boolean;
+}
+
+type TimelineItem =
+  | { kind: 'turn'; turn: ChatTurn; index: number }
+  | { kind: 'keepaliveGroup'; id: string; entries: KeepalivePingEntry[] };
+
+function parseKeepalivePrompt(turn: ChatTurn): { count: number; maxCount: number; time: string } | null {
+  if (turn.role !== 'user' || (turn.images && turn.images.length > 0)) {
+    return null;
+  }
+  const match = KEEPALIVE_PROMPT_RE.exec(turn.text.trim());
+  if (!match) {
+    return null;
+  }
+  return {
+    count: Number(match[1]),
+    maxCount: Number(match[2]),
+    time: match[3],
+  };
+}
+
+function isSimpleKeepaliveReply(turn: ChatTurn | undefined): turn is ChatTurn {
+  if (!turn || turn.role !== 'assistant') {
+    return false;
+  }
+  if (turn.error || (turn.toolCalls && turn.toolCalls.length > 0)) {
+    return false;
+  }
+  const trimmed = turn.text.trim();
+  return Boolean(turn.isStreaming) || trimmed === '' || /^ok\.?$/i.test(trimmed);
+}
+
+function groupTimelineItems(turns: ChatTurn[]): TimelineItem[] {
+  const items: TimelineItem[] = [];
+  let pendingPings: KeepalivePingEntry[] = [];
+
+  const flushPings = () => {
+    if (pendingPings.length > 0) {
+      items.push({
+        kind: 'keepaliveGroup',
+        id: pendingPings[0].id,
+        entries: pendingPings,
+      });
+      pendingPings = [];
+    }
+  };
+
+  for (let i = 0; i < turns.length; i++) {
+    const turn = turns[i];
+    const ping = parseKeepalivePrompt(turn);
+    if (ping) {
+      const next = turns[i + 1];
+      if (isSimpleKeepaliveReply(next)) {
+        const durationMs =
+          next.completedAt && next.createdAt && next.completedAt >= next.createdAt
+            ? next.completedAt - next.createdAt
+            : null;
+        pendingPings.push({
+          id: turn.id,
+          count: ping.count,
+          maxCount: ping.maxCount,
+          time: ping.time,
+          replyText: next.isStreaming && !next.text.trim() ? '…' : next.text.trim() || 'ok',
+          durationMs,
+          isStreaming: Boolean(next.isStreaming),
+        });
+        i += 1;
+        continue;
+      }
+      if (!next) {
+        pendingPings.push({
+          id: turn.id,
+          count: ping.count,
+          maxCount: ping.maxCount,
+          time: ping.time,
+          replyText: '…',
+          durationMs: null,
+          isStreaming: true,
+        });
+        continue;
+      }
+    }
+    flushPings();
+    items.push({ kind: 'turn', turn, index: i });
+  }
+  flushPings();
+  return items;
+}
+
+function formatPingDuration(ms: number | null): string {
+  if (ms === null || ms <= 0) {
+    return '';
+  }
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
+function KeepaliveGroupView(props: {
+  entries: KeepalivePingEntry[];
+  onToggle?: () => void;
+}) {
+  const [expanded, setExpanded] = createSignal(false);
+  const first = () => props.entries[0];
+  const last = () => props.entries[props.entries.length - 1];
+  const isSingle = () => props.entries.length === 1;
+  const label = () =>
+    isSingle()
+      ? `Keepalive ${first().count}/${first().maxCount}`
+      : `Keepalive ×${props.entries.length}`;
+  const timeRange = () =>
+    isSingle() ? first().time : `${first().time} – ${last().time}`;
+
+  return (
+    <div {...stylex.props(styles.keepaliveGroup)} data-keepalive-group="true">
+      <div {...stylex.props(styles.keepaliveDividerRow)}>
+        <span {...stylex.props(styles.keepaliveLine)} />
+        <button
+          type="button"
+          aria-expanded={expanded()}
+          title="Click to expand or collapse keep-alive pings"
+          {...stylex.props(styles.keepaliveToggle)}
+          onClick={() => {
+            props.onToggle?.();
+            setExpanded((prev) => !prev);
+          }}
+        >
+          <span {...stylex.props(styles.keepaliveDot)} />
+          <span {...stylex.props(styles.keepaliveTitle)}>{label()}</span>
+          <span {...stylex.props(styles.keepaliveMeta)}>{timeRange()}</span>
+          <span {...stylex.props(styles.keepaliveMeta)}>{expanded() ? '▴' : '▾'}</span>
+        </button>
+        <span {...stylex.props(styles.keepaliveLine)} />
+      </div>
+      <Show when={expanded()}>
+        <div {...stylex.props(styles.keepaliveList)}>
+          <For each={props.entries}>
+            {(entry) => (
+              <div {...stylex.props(styles.keepaliveEntryRow)}>
+                <span {...stylex.props(styles.keepaliveEntryIndex)}>
+                  {entry.count}/{entry.maxCount}
+                </span>
+                <span>{entry.time}</span>
+                <span>→</span>
+                <span {...stylex.props(styles.keepaliveEntryReply)}>{entry.replyText}</span>
+                <Show when={entry.durationMs !== null}>
+                  <span {...stylex.props(styles.keepaliveMeta)}>
+                    · {formatPingDuration(entry.durationMs)}
+                  </span>
+                </Show>
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
+    </div>
+  );
+}
 
 function formatTurnTime(ts: number): string {
   if (!Number.isFinite(ts) || ts <= 0) {
@@ -711,37 +965,56 @@ export function ChatTimeline(props: {
     return null;
   };
 
+  const timelineItems = createMemo(() => groupTimelineItems(props.turns));
+
   return (
     <div {...stylex.props(styles.stage)}>
       <div ref={scrollerRef} {...stylex.props(styles.scroller)}>
         <div ref={trackRef} {...stylex.props(styles.track)}>
-          <For each={props.turns}>
-            {(turn, idx) => (
+          <For each={timelineItems()}>
+            {(item) => (
               <Show
-                when={turn.role === 'user'}
+                when={item.kind === 'turn'}
                 fallback={
-                  <AssistantTurnView
-                    turn={turn}
-                    toolCallsDefaultState={props.toolCallsDefaultState}
-                    thoughtDefaultState={props.thoughtDefaultState}
-                    canRetry={!props.isStreaming && Boolean(findPrecedingUserText(idx()))}
-                    onRetry={() => {
-                      const prevText = findPrecedingUserText(idx());
-                      if (prevText) {
-                        props.onRetryPrompt(prevText);
-                      }
-                    }}
-                    onUserExpand={() => {
+                  <KeepaliveGroupView
+                    entries={
+                      item.kind === 'keepaliveGroup' ? item.entries : []
+                    }
+                    onToggle={() => {
                       pinnedToBottom = false;
-                    }}
-                    onOpenToolDetails={(toolIndex) => {
-                      setToolDetailState({ turnId: turn.id, index: toolIndex });
                     }}
                   />
                 }
               >
-              <div {...stylex.props(styles.userRow)} data-turn-role="user">
-                <div {...stylex.props(styles.userBubble)}>
+                {(() => {
+                  const turn = (item as { kind: 'turn'; turn: ChatTurn; index: number }).turn;
+                  const idx = () => (item as { kind: 'turn'; turn: ChatTurn; index: number }).index;
+                  return (
+                    <Show
+                      when={turn.role === 'user'}
+                      fallback={
+                        <AssistantTurnView
+                          turn={turn}
+                          toolCallsDefaultState={props.toolCallsDefaultState}
+                          thoughtDefaultState={props.thoughtDefaultState}
+                          canRetry={!props.isStreaming && Boolean(findPrecedingUserText(idx()))}
+                          onRetry={() => {
+                            const prevText = findPrecedingUserText(idx());
+                            if (prevText) {
+                              props.onRetryPrompt(prevText);
+                            }
+                          }}
+                          onUserExpand={() => {
+                            pinnedToBottom = false;
+                          }}
+                          onOpenToolDetails={(toolIndex) => {
+                            setToolDetailState({ turnId: turn.id, index: toolIndex });
+                          }}
+                        />
+                      }
+                    >
+                      <div {...stylex.props(styles.userRow)} data-turn-role="user">
+                        <div {...stylex.props(styles.userBubble)}>
                   <Show when={turn.images && turn.images.length > 0}>
                     <div {...stylex.props(styles.userImages)}>
                       <For each={turn.images}>
@@ -795,9 +1068,12 @@ export function ChatTimeline(props: {
                   alignRight
                 />
               </div>
-            </Show>
-          )}
-        </For>
+                    </Show>
+                  );
+                })()}
+              </Show>
+            )}
+          </For>
         </div>
       </div>
 
