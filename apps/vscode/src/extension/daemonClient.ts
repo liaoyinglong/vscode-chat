@@ -9,7 +9,11 @@ import type {
   DaemonStateFile,
 } from '@vscode-chat/shared/daemonProtocol';
 import type { AgentId } from '@vscode-chat/shared/protocol';
-import { ensureDaemonRunning } from '@vscode-chat/daemon';
+import {
+  ensureDaemonRunning,
+  getRunningDaemon,
+  requestDaemonShutdown,
+} from '@vscode-chat/daemon';
 import { WebSocket } from 'ws';
 
 export interface DaemonEventPayload {
@@ -256,6 +260,38 @@ export class DaemonClient {
       entry.reject(err);
       this.pending.delete(id);
     }
+  }
+
+  public async restart(): Promise<DaemonStateFile> {
+    if (this.disposed) {
+      throw new Error('DaemonClient is disposed');
+    }
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.reconnectAttempt = 0;
+    const oldWs = this.ws;
+    this.ws = null;
+    if (oldWs) {
+      try {
+        oldWs.close();
+      } catch {
+        // ignore
+      }
+    }
+    const running = await getRunningDaemon(this.homeDir);
+    if (running) {
+      const stopped = await requestDaemonShutdown(running.state, this.homeDir);
+      if (!stopped) {
+        throw new Error(`Failed to stop daemon (pid=${running.state.pid})`);
+      }
+    }
+    await this.connect();
+    if (!this.state) {
+      throw new Error('Daemon restarted but state is unavailable');
+    }
+    return this.state;
   }
 
   public dispose(): void {

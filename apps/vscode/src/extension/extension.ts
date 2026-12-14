@@ -634,13 +634,20 @@ export function activate(context: vscode.ExtensionContext): void {
                 description: '字号、工具调用与思考过程默认折叠状态',
                 action: 'vscode' as const,
               },
+              {
+                label: '$(refresh) Restart Daemon',
+                description: '重启本地 duneagent daemon 并重新连接当前会话',
+                action: 'restartDaemon' as const,
+              },
             ],
-            { placeHolder: '选择要打开的设置' }
+            { placeHolder: '选择操作' }
           );
           if (picked?.action === 'daemon') {
             void vscode.commands.executeCommand('vscodeChat.openDaemonConfig');
           } else if (picked?.action === 'vscode') {
             void vscode.commands.executeCommand('workbench.action.openSettings', 'vscodeChat.');
+          } else if (picked?.action === 'restartDaemon') {
+            void vscode.commands.executeCommand('vscodeChat.restartDaemon');
           }
           break;
         }
@@ -1010,6 +1017,24 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(configPath));
       await vscode.window.showTextDocument(doc);
+    }),
+    vscode.commands.registerCommand('vscodeChat.restartDaemon', async () => {
+      try {
+        const next = await vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: 'Dune: Restarting daemon…',
+          },
+          () => daemon.restart()
+        );
+        void vscode.window.showInformationMessage(
+          `Dune daemon restarted (pid=${next.pid}).`
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        output.appendLine(`[daemon] restart failed: ${message}`);
+        void vscode.window.showErrorMessage(`Dune: Failed to restart daemon — ${message}`);
+      }
     }),
     vscode.commands.registerCommand('vscodeChat.focusAttention', () => {
       const views = Array.from(webviewStates.values());

@@ -13,6 +13,7 @@ import { DAEMON_VERSION, DaemonServer } from './server.js';
 interface ParsedArgs {
   command: string;
   foreground: boolean;
+  ifRunning: boolean;
   json: boolean;
   host: string;
   port: number;
@@ -28,6 +29,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     command = args[cursor] ?? 'status';
   }
   let foreground = false;
+  let ifRunning = false;
   let json = false;
   let host = '127.0.0.1';
   let port = 0;
@@ -37,6 +39,8 @@ function parseArgs(argv: string[]): ParsedArgs {
     const token = args[i];
     if (token === '--foreground' || token === '-f') {
       foreground = true;
+    } else if (token === '--if-running') {
+      ifRunning = true;
     } else if (token === '--json') {
       json = true;
     } else if (token === '--host' && args[i + 1]) {
@@ -48,7 +52,7 @@ function parseArgs(argv: string[]): ParsedArgs {
     }
   }
 
-  return { command, foreground, json, host, port, homeDir };
+  return { command, foreground, ifRunning, json, host, port, homeDir };
 }
 
 function printUsage(): void {
@@ -59,10 +63,12 @@ function printUsage(): void {
       'Commands:',
       '  daemon start    Start the resident daemon (or report if already running)',
       '  daemon stop     Stop the running daemon',
+      '  daemon restart  Restart the daemon (use --if-running to skip if stopped)',
       '  daemon status   Show daemon status',
       '',
       'Options:',
       '  --foreground, -f   Run in foreground instead of detaching',
+      '  --if-running       With restart, do nothing if daemon is not running',
       '  --host <host>      Bind host (default: 127.0.0.1)',
       '  --port <port>      Bind port (default: ephemeral)',
       '  --home <dir>       Override config/state directory (~/.config/duneagent)',
@@ -183,6 +189,41 @@ async function main(): Promise<void> {
       } else {
         console.error(`Failed to stop daemon (pid=${running.state.pid}).`);
         process.exitCode = 1;
+      }
+      return;
+    }
+
+    case 'restart': {
+      const running = await getRunningDaemon(homeDir);
+      if (!running && parsed.ifRunning) {
+        if (parsed.json) {
+          console.log(JSON.stringify({ restarted: false, reason: 'not_running' }));
+        } else {
+          console.log('Daemon is not running; skipping restart.');
+        }
+        return;
+      }
+      if (running) {
+        const stopped = await requestDaemonShutdown(running.state, homeDir);
+        if (!stopped) {
+          console.error(`Failed to stop daemon (pid=${running.state.pid}).`);
+          process.exitCode = 1;
+          return;
+        }
+      }
+      const started = await ensureDaemonRunning({
+        homeDir,
+        host: parsed.host,
+        port: parsed.port,
+      });
+      if (parsed.json) {
+        console.log(JSON.stringify({ restarted: true, previousPid: running?.state.pid ?? null, ...started }));
+      } else {
+        console.log(
+          running
+            ? `Daemon restarted (${running.state.pid} -> ${started.pid}, url=http://${started.host}:${started.port})`
+            : `Daemon started (pid=${started.pid}, url=http://${started.host}:${started.port}, log=${getDaemonLogPath(homeDir)})`
+        );
       }
       return;
     }

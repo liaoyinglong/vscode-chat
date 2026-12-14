@@ -50,6 +50,10 @@
         "title": "VSCode Chat: Open Daemon Config (~/.config/duneagent/config.json)"
       },
       {
+        "command": "vscodeChat.restartDaemon",
+        "title": "VSCode Chat: Restart Daemon"
+      },
+      {
         "command": "vscodeChat.review.addPending",
         "title": "加入待发"
       },
