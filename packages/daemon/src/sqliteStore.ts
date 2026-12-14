@@ -445,6 +445,51 @@ export class DuneSqliteStore {
     }));
   }
 
+  public getDailyUsageHistory(days = 14): DailyUsageTotals[] {
+    const count = Math.max(1, Math.min(90, Math.floor(days)));
+    const dates: string[] = [];
+    const now = new Date();
+    for (let i = count - 1; i >= 0; i -= 1) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      dates.push(formatLocalDateKey(d.getTime()));
+    }
+    if (this.closed || dates.length === 0) {
+      return dates.map((date) => ({ date, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 }));
+    }
+    const startDate = dates[0];
+    const endDate = dates[dates.length - 1];
+    const rows = this.db
+      .prepare(
+        `
+        SELECT
+          date,
+          COALESCE(SUM(input_tokens), 0) AS inputTokens,
+          COALESCE(SUM(output_tokens), 0) AS outputTokens,
+          COALESCE(SUM(cache_read_tokens), 0) AS cacheReadTokens
+        FROM daily_usage
+        WHERE date >= ? AND date <= ?
+        GROUP BY date
+        ORDER BY date ASC
+        `
+      )
+      .all(startDate, endDate) as Array<{
+      date: string;
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens: number;
+    }>;
+    const byDate = new Map(rows.map((r) => [r.date, r]));
+    return dates.map((date) => {
+      const row = byDate.get(date);
+      return {
+        date,
+        inputTokens: Number(row?.inputTokens ?? 0),
+        outputTokens: Number(row?.outputTokens ?? 0),
+        cacheReadTokens: Number(row?.cacheReadTokens ?? 0),
+      };
+    });
+  }
+
   public setSessionKeepaliveEnabled(
     workspaceKey: string,
     agentId: AgentId,

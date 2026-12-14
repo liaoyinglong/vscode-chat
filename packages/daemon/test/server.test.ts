@@ -160,18 +160,60 @@ describe('DaemonServer HTTP & WS', () => {
       const htmlRes = await fetch(`${base}/dashboard`);
       expect(htmlRes.status).toBe(200);
       expect(htmlRes.headers.get('content-type')).toContain('text/html');
-      expect(await htmlRes.text()).toContain('Dune Daemon Dashboard');
+      expect(await htmlRes.text()).toContain('Dune 控制台');
 
       const apiRes = await fetch(`${base}/api/dashboard`);
       expect(apiRes.status).toBe(200);
       const payload = (await apiRes.json()) as {
-        daemon: { port: number };
+        daemon: { port: number; workspaceCount: number; globalKeepalivePaused: boolean };
+        keepaliveConfig: { enabledAgents: string[]; intervalSeconds: number; maxDurationMinutes: number };
         todayUsage: { inputTokens: number; outputTokens: number; cacheReadTokens: number };
+        usageHistory: unknown[];
         sessions: unknown[];
+        archivedSessions: unknown[];
       };
       expect(payload.daemon.port).toBe(info.port);
+      expect(payload.daemon.globalKeepalivePaused).toBe(false);
+      expect(payload.keepaliveConfig.intervalSeconds).toBeGreaterThan(0);
       expect(payload.todayUsage.inputTokens).toBe(0);
+      expect(payload.usageHistory).toHaveLength(14);
       expect(payload.sessions).toEqual([]);
+      expect(payload.archivedSessions).toEqual([]);
+
+      const pauseRes = await fetch(`${base}/api/keepalive/pause`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ paused: true }),
+      });
+      expect(pauseRes.status).toBe(200);
+      expect(await pauseRes.json()).toEqual({ ok: true, paused: true });
+
+      const bulkRes = await fetch(`${base}/api/keepalive/bulk`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enabled: false }),
+      });
+      expect(bulkRes.status).toBe(200);
+      expect(await bulkRes.json()).toEqual({ ok: true, enabled: false, updatedCount: 0 });
+
+      const cfgPatchRes = await fetch(`${base}/api/dashboard/config`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          keepaliveAgents: ['agy', 'pi'],
+          keepaliveIntervalSeconds: 180,
+          keepaliveMaxDurationMinutes: 90,
+        }),
+      });
+      expect(cfgPatchRes.status).toBe(200);
+      expect(await cfgPatchRes.json()).toEqual({
+        ok: true,
+        keepaliveConfig: {
+          enabledAgents: ['agy', 'pi'],
+          intervalSeconds: 180,
+          maxDurationMinutes: 90,
+        },
+      });
 
       const badToggle = await fetch(`${base}/api/keepalive/session`, {
         method: 'POST',

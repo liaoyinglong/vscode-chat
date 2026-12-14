@@ -22,7 +22,7 @@ import {
 import { renderDashboardHtml } from './dashboard.js';
 import { formatKeepalivePrompt, type OpenSessionDescriptor } from './keepalive.js';
 import { DaemonQuotaCache } from './usageService.js';
-import { WorkspaceRuntimeManager } from './workspaceRuntime.js';
+import { type WorkspaceRuntime, WorkspaceRuntimeManager } from './workspaceRuntime.js';
 
 export const DAEMON_VERSION = '0.1.0';
 export const DEFAULT_DAEMON_PORT = 53827;
@@ -372,6 +372,112 @@ export class DaemonServer {
       return;
     }
 
+    if (method === 'POST' && url.pathname === '/api/keepalive/pause') {
+      if (!isLoopback && !this.isValidToken(this.extractBearerToken(req))) {
+        this.writeJson(res, 401, { error: 'Unauthorized' });
+        return;
+      }
+      try {
+        const body = (await this.readJsonBody(req)) as { paused?: unknown };
+        if (typeof body.paused !== 'boolean') {
+          this.writeJson(res, 400, { error: 'Invalid payload: expected paused (boolean)' });
+          return;
+        }
+        this.workspaceManager.setGlobalKeepalivePaused(body.paused);
+        for (const ws of this.workspaceManager.list()) {
+          this.broadcastKeepaliveStatusesForWorkspace(ws);
+        }
+        this.writeJson(res, 200, { ok: true, paused: body.paused });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.writeJson(res, 500, { error: message });
+      }
+      return;
+    }
+
+    if (method === 'POST' && url.pathname === '/api/keepalive/bulk') {
+      if (!isLoopback && !this.isValidToken(this.extractBearerToken(req))) {
+        this.writeJson(res, 401, { error: 'Unauthorized' });
+        return;
+      }
+      try {
+        const body = (await this.readJsonBody(req)) as { enabled?: unknown };
+        if (typeof body.enabled !== 'boolean') {
+          this.writeJson(res, 400, { error: 'Invalid payload: expected enabled (boolean)' });
+          return;
+        }
+        const updatedCount = this.workspaceManager.setAllSessionsKeepaliveEnabled(body.enabled);
+        for (const ws of this.workspaceManager.list()) {
+          this.broadcastKeepaliveStatusesForWorkspace(ws);
+        }
+        this.writeJson(res, 200, { ok: true, enabled: body.enabled, updatedCount });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.writeJson(res, 500, { error: message });
+      }
+      return;
+    }
+
+    if (method === 'PATCH' && url.pathname === '/api/dashboard/config') {
+      if (!isLoopback && !this.isValidToken(this.extractBearerToken(req))) {
+        this.writeJson(res, 401, { error: 'Unauthorized' });
+        return;
+      }
+      try {
+        const body = (await this.readJsonBody(req)) as {
+          keepaliveAgents?: unknown;
+          keepaliveIntervalSeconds?: unknown;
+          keepaliveMaxDurationMinutes?: unknown;
+        };
+        const patch: Partial<DaemonConfigPayload> = {};
+        if (Array.isArray(body.keepaliveAgents)) {
+          patch.keepaliveAgents = body.keepaliveAgents.filter(
+            (a): a is AgentId => a === 'agy' || a === 'pi'
+          );
+        }
+        if (typeof body.keepaliveIntervalSeconds === 'number' && Number.isFinite(body.keepaliveIntervalSeconds)) {
+          patch.keepaliveIntervalSeconds = body.keepaliveIntervalSeconds;
+        }
+        if (
+          typeof body.keepaliveMaxDurationMinutes === 'number' &&
+          Number.isFinite(body.keepaliveMaxDurationMinutes)
+        ) {
+          patch.keepaliveMaxDurationMinutes = body.keepaliveMaxDurationMinutes;
+        }
+        const updated = this.updateConfig(patch);
+        for (const ws of this.workspaceManager.list()) {
+          this.broadcastKeepaliveStatusesForWorkspace(ws);
+        }
+        this.writeJson(res, 200, {
+          ok: true,
+          keepaliveConfig: {
+            enabledAgents: updated.keepaliveAgents,
+            intervalSeconds: updated.keepaliveIntervalSeconds,
+            maxDurationMinutes: updated.keepaliveMaxDurationMinutes,
+          },
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.writeJson(res, 500, { error: message });
+      }
+      return;
+    }
+
+    if (method === 'POST' && url.pathname === '/api/quotas/refresh') {
+      if (!isLoopback && !this.isValidToken(this.extractBearerToken(req))) {
+        this.writeJson(res, 401, { error: 'Unauthorized' });
+        return;
+      }
+      try {
+        const quotas = await this.quotaCache.getAll({ force: true });
+        this.writeJson(res, 200, { ok: true, quotas });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.writeJson(res, 500, { error: message });
+      }
+      return;
+    }
+
     if (!this.isValidToken(this.extractBearerToken(req))) {
       this.writeJson(res, 401, { error: 'Unauthorized' });
       return;
@@ -419,6 +525,7 @@ export class DaemonServer {
 
   private buildDashboardPayload() {
     const todayUsage = this.workspaceManager.getDailyUsageSummary();
+    const usageHistory = this.workspaceManager.getDailyUsageHistory(14);
     const sessionUsageRows = this.workspaceManager.getDailyUsageBySession(todayUsage.date);
     const usageMap = new Map<string, { inputTokens: number; outputTokens: number; cacheReadTokens: number }>();
     for (const row of sessionUsageRows) {
@@ -429,24 +536,51 @@ export class DaemonServer {
       });
     }
 
+    const activeSessionKeys = new Set<string>();
     const sessions = [];
-    for (const ws of this.workspaceManager.list()) {
+    const workspaces = this.workspaceManager.list();
+    for (const ws of workspaces) {
+      const wsPaused = ws.keepalive.isPaused();
       for (const s of ws.keepalive.listSessions()) {
-        const usage = usageMap.get(`${ws.workspaceKey}:${s.agentId}:${s.sessionId}`) ?? {
+        const compositeKey = `${ws.workspaceKey}:${s.agentId}:${s.sessionId}`;
+        activeSessionKeys.add(compositeKey);
+        const usage = usageMap.get(compositeKey) ?? {
           inputTokens: 0,
           outputTokens: 0,
           cacheReadTokens: 0,
         };
+        const cfg = ws.getSessionConfig(s.agentId, s.sessionId);
+        const ctx = ws.getSessionUsage(s.agentId, s.sessionId);
+        const contextUsage = ctx
+          ? {
+              usedTokens: ctx.usedTokens,
+              contextWindow: ctx.contextWindow,
+              usedPercent:
+                ctx.contextWindow > 0
+                  ? Math.min(100, Math.round((ctx.usedTokens / ctx.contextWindow) * 100))
+                  : 0,
+              avgCacheHitPercent: ctx.avgCacheHitPercent ?? null,
+              lastCacheHitPercent: ctx.lastCacheHitPercent ?? null,
+              tokensPerSecond: ctx.tokensPerSecond ?? null,
+              costUsd: ctx.costUsd ?? null,
+            }
+          : null;
         sessions.push({
           workspaceKey: ws.workspaceKey,
           agentId: s.agentId,
           sessionId: s.sessionId,
           title: s.title,
+          modelId: cfg?.modelId ?? null,
+          modelName: cfg?.modelName ?? null,
+          effortId: cfg?.effortId ?? null,
+          effortLabel: cfg?.effortLabel ?? null,
+          contextUsage,
           hasActivity: s.hasActivity,
           count: s.count,
           maxCount: s.maxCount,
           capped: s.capped,
           paused: s.paused,
+          globalPaused: wsPaused,
           keepaliveEnabled: !ws.keepalive.isSessionPaused(s.agentId, s.sessionId),
           idleSince: s.idleSince,
           lastPingAt: s.lastPingAt,
@@ -458,6 +592,31 @@ export class DaemonServer {
       }
     }
 
+    const archivedSessions = [];
+    for (const row of sessionUsageRows) {
+      const compositeKey = `${row.workspaceKey}:${row.agentId}:${row.sessionId}`;
+      if (activeSessionKeys.has(compositeKey)) {
+        continue;
+      }
+      const total = row.inputTokens + row.outputTokens + row.cacheReadTokens;
+      if (total <= 0) {
+        continue;
+      }
+      const ws = this.findWorkspaceByKey(row.workspaceKey);
+      archivedSessions.push({
+        workspaceKey: row.workspaceKey,
+        agentId: row.agentId,
+        sessionId: row.sessionId,
+        title: ws?.getSessionTitle(row.agentId, row.sessionId) ?? null,
+        updatedAt: row.updatedAt,
+        todayUsage: {
+          inputTokens: row.inputTokens,
+          outputTokens: row.outputTokens,
+          cacheReadTokens: row.cacheReadTokens,
+        },
+      });
+    }
+
     return {
       daemon: {
         pid: process.pid,
@@ -466,11 +625,38 @@ export class DaemonServer {
         port: this.actualPort,
         uptimeMs: Date.now() - this.startedAt,
         activeClients: this.clientSubs.size,
+        workspaceCount: workspaces.length,
+        globalKeepalivePaused: this.workspaceManager.isGlobalKeepalivePaused(),
+      },
+      keepaliveConfig: {
+        enabledAgents: this.config.keepaliveAgents,
+        intervalSeconds: this.config.keepaliveIntervalSeconds,
+        maxDurationMinutes: this.config.keepaliveMaxDurationMinutes,
       },
       todayUsage,
+      usageHistory,
       quotas: this.quotaCache.getCached(),
       sessions,
+      archivedSessions,
     };
+  }
+
+  private broadcastKeepaliveStatusesForWorkspace(ws: WorkspaceRuntime): void {
+    for (const agentId of ['agy', 'pi'] as const) {
+      for (const panels of this.clientSubs.values()) {
+        for (const sub of panels.values()) {
+          if (sub.workspaceKey === ws.workspaceKey && sub.agentId === agentId && sub.sessionId) {
+            const status = ws.getKeepaliveStatus(agentId, sub.sessionId);
+            if (status) {
+              this.broadcastToWorkspace(ws.workspaceKey, agentId, {
+                type: 'daemon/keepaliveStatus',
+                payload: { sessionId: sub.sessionId, status },
+              });
+            }
+          }
+        }
+      }
+    }
   }
 
   private updateConfig(patch: Partial<DaemonConfigPayload>): DaemonConfig {
@@ -859,21 +1045,7 @@ export class DaemonServer {
           typeof params.paused === 'boolean'
             ? (ws.keepalive.setPaused(params.paused), params.paused)
             : ws.keepalive.togglePaused();
-        for (const agentId of ['agy', 'pi'] as const) {
-          for (const panels of this.clientSubs.values()) {
-            for (const sub of panels.values()) {
-              if (sub.workspaceKey === ws.workspaceKey && sub.agentId === agentId && sub.sessionId) {
-                const status = ws.getKeepaliveStatus(agentId, sub.sessionId);
-                if (status) {
-                  this.broadcastToWorkspace(ws.workspaceKey, agentId, {
-                    type: 'daemon/keepaliveStatus',
-                    payload: { sessionId: sub.sessionId, status },
-                  });
-                }
-              }
-            }
-          }
-        }
+        this.broadcastKeepaliveStatusesForWorkspace(ws);
         return { paused } satisfies DaemonRpcResponseMap['keepalive/togglePause'];
       }
 

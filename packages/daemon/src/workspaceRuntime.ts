@@ -404,6 +404,15 @@ export class WorkspaceRuntime {
     return this.runtimes[agentId].backend.getSessionUsage(sessionId);
   }
 
+  public getSessionTitle(agentId: AgentId, sessionId: string): string | null {
+    const summaries = this.persistedState.sessionSummaries[agentId];
+    if (!summaries) {
+      return null;
+    }
+    const found = summaries.find((item) => item.id === sessionId);
+    return found?.title?.trim() || null;
+  }
+
   public async getSlashCommands(agentId: AgentId): Promise<SlashCommandItem[]> {
     const rt = this.runtimes[agentId];
     const now = Date.now();
@@ -514,6 +523,7 @@ export class WorkspaceRuntimeManager {
   private readonly getConfig: () => DaemonConfig;
   private readonly log: (msg: string) => void;
   private readonly onEvent?: WorkspaceEventListener;
+  private globalKeepalivePaused = false;
 
   constructor(options: {
     homeDir?: string;
@@ -545,6 +555,9 @@ export class WorkspaceRuntimeManager {
       log: this.log,
       onEvent: this.onEvent,
     });
+    if (this.globalKeepalivePaused) {
+      created.keepalive.setPaused(true);
+    }
     this.workspaces.set(key, created);
     return created;
   }
@@ -563,6 +576,42 @@ export class WorkspaceRuntimeManager {
 
   public getDailyUsageBySession(date?: string): DailySessionUsageRow[] {
     return this.sqliteStore.getDailyUsageBySession(date);
+  }
+
+  public getDailyUsageHistory(days = 14): DailyUsageTotals[] {
+    return this.sqliteStore.getDailyUsageHistory(days);
+  }
+
+  public isGlobalKeepalivePaused(): boolean {
+    const all = this.list();
+    if (all.length === 0) {
+      return this.globalKeepalivePaused;
+    }
+    return all.every((ws) => ws.keepalive.isPaused());
+  }
+
+  public setGlobalKeepalivePaused(paused: boolean): void {
+    this.globalKeepalivePaused = paused;
+    for (const ws of this.workspaces.values()) {
+      ws.keepalive.setPaused(paused);
+    }
+  }
+
+  public setAllSessionsKeepaliveEnabled(enabled: boolean): number {
+    let updated = 0;
+    for (const ws of this.workspaces.values()) {
+      for (const session of ws.keepalive.listSessions()) {
+        this.sqliteStore.setSessionKeepaliveEnabled(
+          ws.workspaceKey,
+          session.agentId,
+          session.sessionId,
+          enabled
+        );
+        ws.keepalive.setSessionPaused(session.agentId, session.sessionId, !enabled);
+        updated += 1;
+      }
+    }
+    return updated;
   }
 
   public setSessionKeepaliveEnabled(

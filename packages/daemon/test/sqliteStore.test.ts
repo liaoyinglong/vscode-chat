@@ -224,6 +224,14 @@ describe('DuneSqliteStore', () => {
       expect(store2.getSessionKeepaliveEnabled('/repo-a', 'agy', 's1')).toBeNull();
       // Daily usage stays intact even after deleting a session.
       expect(store2.getDailyUsageSummary('2026-12-14').inputTokens).toBe(180);
+
+      const history = store2.getDailyUsageHistory(7);
+      expect(history).toHaveLength(7);
+      const match = history.find((d) => d.date === '2026-12-14');
+      if (match) {
+        expect(match.inputTokens).toBe(180);
+        expect(match.cacheReadTokens).toBe(600);
+      }
     } finally {
       store2.close();
     }
