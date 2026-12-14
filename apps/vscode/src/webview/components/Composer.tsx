@@ -775,13 +775,25 @@ function findMentionAtCursor(value: string, cursorPos: number): MentionMatch | n
   };
 }
 
+function hasMentionToken(text: string, file: string): boolean {
+  const token = `@${file}`;
+  let idx = text.indexOf(token);
+  while (idx !== -1) {
+    const after = text[idx + token.length];
+    if (after === undefined || /[\s,;:!?)"'\]}>，。；：！？]/.test(after)) {
+      return true;
+    }
+    idx = text.indexOf(token, idx + token.length);
+  }
+  return false;
+}
+
 const URI_DRAG_TYPES = [
   'files',
   'text/uri-list',
   'application/vnd.code.uri-list',
   'resourceurls',
   'codefiles',
-  'text/plain',
 ] as const;
 
 function hasDragType(dt: DataTransfer | null, target: string): boolean {
@@ -977,11 +989,60 @@ export function Composer(props: {
         setPickerOpen(false);
       }
     };
+    let dragDepth = 0;
+    const resetDrag = () => {
+      dragDepth = 0;
+      setIsDragging(false);
+    };
+    const onWindowDragEnter = (e: DragEvent) => {
+      if (!isFileOrUriDrag(e.dataTransfer)) {
+        return;
+      }
+      e.preventDefault();
+      if (e.dataTransfer) {
+        e.dataTransfer.dropEffect = 'copy';
+      }
+      dragDepth += 1;
+      setIsDragging(true);
+    };
+    const onWindowDragOver = (e: DragEvent) => {
+      if (!isFileOrUriDrag(e.dataTransfer)) {
+        return;
+      }
+      e.preventDefault();
+      if (e.dataTransfer) {
+        e.dataTransfer.dropEffect = 'copy';
+      }
+      setIsDragging(true);
+    };
+    const onWindowDragLeave = (e: DragEvent) => {
+      if (dragDepth === 0) {
+        return;
+      }
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0 || e.relatedTarget === null) {
+        resetDrag();
+      }
+    };
+    const onWindowDrop = (e: DragEvent) => {
+      resetDrag();
+      handleFileDrop(e);
+    };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('dragenter', onWindowDragEnter);
+    window.addEventListener('dragover', onWindowDragOver);
+    window.addEventListener('dragleave', onWindowDragLeave);
+    window.addEventListener('drop', onWindowDrop);
+    window.addEventListener('dragend', resetDrag);
     onCleanup(() => {
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('dragenter', onWindowDragEnter);
+      window.removeEventListener('dragover', onWindowDragOver);
+      window.removeEventListener('dragleave', onWindowDragLeave);
+      window.removeEventListener('drop', onWindowDrop);
+      window.removeEventListener('dragend', resetDrag);
     });
   });
 
@@ -1059,6 +1120,14 @@ export function Composer(props: {
       }
       textareaRef.focus();
       props.onFocusRequestHandled?.();
+    });
+  });
+
+  createEffect(() => {
+    const current = text();
+    setMentions((prev) => {
+      const next = prev.filter((file) => hasMentionToken(current, file));
+      return next.length === prev.length ? prev : next;
     });
   });
 
@@ -1204,6 +1273,41 @@ export function Composer(props: {
       textareaRef.focus();
       textareaRef.setSelectionRange(nextPos, nextPos);
     });
+  };
+
+  const handleFileDrop = (e: DragEvent) => {
+    const dt = e.dataTransfer;
+    const droppedFiles = Array.from(dt?.files ?? []);
+    const imageFiles = droppedFiles.filter((f) => f.type.startsWith('image/'));
+    const uris = extractDroppedUris(dt);
+
+    if (imageFiles.length === 0 && uris.length === 0 && !isFileOrUriDrag(dt)) {
+      return;
+    }
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (imageFiles.length > 0) {
+      void attachImageFiles(imageFiles);
+    }
+
+    if (uris.length > 0) {
+      postToExtension({
+        type: 'webview/resolveDroppedFiles',
+        payload: { uris },
+      });
+      return;
+    }
+
+    if (imageFiles.length === 0) {
+      const hasNonImageFiles = droppedFiles.some((f) => !f.type.startsWith('image/'));
+      setPasteError(
+        hasNonImageFiles
+          ? '无法获取 Finder 拖入的非图片文件路径（受 VS Code Webview 沙箱限制）。请从 VS Code 资源管理器按住 Shift 拖入，或使用 @ 引用文件。'
+          : '未从拖入内容中解析到文件路径。'
+      );
+    }
   };
 
   const stopDroppedListener = onExtensionMessage((message) => {
@@ -1446,61 +1550,6 @@ export function Composer(props: {
             focused() && styles.cardFocused,
             isDragging() && styles.cardDragging
           )}
-          onDragEnter={(e) => {
-            if (isFileOrUriDrag(e.dataTransfer)) {
-              e.preventDefault();
-              if (e.dataTransfer) {
-                e.dataTransfer.dropEffect = 'copy';
-              }
-              setIsDragging(true);
-            }
-          }}
-          onDragOver={(e) => {
-            if (isFileOrUriDrag(e.dataTransfer)) {
-              e.preventDefault();
-              if (e.dataTransfer) {
-                e.dataTransfer.dropEffect = 'copy';
-              }
-              setIsDragging(true);
-            }
-          }}
-          onDragLeave={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-              setIsDragging(false);
-            }
-          }}
-          onDrop={(e) => {
-            setIsDragging(false);
-            if (!isFileOrUriDrag(e.dataTransfer)) {
-              return;
-            }
-            e.preventDefault();
-            e.stopPropagation();
-
-            const droppedFiles = Array.from(e.dataTransfer?.files ?? []);
-            const imageFiles = droppedFiles.filter((f) => f.type.startsWith('image/'));
-            if (imageFiles.length > 0) {
-              void attachImageFiles(imageFiles);
-            }
-
-            const uris = extractDroppedUris(e.dataTransfer);
-            if (uris.length > 0) {
-              postToExtension({
-                type: 'webview/resolveDroppedFiles',
-                payload: { uris },
-              });
-              return;
-            }
-
-            if (imageFiles.length === 0) {
-              const hasNonImageFiles = droppedFiles.some((f) => !f.type.startsWith('image/'));
-              setPasteError(
-                hasNonImageFiles
-                  ? '无法获取 Finder 拖入的非图片文件路径（受 VS Code Webview 沙箱限制）。请从 VS Code 资源管理器按住 Shift 拖入，或使用 @ 引用文件。'
-                  : '未从拖入内容中解析到文件路径。'
-              );
-            }
-          }}
         >
           <Show when={props.reviewComments.length > 0}>
             <div {...stylex.props(styles.reviewBox)}>
