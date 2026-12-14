@@ -746,14 +746,17 @@ export class AgyAcpClient {
     }
 
     const prev = this.sessionUsage.get(sessionId);
+    const hasCacheData = turnCacheRead !== null || (prev?.cacheReadTokens ?? null) !== null;
+    const turnPromptTokens = turnCacheRead !== null ? turnIn + turnCacheRead : 0;
     const lastCacheHitPercent =
-      turnCacheRead !== null && turnIn > 0
-        ? Math.min(100, Math.round((turnCacheRead / turnIn) * 100))
+      turnCacheRead !== null && turnPromptTokens > 0
+        ? Math.min(100, Math.round((turnCacheRead / turnPromptTokens) * 100))
         : (prev?.lastCacheHitPercent ?? null);
 
+    const totalPromptTokens = metrics.totalIn + metrics.totalCacheRead;
     const avgCacheHitPercent =
-      metrics.totalIn > 0 && (turnCacheRead !== null || prev?.cacheReadTokens !== null)
-        ? Math.min(100, Math.round((metrics.totalCacheRead / metrics.totalIn) * 100))
+      hasCacheData && totalPromptTokens > 0
+        ? Math.min(100, Math.round((metrics.totalCacheRead / totalPromptTokens) * 100))
         : (prev?.avgCacheHitPercent ?? null);
 
     let tokensPerSecond = prev?.tokensPerSecond ?? null;
@@ -769,8 +772,7 @@ export class AgyAcpClient {
       contextWindow: prev?.contextWindow ?? 1_048_576,
       inputTokens: metrics.totalIn,
       outputTokens: metrics.totalOut,
-      cacheReadTokens:
-        turnCacheRead !== null || prev?.cacheReadTokens !== null ? metrics.totalCacheRead : null,
+      cacheReadTokens: hasCacheData ? metrics.totalCacheRead : null,
       lastCacheReadTokens: turnCacheRead ?? prev?.lastCacheReadTokens ?? null,
       lastCacheHitPercent,
       avgCacheHitPercent,
