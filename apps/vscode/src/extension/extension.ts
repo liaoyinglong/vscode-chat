@@ -1,0 +1,1004 @@
+import * as crypto from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import type { ContentBlock } from '@agentclientprotocol/sdk';
+import {
+  DEFAULT_DAEMON_CONFIG,
+  getDaemonConfigPath,
+  normalizeWorkspacePath,
+  saveDaemonConfig,
+} from '@vscode-chat/daemon';
+import type { DaemonConfigPayload } from '@vscode-chat/shared/daemonProtocol';
+import type {
+  AcpConnectionState,
+  AgentDescriptor,
+  AgentId,
+  ChatUiSettings,
+  ContextUsageState,
+  ExtensionToWebviewMessage,
+  KeepaliveSessionStatus,
+  PersistedSession,
+  SectionDisplayMode,
+  SessionConfigState,
+  SlashCommandItem,
+  UsageQuotaState,
+  WebviewToExtensionMessage,
+} from '@vscode-chat/shared/protocol';
+import * as vscode from 'vscode';
+import { DaemonClient } from './daemonClient.js';
+import { openNativeDiff, openWorkspaceFile, registerDiffProvider } from './diffProvider.js';
+import { ReviewCommentManager } from './reviewComments.js';
+import {
+  ChatSidebarViewProvider,
+  openChatTabPanel,
+  type WebviewRegistrationMeta,
+} from './webviewHost.js';
+import {
+  buildPromptWithContext,
+  formatReviewCommentsSection,
+  searchWorkspaceFiles,
+} from './workspaceContext.js';
+
+const AVAILABLE_AGENTS: AgentDescriptor[] = [
+  { id: 'agy', name: 'Antigravity', shortName: 'agy' },
+  { id: 'pi', name: 'Pi', shortName: 'pi' },
+];
+
+function parseSectionMode(value: unknown): SectionDisplayMode {
+  return value === 'expanded' || value === 'hidden' ? value : 'collapsed';
+}
+
+function clampFontSize(value: unknown): number {
+  const num = typeof value === 'number' && Number.isFinite(value) ? value : 14;
+  return Math.min(24, Math.max(10, Math.round(num)));
+}
+
+interface UiOnlySettings {
+  toolCallsDefaultState: SectionDisplayMode;
+  thoughtDefaultState: SectionDisplayMode;
+  fontSize: number;
+}
+
+function readUiSettings(): UiOnlySettings {
+  const cfg = vscode.workspace.getConfiguration('vscodeChat');
+  return {
+    toolCallsDefaultState: parseSectionMode(cfg.get<string>('toolCallsDefaultState', 'collapsed')),
+    thoughtDefaultState: parseSectionMode(cfg.get<string>('thoughtDefaultState', 'collapsed')),
+    fontSize: clampFontSize(cfg.get<number>('fontSize', 14)),
+  };
+}
+
+function resolveDaemonCliPath(extensionPath: string): string | undefined {
+  const envPath = process.env.DUNEAGENT_CLI?.trim();
+  if (envPath && fs.existsSync(envPath)) {
+    return envPath;
+  }
+  let realExtensionPath = extensionPath;
+  try {
+    realExtensionPath = fs.realpathSync(extensionPath);
+  } catch {
+    // keep original path
+  }
+  const candidates = [
+    path.resolve(realExtensionPath, '../../packages/daemon/dist/cli.js'),
+    path.resolve(realExtensionPath, 'dist/daemon/cli.js'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
+interface AgentMirrorState {
+  connectionState: AcpConnectionState;
+  connectionError?: string;
+  sessions: PersistedSession[];
+  streamingSessions: Set<string>;
+  sessionConfig: SessionConfigState | null;
+  sessionConfigById: Map<string, SessionConfigState>;
+  usageById: Map<string, ContextUsageState>;
+  keepaliveById: Map<string, KeepaliveSessionStatus>;
+  slashItems: SlashCommandItem[];
+}
+
+function createAgentMirror(): AgentMirrorState {
+  return {
+    connectionState: 'disconnected',
+    sessions: [],
+    streamingSessions: new Set<string>(),
+    sessionConfig: null,
+    sessionConfigById: new Map(),
+    usageById: new Map(),
+    keepaliveById: new Map(),
+    slashItems: [],
+  };
+}
+
+export function activate(context: vscode.ExtensionContext): void {
+  const output = vscode.window.createOutputChannel('VSCode Chat');
+  const workspaceCwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
+  const workspaceKey = normalizeWorkspacePath(workspaceCwd);
+  const diffProvider = registerDiffProvider(context);
+
+  let uiSettings = readUiSettings();
+  let daemonConfig: DaemonConfigPayload = { ...DEFAULT_DAEMON_CONFIG };
+  let latestGitBranch: string | null = null;
+  let latestQuota: UsageQuotaState | null = null;
+
+  const mirrors: Record<AgentId, AgentMirrorState> = {
+    agy: createAgentMirror(),
+    pi: createAgentMirror(),
+  };
+
+  const getCombinedSettings = (): ChatUiSettings => ({
+    defaultAgent: daemonConfig.defaultAgent,
+    piCommand: daemonConfig.piCommand,
+    defaultModel: daemonConfig.defaultModel,
+    defaultEffort: daemonConfig.defaultEffort,
+    toolCallsDefaultState: uiSettings.toolCallsDefaultState,
+    thoughtDefaultState: uiSettings.thoughtDefaultState,
+    fontSize: uiSettings.fontSize,
+    keepaliveAgents: daemonConfig.keepaliveAgents,
+    keepaliveIntervalSeconds: daemonConfig.keepaliveIntervalSeconds,
+    keepaliveMaxDurationMinutes: daemonConfig.keepaliveMaxDurationMinutes,
+  });
+
+  type WebviewSender = (msg: ExtensionToWebviewMessage) => void;
+  interface WebviewViewState {
+    panelId: string;
+    agentId: AgentId;
+    activeSessionId: string | null;
+    placement: 'sidebar' | 'tab';
+    unreadCount: number;
+    setTitle?: (title: string) => void;
+    setBadge?: (badge: vscode.ViewBadge | undefined) => void;
+    isVisible: () => boolean;
+    reveal?: () => void;
+  }
+
+  const webviewStates = new Map<WebviewSender, WebviewViewState>();
+  const activeKeepaliveTurns = new Set<string>();
+  const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+  statusBarItem.command = 'vscodeChat.focusAttention';
+  let lastActiveWebview: WebviewSender | null = null;
+
+  const resolveReviewTargetWebview = (): WebviewSender | null => {
+    if (lastActiveWebview && webviewStates.has(lastActiveWebview)) {
+      return lastActiveWebview;
+    }
+    const first = webviewStates.keys().next();
+    return first.done ? null : first.value;
+  };
+
+  let reviewComments: ReviewCommentManager;
+
+  const syncReviewCommentsToViews = (): void => {
+    const comments = reviewComments.getComments();
+    const target = resolveReviewTargetWebview();
+    for (const send of webviewStates.keys()) {
+      send({
+        type: 'host/reviewCommentsUpdated',
+        payload: { comments: send === target ? comments : [] },
+      });
+    }
+  };
+
+  reviewComments = new ReviewCommentManager(workspaceCwd, () => {
+    syncReviewCommentsToViews();
+  });
+
+  const markWebviewActive = (post: WebviewSender): void => {
+    if (!webviewStates.has(post) || lastActiveWebview === post) {
+      return;
+    }
+    lastActiveWebview = post;
+    syncReviewCommentsToViews();
+  };
+
+  const broadcastAll = (msg: ExtensionToWebviewMessage): void => {
+    for (const send of webviewStates.keys()) {
+      send(msg);
+    }
+  };
+
+  const broadcastToAgent = (agentId: AgentId, msg: ExtensionToWebviewMessage): void => {
+    for (const [send, view] of webviewStates.entries()) {
+      if (view.agentId === agentId) {
+        send(msg);
+      }
+    }
+  };
+
+  const updateTabTitleForView = (viewState: WebviewViewState): void => {
+    if (!viewState.setTitle) {
+      return;
+    }
+    const mirror = mirrors[viewState.agentId];
+    const sid = viewState.activeSessionId;
+    const session = sid ? mirror.sessions.find((s) => s.id === sid) : undefined;
+    const label = session?.title?.trim();
+    const isStreaming = Boolean(sid && mirror.streamingSessions.has(sid));
+    const statusPrefix = isStreaming ? '● ' : viewState.unreadCount > 0 ? '✦ ' : '';
+    const agentPrefix = viewState.agentId === 'pi' ? '[pi] ' : '';
+    viewState.setTitle(
+      label && label !== 'New Thread'
+        ? `${statusPrefix}${agentPrefix}${label.slice(0, 28)}`
+        : `${statusPrefix}${agentPrefix}VSCode Chat`
+    );
+  };
+
+  const syncAttentionIndicators = (): void => {
+    let totalUnread = 0;
+    let anyStreaming = false;
+    let sidebarView: WebviewViewState | undefined;
+
+    for (const view of webviewStates.values()) {
+      updateTabTitleForView(view);
+      totalUnread += view.unreadCount;
+      if (view.placement === 'sidebar') {
+        sidebarView = view;
+      }
+      if (view.activeSessionId && mirrors[view.agentId].streamingSessions.has(view.activeSessionId)) {
+        anyStreaming = true;
+      }
+    }
+
+    if (sidebarView?.setBadge) {
+      if (sidebarView.unreadCount > 0) {
+        sidebarView.setBadge({
+          value: sidebarView.unreadCount,
+          tooltip: `VSCode Chat 有 ${sidebarView.unreadCount} 条未读回复`,
+        });
+      } else {
+        sidebarView.setBadge(undefined);
+      }
+    }
+
+    if (totalUnread > 0) {
+      statusBarItem.text = `$(bell-dot) Chat: ${totalUnread} 条新回复`;
+      statusBarItem.tooltip = '点击跳转到有新回复的 VSCode Chat';
+      statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+      statusBarItem.show();
+    } else if (anyStreaming) {
+      statusBarItem.text = '$(sync~spin) Chat: 生成中…';
+      statusBarItem.tooltip = 'VSCode Chat 正在生成回复，点击查看';
+      statusBarItem.backgroundColor = undefined;
+      statusBarItem.show();
+    } else {
+      statusBarItem.backgroundColor = undefined;
+      statusBarItem.hide();
+    }
+  };
+
+  const markUnreadForSession = (agentId: AgentId, sessionId: string | undefined): void => {
+    if (!sessionId) {
+      return;
+    }
+    const turnKey = `${agentId}:${sessionId}`;
+    if (activeKeepaliveTurns.delete(turnKey)) {
+      return;
+    }
+    for (const view of webviewStates.values()) {
+      if (view.agentId === agentId && view.activeSessionId === sessionId && !view.isVisible()) {
+        view.unreadCount += 1;
+      }
+    }
+  };
+
+  const handleWebviewVisibilityChanged = (post: WebviewSender, visible: boolean): void => {
+    const view = webviewStates.get(post);
+    if (!view) {
+      return;
+    }
+    if (visible && view.unreadCount > 0) {
+      view.unreadCount = 0;
+      syncAttentionIndicators();
+    }
+  };
+
+  const daemon = new DaemonClient({
+    cliEntryPath: resolveDaemonCliPath(context.extensionPath),
+    log: (msg) => output.appendLine(`[daemon] ${msg}`),
+    onConnectionChange: (connected, error) => {
+      if (!connected) {
+        for (const agentId of ['agy', 'pi'] as const) {
+          mirrors[agentId].connectionState = error ? 'error' : 'disconnected';
+          mirrors[agentId].connectionError = error;
+          broadcastToAgent(agentId, {
+            type: 'acp/connectionState',
+            payload: { agentId, state: mirrors[agentId].connectionState, error },
+          });
+        }
+      } else {
+        void initializeAgentFromDaemon('agy');
+        void initializeAgentFromDaemon('pi');
+      }
+    },
+    onEvent: ({ workspaceKey: eventWorkspaceKey, agentId, event }) => {
+      if (eventWorkspaceKey !== workspaceKey) {
+        return;
+      }
+      const mirror = mirrors[agentId];
+      switch (event.type) {
+        case 'daemon/configUpdated':
+          daemonConfig = event.payload.config;
+          broadcastAll({
+            type: 'host/settingsUpdated',
+            payload: { settings: getCombinedSettings() },
+          });
+          return;
+
+        case 'daemon/sessionsUpdated':
+          mirror.sessions = event.payload.sessions;
+          broadcastToAgent(agentId, {
+            type: 'host/sessionsUpdated',
+            payload: { sessions: mirror.sessions },
+          });
+          syncAttentionIndicators();
+          return;
+
+        case 'daemon/userTurnAppended': {
+          const { sessionId, prompt, timestamp, isKeepalive } = event.payload;
+          if (isKeepalive) {
+            activeKeepaliveTurns.add(`${agentId}:${sessionId}`);
+          }
+          mirror.streamingSessions.add(sessionId);
+          const session = mirror.sessions.find((s) => s.id === sessionId);
+          if (session) {
+            session.turns.push({
+              id: `u-${timestamp}-${Math.random().toString(36).slice(2, 6)}`,
+              role: 'user',
+              text: prompt,
+              createdAt: timestamp,
+            });
+            session.updatedAt = timestamp;
+            broadcastToAgent(agentId, {
+              type: 'host/sessionsUpdated',
+              payload: { sessions: mirror.sessions },
+            });
+          }
+          syncAttentionIndicators();
+          return;
+        }
+
+        case 'daemon/keepaliveStatus':
+          mirror.keepaliveById.set(event.payload.sessionId, event.payload.status);
+          for (const [send, view] of webviewStates.entries()) {
+            if (view.agentId === agentId && view.activeSessionId === event.payload.sessionId) {
+              send({
+                type: 'host/keepaliveStatus',
+                payload: { status: event.payload.status },
+              });
+            }
+          }
+          return;
+
+        case 'daemon/keepaliveCapped':
+          output.appendLine(
+            `[keepalive:${agentId}] capped (${event.payload.count}/${event.payload.maxCount}, ${event.payload.maxDurationMinutes}m) for ${event.payload.sessionId}`
+          );
+          void vscode.window.showWarningMessage(
+            `"${event.payload.title}" (${agentId}) cache 保活已达上限 (${event.payload.count}/${event.payload.maxCount}，${event.payload.maxDurationMinutes}m)，已停止自动保活`
+          );
+          return;
+
+        case 'acp/connectionState':
+          mirror.connectionState = event.payload.state;
+          mirror.connectionError = event.payload.error;
+          broadcastToAgent(agentId, event);
+          return;
+
+        case 'acp/availableCommands':
+          void daemon
+            .request('slashCommands/get', { cwd: workspaceCwd, agentId })
+            .then(({ commands }) => {
+              mirror.slashItems = commands;
+              broadcastToAgent(agentId, {
+                type: 'host/slashItemsUpdated',
+                payload: { agentId, items: commands },
+              });
+            })
+            .catch(() => {});
+          return;
+
+        case 'acp/sessionConfig':
+          mirror.sessionConfig = event.payload.config;
+          if (event.payload.sessionId) {
+            mirror.sessionConfigById.set(event.payload.sessionId, event.payload.config);
+          }
+          if (agentId === 'agy') {
+            void refreshTelemetry(event.payload.config.modelId);
+          }
+          broadcastToAgent(agentId, event);
+          return;
+
+        case 'acp/usageUpdate':
+          mirror.usageById.set(event.payload.sessionId, event.payload.usage);
+          broadcastToAgent(agentId, event);
+          return;
+
+        case 'acp/agentMessageChunk':
+        case 'acp/agentThoughtChunk':
+        case 'acp/toolCall':
+          mirror.streamingSessions.add(event.payload.sessionId);
+          broadcastToAgent(agentId, event);
+          return;
+
+        case 'acp/turnFinished':
+          mirror.streamingSessions.delete(event.payload.sessionId);
+          markUnreadForSession(agentId, event.payload.sessionId);
+          syncAttentionIndicators();
+          broadcastToAgent(agentId, event);
+          if (agentId === 'agy') {
+            void refreshTelemetry(mirror.sessionConfig?.modelId);
+          }
+          return;
+
+        case 'acp/error':
+          if (event.payload.sessionId) {
+            mirror.streamingSessions.delete(event.payload.sessionId);
+          }
+          markUnreadForSession(agentId, event.payload.sessionId);
+          syncAttentionIndicators();
+          broadcastToAgent(agentId, event);
+          return;
+
+        default:
+          broadcastToAgent(agentId, event);
+      }
+    },
+  });
+
+  const refreshTelemetry = async (modelId?: string): Promise<void> => {
+    try {
+      const [branchRes, quotaRes] = await Promise.all([
+        daemon.request('git/branch', { cwd: workspaceCwd }),
+        daemon.request('quota/get', {
+          cwd: workspaceCwd,
+          modelId: modelId ?? mirrors.agy.sessionConfig?.modelId,
+        }),
+      ]);
+      latestGitBranch = branchRes.branch;
+      latestQuota = quotaRes.quota;
+      broadcastAll({
+        type: 'host/telemetry',
+        payload: { gitBranch: latestGitBranch, quota: latestQuota },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      output.appendLine(`[telemetry] ${msg}`);
+    }
+  };
+
+  const initializeAgentFromDaemon = async (agentId: AgentId): Promise<void> => {
+    try {
+      const res = await daemon.request('workspace/init', { cwd: workspaceCwd, agentId });
+      daemonConfig = res.config;
+      latestGitBranch = res.gitBranch;
+      const mirror = mirrors[agentId];
+      mirror.connectionState = res.connectionState;
+      mirror.connectionError = res.connectionError;
+      mirror.sessions = res.sessions;
+      mirror.sessionConfig = res.sessionConfig;
+      mirror.slashItems = res.slashCommands;
+
+      broadcastAll({
+        type: 'host/settingsUpdated',
+        payload: { settings: getCombinedSettings() },
+      });
+      broadcastToAgent(agentId, {
+        type: 'acp/connectionState',
+        payload: { agentId, state: mirror.connectionState, error: mirror.connectionError },
+      });
+      broadcastToAgent(agentId, {
+        type: 'host/sessionsUpdated',
+        payload: { sessions: mirror.sessions },
+      });
+      broadcastToAgent(agentId, {
+        type: 'host/slashItemsUpdated',
+        payload: { agentId, items: mirror.slashItems },
+      });
+      broadcastAll({
+        type: 'host/telemetry',
+        payload: { gitBranch: latestGitBranch },
+      });
+      syncAttentionIndicators();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      output.appendLine(`[init:${agentId}] ${msg}`);
+    }
+  };
+
+  const syncSessionsFromDaemon = async (agentId: AgentId): Promise<void> => {
+    try {
+      const { sessions } = await daemon.request('sessions/sync', { cwd: workspaceCwd, agentId });
+      mirrors[agentId].sessions = sessions;
+      broadcastToAgent(agentId, {
+        type: 'host/sessionsUpdated',
+        payload: { sessions },
+      });
+      syncAttentionIndicators();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      output.appendLine(`[${agentId}:sessions/sync] ${msg}`);
+    }
+  };
+
+  const setViewActiveSession = (
+    post: WebviewSender,
+    agentId: AgentId,
+    sessionId: string | null,
+    loadingSessionId: string | null = null
+  ): void => {
+    const viewState = webviewStates.get(post);
+    const mirror = mirrors[agentId];
+    if (viewState) {
+      viewState.agentId = agentId;
+      viewState.activeSessionId = sessionId;
+      if (viewState.isVisible()) {
+        viewState.unreadCount = 0;
+      }
+      daemon.subscribePanel({
+        clientPanelId: viewState.panelId,
+        cwd: workspaceCwd,
+        agentId,
+        sessionId,
+      });
+      syncAttentionIndicators();
+    }
+    post({
+      type: 'host/activeSessionChanged',
+      payload: {
+        agentId,
+        sessionId,
+        loadingSessionId,
+        connectionState: mirror.connectionState,
+        connectionError: mirror.connectionError,
+        config: (sessionId ? mirror.sessionConfigById.get(sessionId) : null) ?? mirror.sessionConfig,
+        usage: sessionId ? mirror.usageById.get(sessionId) ?? null : null,
+        keepaliveStatus: sessionId ? mirror.keepaliveById.get(sessionId) ?? null : null,
+        slashItems: mirror.slashItems,
+      },
+    });
+  };
+
+  const ensureSessionForView = async (
+    post: WebviewSender,
+    requestedSessionId?: string
+  ): Promise<{ agentId: AgentId; sessionId: string }> => {
+    const viewState = webviewStates.get(post);
+    const agentId: AgentId = viewState?.agentId ?? daemonConfig.defaultAgent;
+    const candidate = requestedSessionId ?? viewState?.activeSessionId ?? null;
+    if (candidate) {
+      const isKnown = mirrors[agentId].sessions.some((s) => s.id === candidate);
+      if (isKnown) {
+        if (viewState && viewState.activeSessionId !== candidate) {
+          setViewActiveSession(post, agentId, candidate);
+        }
+        return { agentId, sessionId: candidate };
+      }
+    }
+    const created = await daemon.request('sessions/create', { cwd: workspaceCwd, agentId });
+    const mirror = mirrors[agentId];
+    if (created.sessionConfig) {
+      mirror.sessionConfig = created.sessionConfig;
+      mirror.sessionConfigById.set(created.session.id, created.sessionConfig);
+    }
+    mirror.slashItems = created.slashCommands;
+    if (!mirror.sessions.some((s) => s.id === created.session.id)) {
+      mirror.sessions = [created.session, ...mirror.sessions];
+    }
+    setViewActiveSession(post, agentId, created.session.id);
+    return { agentId, sessionId: created.session.id };
+  };
+
+  const handleWebviewMessage = async (
+    message: WebviewToExtensionMessage,
+    post: WebviewSender
+  ): Promise<void> => {
+    const viewState = webviewStates.get(post);
+    const agentId: AgentId = viewState?.agentId ?? daemonConfig.defaultAgent;
+
+    try {
+      switch (message.type) {
+        case 'webview/ping':
+          post({ type: 'host/pong', payload: { timestamp: Date.now() } });
+          break;
+        case 'webview/openTab':
+          void vscode.commands.executeCommand('vscodeChat.openTab');
+          break;
+        case 'webview/openSettings':
+          void vscode.commands.executeCommand('workbench.action.openSettings', 'vscodeChat.');
+          break;
+        case 'webview/openDiff':
+          await openNativeDiff(diffProvider, message.payload);
+          break;
+        case 'webview/openFile':
+          await openWorkspaceFile(
+            message.payload.path,
+            workspaceCwd,
+            message.payload.line,
+            message.payload.endLine
+          );
+          break;
+        case 'webview/searchFiles': {
+          const files = await searchWorkspaceFiles(message.payload.query, workspaceCwd);
+          post({
+            type: 'host/workspaceFiles',
+            payload: { query: message.payload.query, files },
+          });
+          break;
+        }
+        case 'acp/switchAgent': {
+          const nextAgent = message.payload.agentId;
+          setViewActiveSession(post, nextAgent, null);
+          post({
+            type: 'host/settingsUpdated',
+            payload: { settings: getCombinedSettings() },
+          });
+          post({
+            type: 'host/sessionsUpdated',
+            payload: { sessions: mirrors[nextAgent].sessions },
+          });
+          void initializeAgentFromDaemon(nextAgent);
+          void syncSessionsFromDaemon(nextAgent);
+          if (message.payload.ensureConfig && !mirrors[nextAgent].sessionConfig) {
+            const created = await daemon.request('sessions/create', {
+              cwd: workspaceCwd,
+              agentId: nextAgent,
+            });
+            if (created.sessionConfig) {
+              mirrors[nextAgent].sessionConfig = created.sessionConfig;
+              mirrors[nextAgent].sessionConfigById.set(created.session.id, created.sessionConfig);
+            }
+            setViewActiveSession(post, nextAgent, created.session.id);
+          }
+          break;
+        }
+        case 'acp/newSession': {
+          const created = await daemon.request('sessions/create', { cwd: workspaceCwd, agentId });
+          const mirror = mirrors[agentId];
+          if (created.sessionConfig) {
+            mirror.sessionConfig = created.sessionConfig;
+            mirror.sessionConfigById.set(created.session.id, created.sessionConfig);
+          }
+          mirror.slashItems = created.slashCommands;
+          if (!mirror.sessions.some((s) => s.id === created.session.id)) {
+            mirror.sessions = [created.session, ...mirror.sessions];
+          }
+          setViewActiveSession(post, agentId, created.session.id);
+          break;
+        }
+        case 'acp/switchSession': {
+          const targetId = message.payload.sessionId;
+          setViewActiveSession(post, agentId, targetId, targetId);
+          try {
+            const loaded = await daemon.request('sessions/load', {
+              cwd: workspaceCwd,
+              agentId,
+              sessionId: targetId,
+            });
+            const mirror = mirrors[agentId];
+            if (loaded.session) {
+              const idx = mirror.sessions.findIndex((s) => s.id === targetId);
+              if (idx >= 0) {
+                mirror.sessions[idx] = loaded.session;
+              } else {
+                mirror.sessions = [loaded.session, ...mirror.sessions];
+              }
+              broadcastToAgent(agentId, {
+                type: 'host/sessionsUpdated',
+                payload: { sessions: mirror.sessions },
+              });
+            }
+            if (loaded.sessionConfig) {
+              mirror.sessionConfig = loaded.sessionConfig;
+              mirror.sessionConfigById.set(targetId, loaded.sessionConfig);
+            }
+            if (loaded.usage) {
+              mirror.usageById.set(targetId, loaded.usage);
+            }
+            if (loaded.keepaliveStatus) {
+              mirror.keepaliveById.set(targetId, loaded.keepaliveStatus);
+            }
+            mirror.slashItems = loaded.slashCommands;
+          } finally {
+            if (viewState?.activeSessionId === targetId) {
+              setViewActiveSession(post, agentId, targetId, null);
+            }
+          }
+          break;
+        }
+        case 'acp/deleteSession': {
+          const targetId = message.payload.sessionId;
+          if (mirrors[agentId].streamingSessions.has(targetId)) {
+            await daemon.request('prompt/cancel', {
+              cwd: workspaceCwd,
+              agentId,
+              sessionId: targetId,
+            });
+          }
+          const { sessions } = await daemon.request('sessions/delete', {
+            cwd: workspaceCwd,
+            agentId,
+            sessionId: targetId,
+          });
+          mirrors[agentId].sessions = sessions;
+          for (const [send, view] of webviewStates.entries()) {
+            if (view.agentId === agentId && view.activeSessionId === targetId) {
+              setViewActiveSession(send, agentId, null);
+            }
+          }
+          break;
+        }
+        case 'acp/sendPrompt': {
+          const { agentId: activeAgent, sessionId: liveSessionId } = await ensureSessionForView(
+            post,
+            message.payload.sessionId
+          );
+          const attachedReviews = message.payload.reviewCommentIds?.length
+            ? reviewComments.consumeComments(message.payload.reviewCommentIds)
+            : [];
+          const rawUserText = message.payload.text.trim();
+          const displayPrompt =
+            attachedReviews.length > 0
+              ? rawUserText
+                ? `${formatReviewCommentsSection(attachedReviews)}\n\n${rawUserText}`
+                : formatReviewCommentsSection(attachedReviews)
+              : message.payload.text;
+          const promptText = buildPromptWithContext(
+            rawUserText,
+            message.payload.mentions,
+            attachedReviews
+          );
+          const images = message.payload.images ?? [];
+          const promptPayload: string | ContentBlock[] =
+            images.length > 0
+              ? [
+                  { type: 'text', text: promptText },
+                  ...images.map(
+                    (img): ContentBlock => ({
+                      type: 'image',
+                      data: img.data,
+                      mimeType: img.mimeType,
+                    })
+                  ),
+                ]
+              : promptText;
+          await daemon.request('prompt/send', {
+            cwd: workspaceCwd,
+            agentId: activeAgent,
+            sessionId: liveSessionId,
+            prompt: promptPayload,
+            displayPrompt,
+          });
+          break;
+        }
+        case 'acp/cancelTurn':
+          await daemon.request('prompt/cancel', {
+            cwd: workspaceCwd,
+            agentId,
+            sessionId: message.payload.sessionId,
+          });
+          break;
+        case 'acp/setConfigOption': {
+          const { agentId: activeAgent, sessionId: sid } = await ensureSessionForView(
+            post,
+            message.payload.sessionId
+          );
+          const { sessionConfig } = await daemon.request('config/setOption', {
+            cwd: workspaceCwd,
+            agentId: activeAgent,
+            sessionId: sid,
+            configId: message.payload.configId,
+            value: message.payload.value,
+          });
+          if (sessionConfig) {
+            mirrors[activeAgent].sessionConfig = sessionConfig;
+            mirrors[activeAgent].sessionConfigById.set(sid, sessionConfig);
+          }
+          break;
+        }
+        case 'webview/refreshTelemetry':
+          await refreshTelemetry();
+          break;
+        case 'webview/removeReviewComment':
+          reviewComments.removeComment(message.payload.id);
+          break;
+        case 'webview/clearReviewComments':
+          reviewComments.clearAll();
+          break;
+        case 'webview/revealReviewComment':
+          await reviewComments.revealComment(message.payload.id);
+          break;
+        case 'keepalive/togglePause':
+          await daemon.request('keepalive/togglePause', { cwd: workspaceCwd });
+          break;
+        case 'webview/ready':
+          void initializeAgentFromDaemon(agentId);
+          void syncSessionsFromDaemon(agentId);
+          void refreshTelemetry();
+          break;
+      }
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      output.appendLine(`[error:${agentId}] ${text}`);
+      post({ type: 'acp/error', payload: { message: text } });
+    }
+  };
+
+  const registerSender = (send: WebviewSender, meta: WebviewRegistrationMeta) => {
+    const panelId = `vscode-${meta.placement}-${crypto.randomUUID().slice(0, 8)}`;
+    const viewState: WebviewViewState = {
+      panelId,
+      agentId: meta.initialAgentId ?? daemonConfig.defaultAgent,
+      activeSessionId: meta.initialSessionId ?? null,
+      placement: meta.placement,
+      unreadCount: 0,
+      setTitle: meta.setTitle,
+      setBadge: meta.setBadge,
+      isVisible: meta.isVisible ?? (() => true),
+      reveal: meta.reveal,
+    };
+    webviewStates.set(send, viewState);
+    if (!lastActiveWebview) {
+      lastActiveWebview = send;
+    }
+    daemon.subscribePanel({
+      clientPanelId: panelId,
+      cwd: workspaceCwd,
+      agentId: viewState.agentId,
+      sessionId: viewState.activeSessionId,
+    });
+    syncAttentionIndicators();
+    return () => {
+      const closedState = webviewStates.get(send);
+      webviewStates.delete(send);
+      daemon.unsubscribePanel(panelId);
+      if (lastActiveWebview === send) {
+        lastActiveWebview = null;
+        syncReviewCommentsToViews();
+      }
+      syncAttentionIndicators();
+      if (closedState?.placement === 'tab' && closedState.activeSessionId) {
+        const sid = closedState.activeSessionId;
+        const mirror = mirrors[closedState.agentId];
+        if (mirror.streamingSessions.has(sid)) {
+          const session = mirror.sessions.find((s) => s.id === sid);
+          const title = session?.title?.trim() || 'Active thread';
+          void vscode.window
+            .showWarningMessage(
+              `Chat "${title}" is still generating a reply in the background.`,
+              'Reopen Tab',
+              'Stop Generation'
+            )
+            .then((choice) => {
+              if (choice === 'Reopen Tab') {
+                openChatTabPanel(sharedHostOptions, {
+                  agentId: closedState.agentId,
+                  sessionId: sid,
+                });
+              } else if (choice === 'Stop Generation') {
+                void daemon.request('prompt/cancel', {
+                  cwd: workspaceCwd,
+                  agentId: closedState.agentId,
+                  sessionId: sid,
+                });
+              }
+            });
+        }
+      }
+    };
+  };
+
+  const sharedHostOptions = {
+    extensionUri: context.extensionUri,
+    getInitState: (post: WebviewSender) => {
+      const view = webviewStates.get(post);
+      const activeAgent: AgentId = view?.agentId ?? daemonConfig.defaultAgent;
+      const activeId = view?.activeSessionId ?? null;
+      const mirror = mirrors[activeAgent];
+      return {
+        agentId: activeAgent,
+        availableAgents: AVAILABLE_AGENTS,
+        connectionState: mirror.connectionState,
+        activeSessionId: activeId,
+        sessions: mirror.sessions,
+        reviewComments:
+          resolveReviewTargetWebview() === post ? reviewComments.getComments() : [],
+        gitBranch: latestGitBranch,
+        quota: latestQuota,
+        sessionConfig:
+          (activeId ? mirror.sessionConfigById.get(activeId) : null) ?? mirror.sessionConfig,
+        contextUsage: activeId ? mirror.usageById.get(activeId) ?? null : null,
+        keepaliveStatus: activeId ? mirror.keepaliveById.get(activeId) ?? null : null,
+        slashItems: mirror.slashItems,
+        settings: getCombinedSettings(),
+      };
+    },
+    onMessage: (msg: WebviewToExtensionMessage, post: WebviewSender) => {
+      void handleWebviewMessage(msg, post);
+    },
+    onWebviewRegistered: registerSender,
+    onWebviewActivated: markWebviewActive,
+    onWebviewVisibilityChanged: handleWebviewVisibilityChanged,
+  };
+
+  const sidebarProvider = new ChatSidebarViewProvider(sharedHostOptions);
+
+  void daemon.connect().catch((err) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    output.appendLine(`[daemon] initial connect failed: ${msg}`);
+  });
+
+  context.subscriptions.push(
+    output,
+    statusBarItem,
+    reviewComments,
+    daemon,
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('vscodeChat')) {
+        uiSettings = readUiSettings();
+        broadcastAll({
+          type: 'host/settingsUpdated',
+          payload: { settings: getCombinedSettings() },
+        });
+      }
+    }),
+    vscode.window.registerWebviewViewProvider(
+      ChatSidebarViewProvider.viewType,
+      sidebarProvider,
+      { webviewOptions: { retainContextWhenHidden: true } }
+    ),
+    vscode.commands.registerCommand('vscodeChat.openTab', () => {
+      openChatTabPanel(sharedHostOptions);
+    }),
+    vscode.commands.registerCommand('vscodeChat.newSession', async () => {
+      await daemon.request('sessions/create', {
+        cwd: workspaceCwd,
+        agentId: daemonConfig.defaultAgent,
+      });
+    }),
+    vscode.commands.registerCommand('vscodeChat.openDaemonConfig', async () => {
+      const configPath = getDaemonConfigPath();
+      if (!fs.existsSync(configPath)) {
+        saveDaemonConfig({});
+      }
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(configPath));
+      await vscode.window.showTextDocument(doc);
+    }),
+    vscode.commands.registerCommand('vscodeChat.focusAttention', () => {
+      const views = Array.from(webviewStates.values());
+      const unread = views.find((v) => v.unreadCount > 0);
+      if (unread?.reveal) {
+        unread.reveal();
+        return;
+      }
+      const streaming = views.find(
+        (v) => v.activeSessionId && mirrors[v.agentId].streamingSessions.has(v.activeSessionId)
+      );
+      if (streaming?.reveal) {
+        streaming.reveal();
+        return;
+      }
+      const target = lastActiveWebview ? webviewStates.get(lastActiveWebview) : views[0];
+      if (target?.reveal) {
+        target.reveal();
+        return;
+      }
+      void vscode.commands.executeCommand('vscodeChat.sidebarView.focus');
+    }),
+    vscode.commands.registerCommand('vscodeChat.toggleKeepalive', async () => {
+      const { paused } = await daemon.request('keepalive/togglePause', { cwd: workspaceCwd });
+      void vscode.window.showInformationMessage(
+        paused ? 'VSCode Chat: Keep-Alive paused.' : 'VSCode Chat: Keep-Alive resumed.'
+      );
+    })
+  );
+}
+
+export function deactivate(): void {
+  // Disposed via context.subscriptions
+}

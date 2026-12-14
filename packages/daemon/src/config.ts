@@ -1,0 +1,159 @@
+import * as crypto from 'node:crypto';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import type { AgentId } from '@vscode-chat/shared/protocol';
+import {
+  clampKeepaliveConfig,
+  DEFAULT_KEEPALIVE_AGENTS,
+  DEFAULT_KEEPALIVE_INTERVAL_SECONDS,
+  DEFAULT_KEEPALIVE_MAX_DURATION_MINUTES,
+} from './keepalive.js';
+import type { CachedSessionSummary } from './sessionStore.js';
+
+export interface DaemonConfig {
+  defaultAgent: AgentId;
+  agyCommand: string;
+  piCommand: string;
+  defaultModel: string;
+  defaultEffort: string;
+  keepaliveAgents: AgentId[];
+  keepaliveIntervalSeconds: number;
+  keepaliveMaxDurationMinutes: number;
+}
+
+export const DEFAULT_DAEMON_CONFIG: DaemonConfig = {
+  defaultAgent: 'agy',
+  agyCommand: 'agy',
+  piCommand: 'pi',
+  defaultModel: '',
+  defaultEffort: '',
+  keepaliveAgents: [...DEFAULT_KEEPALIVE_AGENTS],
+  keepaliveIntervalSeconds: DEFAULT_KEEPALIVE_INTERVAL_SECONDS,
+  keepaliveMaxDurationMinutes: DEFAULT_KEEPALIVE_MAX_DURATION_MINUTES,
+};
+
+export interface LastUsedAgentConfig {
+  model?: string;
+  effort?: string;
+}
+
+export interface WorkspacePersistedState {
+  hiddenSessionIds: Partial<Record<AgentId, string[]>>;
+  sessionSummaries: Partial<Record<AgentId, CachedSessionSummary[]>>;
+  lastUsedConfig: Partial<Record<AgentId, LastUsedAgentConfig>>;
+}
+
+export function getDaemonHomeDir(overrideDir?: string): string {
+  if (overrideDir && overrideDir.trim()) {
+    return path.resolve(overrideDir.trim());
+  }
+  const envDir = process.env.DUNEAGENT_HOME?.trim();
+  if (envDir) {
+    return path.resolve(envDir);
+  }
+  return path.join(os.homedir(), '.config', 'duneagent');
+}
+
+export function getDaemonConfigPath(homeDir?: string): string {
+  return path.join(getDaemonHomeDir(homeDir), 'config.json');
+}
+
+export function getDaemonStatePath(homeDir?: string): string {
+  return path.join(getDaemonHomeDir(homeDir), 'daemon.json');
+}
+
+export function normalizeWorkspacePath(cwd: string): string {
+  const resolved = path.resolve(cwd || process.cwd());
+  const normalized = resolved.replace(/\\/g, '/').replace(/\/+$/, '') || '/';
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
+export function workspaceHash(cwd: string): string {
+  return crypto
+    .createHash('sha256')
+    .update(normalizeWorkspacePath(cwd))
+    .digest('hex')
+    .slice(0, 12);
+}
+
+function parseAgentId(value: unknown): AgentId {
+  return value === 'pi' ? 'pi' : 'agy';
+}
+
+export function normalizeDaemonConfig(raw: Partial<DaemonConfig> | null | undefined): DaemonConfig {
+  const input = raw && typeof raw === 'object' ? raw : {};
+  const keepalive = clampKeepaliveConfig({
+    enabledAgents: input.keepaliveAgents,
+    intervalSeconds: input.keepaliveIntervalSeconds,
+    maxDurationMinutes: input.keepaliveMaxDurationMinutes,
+  });
+  return {
+    defaultAgent: parseAgentId(input.defaultAgent),
+    agyCommand: typeof input.agyCommand === 'string' && input.agyCommand.trim() ? input.agyCommand.trim() : 'agy',
+    piCommand: typeof input.piCommand === 'string' && input.piCommand.trim() ? input.piCommand.trim() : 'pi',
+    defaultModel: typeof input.defaultModel === 'string' ? input.defaultModel.trim() : '',
+    defaultEffort: typeof input.defaultEffort === 'string' ? input.defaultEffort.trim() : '',
+    keepaliveAgents: keepalive.enabledAgents,
+    keepaliveIntervalSeconds: keepalive.intervalSeconds,
+    keepaliveMaxDurationMinutes: keepalive.maxDurationMinutes,
+  };
+}
+
+function atomicWriteJson(filePath: string, data: unknown): void {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+  fs.renameSync(tmpPath, filePath);
+}
+
+export function loadDaemonConfig(homeDir?: string): DaemonConfig {
+  const configPath = getDaemonConfigPath(homeDir);
+  try {
+    if (!fs.existsSync(configPath)) {
+      return { ...DEFAULT_DAEMON_CONFIG, keepaliveAgents: [...DEFAULT_DAEMON_CONFIG.keepaliveAgents] };
+    }
+    const text = fs.readFileSync(configPath, 'utf8');
+    const parsed = JSON.parse(text) as Partial<DaemonConfig>;
+    return normalizeDaemonConfig(parsed);
+  } catch {
+    return { ...DEFAULT_DAEMON_CONFIG, keepaliveAgents: [...DEFAULT_DAEMON_CONFIG.keepaliveAgents] };
+  }
+}
+
+export function saveDaemonConfig(
+  patch: Partial<DaemonConfig>,
+  homeDir?: string
+): DaemonConfig {
+  const current = loadDaemonConfig(homeDir);
+  const next = normalizeDaemonConfig({ ...current, ...patch });
+  atomicWriteJson(getDaemonConfigPath(homeDir), next);
+  return next;
+}
+
+export function loadWorkspaceState(cwd: string, homeDir?: string): WorkspacePersistedState {
+  const statePath = path.join(getDaemonHomeDir(homeDir), 'workspaces', `${workspaceHash(cwd)}.json`);
+  try {
+    if (!fs.existsSync(statePath)) {
+      return { hiddenSessionIds: {}, sessionSummaries: {}, lastUsedConfig: {} };
+    }
+    const parsed = JSON.parse(fs.readFileSync(statePath, 'utf8')) as Partial<WorkspacePersistedState>;
+    return {
+      hiddenSessionIds: parsed.hiddenSessionIds ?? {},
+      sessionSummaries: parsed.sessionSummaries ?? {},
+      lastUsedConfig: parsed.lastUsedConfig ?? {},
+    };
+  } catch {
+    return { hiddenSessionIds: {}, sessionSummaries: {}, lastUsedConfig: {} };
+  }
+}
+
+export function saveWorkspaceState(
+  cwd: string,
+  state: WorkspacePersistedState,
+  homeDir?: string
+): void {
+  const statePath = path.join(getDaemonHomeDir(homeDir), 'workspaces', `${workspaceHash(cwd)}.json`);
+  atomicWriteJson(statePath, state);
+}

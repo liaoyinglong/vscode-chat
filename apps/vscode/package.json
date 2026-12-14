@@ -1,0 +1,187 @@
+{
+  "name": "vscode-chat",
+  "displayName": "VSCode Chat (ACP)",
+  "description": "AI Chat UI in VSCode Sidebar and Editor Tabs powered by agy acp",
+  "version": "0.1.0",
+  "publisher": "local",
+  "engines": {
+    "vscode": "^1.93.0"
+  },
+  "categories": [
+    "Chat",
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "vscode-chat",
+          "title": "VSCode Chat",
+          "icon": "media/chat-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "vscode-chat": [
+        {
+          "type": "webview",
+          "id": "vscodeChat.sidebarView",
+          "name": "Chat",
+          "icon": "media/chat-icon.svg"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "vscodeChat.openTab",
+        "title": "VSCode Chat: Open in Editor Tab"
+      },
+      {
+        "command": "vscodeChat.newSession",
+        "title": "VSCode Chat: New Session"
+      },
+      {
+        "command": "vscodeChat.toggleKeepalive",
+        "title": "VSCode Chat: Toggle Keep-Alive Pause"
+      },
+      {
+        "command": "vscodeChat.openDaemonConfig",
+        "title": "VSCode Chat: Open Daemon Config (~/.config/duneagent/config.json)"
+      },
+      {
+        "command": "vscodeChat.review.addPending",
+        "title": "加入待发"
+      },
+      {
+        "command": "vscodeChat.review.editComment",
+        "title": "编辑",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "vscodeChat.review.saveComment",
+        "title": "保存"
+      },
+      {
+        "command": "vscodeChat.review.cancelEdit",
+        "title": "取消"
+      },
+      {
+        "command": "vscodeChat.review.deleteComment",
+        "title": "删除",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "vscodeChat.review.deleteThread",
+        "title": "删除批注",
+        "icon": "$(trash)"
+      }
+    ],
+    "menus": {
+      "comments/commentThread/context": [
+        {
+          "command": "vscodeChat.review.addPending",
+          "when": "commentController == vscodeChat.reviewComments && !commentIsEmpty"
+        }
+      ],
+      "comments/commentThread/title": [
+        {
+          "command": "vscodeChat.review.deleteThread",
+          "group": "navigation",
+          "when": "commentController == vscodeChat.reviewComments"
+        }
+      ],
+      "comments/comment/title": [
+        {
+          "command": "vscodeChat.review.editComment",
+          "group": "inline@1",
+          "when": "commentController == vscodeChat.reviewComments && comment == pendingReview"
+        },
+        {
+          "command": "vscodeChat.review.deleteComment",
+          "group": "inline@2",
+          "when": "commentController == vscodeChat.reviewComments && comment == pendingReview"
+        }
+      ],
+      "comments/comment/context": [
+        {
+          "command": "vscodeChat.review.saveComment",
+          "when": "commentController == vscodeChat.reviewComments && comment == pendingReview"
+        },
+        {
+          "command": "vscodeChat.review.cancelEdit",
+          "when": "commentController == vscodeChat.reviewComments && comment == pendingReview"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "VSCode Chat",
+      "properties": {
+        "vscodeChat.toolCallsDefaultState": {
+          "type": "string",
+          "enum": [
+            "collapsed",
+            "expanded",
+            "hidden"
+          ],
+          "enumDescriptions": [
+            "Collapse tool calls into a single summary bar",
+            "Expand tool calls list by default",
+            "Hide tool call blocks"
+          ],
+          "default": "collapsed",
+          "description": "Default display state for tool call groups in assistant replies."
+        },
+        "vscodeChat.thoughtDefaultState": {
+          "type": "string",
+          "enum": [
+            "collapsed",
+            "expanded",
+            "hidden"
+          ],
+          "enumDescriptions": [
+            "Collapse thought process by default",
+            "Expand thought process by default",
+            "Hide thought process blocks"
+          ],
+          "default": "collapsed",
+          "description": "Default display state for assistant thought process blocks."
+        },
+        "vscodeChat.fontSize": {
+          "type": "number",
+          "default": 14,
+          "minimum": 10,
+          "maximum": 24,
+          "description": "Base font size in pixels for the chat UI."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build:ext": "vite build --config vite.config.ext.mts",
+    "build:webview": "vite build --config vite.config.webview.mts",
+    "build": "pnpm run build:ext && pnpm run build:webview",
+    "watch:ext": "vite build --config vite.config.ext.mts --watch",
+    "watch:webview": "vite build --config vite.config.webview.mts --watch",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.webview.json"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "^2.14.0",
+    "@stylexjs/stylex": "^0.19.2",
+    "@vscode-chat/daemon": "workspace:*",
+    "@vscode-chat/shared": "workspace:*",
+    "marked": "^18.4.1",
+    "rxjs": "^7.8.2",
+    "solid-js": "^1.9.20",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "@stylexjs/unplugin": "^0.19.2",
+    "@types/node": "^26.6.12",
+    "@types/vscode": "^1.146.0",
+    "@types/ws": "^8.18.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vite-plugin-solid": "^2.11.17"
+  }
+}

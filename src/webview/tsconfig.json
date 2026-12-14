@@ -1,4 +1,0 @@
-{
-  "extends": "../../tsconfig.webview.json",
-  "include": ["./**/*.ts", "./**/*.tsx", "../shared/**/*.ts"]
-}

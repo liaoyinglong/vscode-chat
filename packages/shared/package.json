@@ -1,0 +1,30 @@
+{
+  "name": "@vscode-chat/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./protocol": {
+      "types": "./dist/protocol.d.ts",
+      "default": "./dist/protocol.js"
+    },
+    "./fileLink": {
+      "types": "./dist/fileLink.d.ts",
+      "default": "./dist/fileLink.js"
+    },
+    "./daemonProtocol": {
+      "types": "./dist/daemonProtocol.d.ts",
+      "default": "./dist/daemonProtocol.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}

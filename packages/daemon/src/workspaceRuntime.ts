@@ -1,0 +1,432 @@
+import type { Subscription } from 'rxjs';
+import type { ContentBlock } from '@agentclientprotocol/sdk';
+import type {
+  AgentId,
+  ContextUsageState,
+  KeepaliveSessionStatus,
+  PersistedSession,
+  SessionConfigState,
+  SlashCommandItem,
+  UsageQuotaState,
+} from '@vscode-chat/shared/protocol';
+import { AgyAcpClient } from './acpClient.js';
+import type { AgentBackend, AgentEvent } from './agentBackend.js';
+import {
+  type DaemonConfig,
+  type LastUsedAgentConfig,
+  loadWorkspaceState,
+  normalizeWorkspacePath,
+  saveWorkspaceState,
+  type WorkspacePersistedState,
+} from './config.js';
+import { KeepaliveManager, type OpenSessionDescriptor } from './keepalive.js';
+import { PiBackend } from './piBackend.js';
+import { SessionStore } from './sessionStore.js';
+import { mergeSlashItems, scanLocalSkills } from './skillScanner.js';
+import { readAgyUsageQuota, readGitBranch, resolveQuotaGroupKey, type QuotaGroupKey } from './usageService.js';
+
+const LOCAL_SKILLS_CACHE_TTL_MS = 60_000;
+const QUOTA_CACHE_TTL_MS = 60_000;
+
+export interface AgentRuntime {
+  agentId: AgentId;
+  backend: AgentBackend;
+  store: SessionStore;
+  subscription: Subscription;
+  sessionsSyncInFlight: Promise<void> | null;
+  localSkills: SlashCommandItem[];
+  skillsLastScannedAt: number;
+  skillsScanInFlight: Promise<void> | null;
+}
+
+export interface WorkspaceRuntimeEvent {
+  workspaceKey: string;
+  cwd: string;
+  agentId: AgentId;
+  event: AgentEvent;
+}
+
+export type WorkspaceEventListener = (evt: WorkspaceRuntimeEvent) => void;
+
+export interface WorkspaceRuntimeOptions {
+  cwd: string;
+  homeDir?: string;
+  getConfig: () => DaemonConfig;
+  log?: (msg: string) => void;
+  onEvent?: WorkspaceEventListener;
+}
+
+export class WorkspaceRuntime {
+  public readonly workspaceKey: string;
+  public readonly cwd: string;
+  private readonly homeDir?: string;
+  private readonly getConfig: () => DaemonConfig;
+  private readonly log: (msg: string) => void;
+  private readonly onEvent?: WorkspaceEventListener;
+  private readonly persistedState: WorkspacePersistedState;
+  private readonly runtimes: Record<AgentId, AgentRuntime>;
+  public readonly keepalive: KeepaliveManager;
+  private cachedQuotaByGroup: Partial<Record<QuotaGroupKey, { state: UsageQuotaState; fetchedAt: number }>> = {};
+
+  constructor(options: WorkspaceRuntimeOptions) {
+    this.cwd = options.cwd;
+    this.workspaceKey = normalizeWorkspacePath(options.cwd);
+    this.homeDir = options.homeDir;
+    this.getConfig = options.getConfig;
+    this.log = options.log ?? (() => {});
+    this.onEvent = options.onEvent;
+    this.persistedState = loadWorkspaceState(this.cwd, this.homeDir);
+
+    const cfg = this.getConfig();
+    this.keepalive = new KeepaliveManager({
+      enabledAgents: cfg.keepaliveAgents,
+      intervalSeconds: cfg.keepaliveIntervalSeconds,
+      maxDurationMinutes: cfg.keepaliveMaxDurationMinutes,
+    });
+
+    this.runtimes = {
+      agy: this.createAgentRuntime('agy'),
+      pi: this.createAgentRuntime('pi'),
+    };
+  }
+
+  private createAgentRuntime(agentId: AgentId): AgentRuntime {
+    const cfg = this.getConfig();
+    const lastUsed = this.persistedState.lastUsedConfig[agentId];
+    const defaultModel = lastUsed?.model || cfg.defaultModel;
+    const defaultEffort = lastUsed?.effort || cfg.defaultEffort;
+
+    const handleEvent = (event: AgentEvent) => {
+      this.applyAgentEventToStore(agentId, event);
+      this.onEvent?.({
+        workspaceKey: this.workspaceKey,
+        cwd: this.cwd,
+        agentId,
+        event,
+      });
+    };
+
+    const backend: AgentBackend =
+      agentId === 'pi'
+        ? new PiBackend({
+            cwd: this.cwd,
+            command: cfg.piCommand,
+            onLog: (msg: string) => this.log(`[${this.workspaceKey}][pi] ${msg}`),
+          })
+        : new AgyAcpClient({
+            cwd: this.cwd,
+            command: cfg.agyCommand,
+            onLog: (msg: string) => this.log(`[${this.workspaceKey}][agy] ${msg}`),
+          });
+
+    backend.setDefaultConfig({ defaultModel, defaultEffort });
+    const subscription = backend.events$.subscribe(handleEvent);
+
+    const store = new SessionStore(
+      this.persistedState.hiddenSessionIds[agentId],
+      this.persistedState.sessionSummaries[agentId]
+    );
+
+    return {
+      agentId,
+      backend,
+      store,
+      subscription,
+      sessionsSyncInFlight: null,
+      localSkills: [],
+      skillsLastScannedAt: 0,
+      skillsScanInFlight: null,
+    };
+  }
+
+  private applyAgentEventToStore(agentId: AgentId, event: AgentEvent): void {
+    const runtime = this.runtimes[agentId];
+    if (!runtime) {
+      return;
+    }
+    switch (event.type) {
+      case 'acp/agentMessageChunk':
+        runtime.store.appendAssistantChunk(event.payload.sessionId, event.payload.text);
+        break;
+      case 'acp/agentThoughtChunk':
+        runtime.store.appendThoughtChunk(event.payload.sessionId, event.payload.text);
+        break;
+      case 'acp/toolCall':
+        runtime.store.upsertToolCall(event.payload.sessionId, event.payload);
+        break;
+      case 'acp/turnFinished':
+        runtime.store.finishTurn(event.payload.sessionId, event.payload.stopReason);
+        this.persistSummaries(agentId);
+        this.keepalive.recordTurnFinished(agentId, event.payload.sessionId);
+        break;
+      case 'acp/error':
+        if (event.payload.sessionId) {
+          runtime.store.recordError(event.payload.sessionId, event.payload.message);
+          this.keepalive.recordTurnError(agentId, event.payload.sessionId, event.payload.message);
+        }
+        break;
+      case 'acp/sessionConfig':
+        if (event.payload.config.modelId || event.payload.config.effortId) {
+          this.recordLastUsedConfig(agentId, {
+            model: event.payload.config.modelId || undefined,
+            effort: event.payload.config.effortId || undefined,
+          });
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  public getRuntime(agentId: AgentId): AgentRuntime {
+    return this.runtimes[agentId];
+  }
+
+  public applyConfig(cfg: DaemonConfig): void {
+    this.keepalive.updateConfig({
+      enabledAgents: cfg.keepaliveAgents,
+      intervalSeconds: cfg.keepaliveIntervalSeconds,
+      maxDurationMinutes: cfg.keepaliveMaxDurationMinutes,
+    });
+    for (const agentId of ['agy', 'pi'] as const) {
+      const rt = this.runtimes[agentId];
+      const lastUsed = this.persistedState.lastUsedConfig[agentId];
+      rt.backend.setDefaultConfig({
+        defaultModel: lastUsed?.model || cfg.defaultModel,
+        defaultEffort: lastUsed?.effort || cfg.defaultEffort,
+      });
+      if (agentId === 'pi') {
+        rt.backend.updateCommand?.(cfg.piCommand);
+      } else {
+        rt.backend.updateCommand?.(cfg.agyCommand);
+      }
+    }
+  }
+
+  public persistSummaries(agentId: AgentId): void {
+    const rt = this.runtimes[agentId];
+    this.persistedState.sessionSummaries[agentId] = rt.store.getSessionSummaries();
+    this.persistedState.hiddenSessionIds[agentId] = rt.store.getHiddenSessionIds();
+    saveWorkspaceState(this.cwd, this.persistedState, this.homeDir);
+  }
+
+  public recordLastUsedConfig(agentId: AgentId, patch: LastUsedAgentConfig): void {
+    const prev = this.persistedState.lastUsedConfig[agentId] ?? {};
+    const next: LastUsedAgentConfig = {
+      model: patch.model ?? prev.model,
+      effort: patch.effort ?? prev.effort,
+    };
+    if (next.model === prev.model && next.effort === prev.effort) {
+      return;
+    }
+    this.persistedState.lastUsedConfig[agentId] = next;
+    saveWorkspaceState(this.cwd, this.persistedState, this.homeDir);
+  }
+
+  public async syncSessions(agentId: AgentId): Promise<PersistedSession[]> {
+    const rt = this.runtimes[agentId];
+    if (rt.sessionsSyncInFlight) {
+      await rt.sessionsSyncInFlight;
+      return rt.store.getSessions();
+    }
+    const task = (async () => {
+      const remote = await rt.backend.listSessions();
+      rt.store.syncFromAcp(remote);
+      this.persistSummaries(agentId);
+    })();
+    rt.sessionsSyncInFlight = task;
+    try {
+      await task;
+    } finally {
+      rt.sessionsSyncInFlight = null;
+    }
+    return rt.store.getSessions();
+  }
+
+  public async ensureSessionLoaded(agentId: AgentId, sessionId: string): Promise<PersistedSession | null> {
+    const rt = this.runtimes[agentId];
+    if (!rt.store.isLoaded(sessionId) || !rt.backend.hasLiveSession(sessionId)) {
+      const turns = await rt.backend.loadSession(sessionId);
+      rt.store.setSessionTurns(sessionId, turns);
+      this.persistSummaries(agentId);
+    }
+    return rt.store.getSessions().find((s) => s.id === sessionId) ?? null;
+  }
+
+  public async createSession(agentId: AgentId): Promise<PersistedSession> {
+    const rt = this.runtimes[agentId];
+    const sessionId = await rt.backend.createSession();
+    const session = rt.store.ensureSession(sessionId, false);
+    this.persistSummaries(agentId);
+    return session;
+  }
+
+  public async deleteSession(agentId: AgentId, sessionId: string): Promise<void> {
+    const rt = this.runtimes[agentId];
+    if (rt.backend.deleteSession) {
+      await rt.backend.deleteSession(sessionId);
+    }
+    rt.store.removeSession(sessionId);
+    this.persistSummaries(agentId);
+  }
+
+  public async sendPrompt(
+    agentId: AgentId,
+    sessionId: string,
+    prompt: string | ContentBlock[],
+    displayPrompt: string,
+    isKeepalive = false
+  ): Promise<void> {
+    const rt = this.runtimes[agentId];
+    if (!rt.backend.hasLiveSession(sessionId)) {
+      await rt.backend.loadSession(sessionId);
+    }
+    rt.store.appendUserTurn(sessionId, displayPrompt);
+    this.persistSummaries(agentId);
+    if (!isKeepalive) {
+      const session = rt.store.getSessions().find((s) => s.id === sessionId);
+      this.keepalive.recordUserPrompt(agentId, sessionId, session?.title ?? 'Thread');
+    }
+    await rt.backend.sendPrompt(sessionId, prompt);
+  }
+
+  public async cancelTurn(agentId: AgentId, sessionId: string): Promise<void> {
+    await this.runtimes[agentId].backend.cancelTurn(sessionId);
+  }
+
+  public async setConfigOption(
+    agentId: AgentId,
+    sessionId: string,
+    configId: string,
+    value: string
+  ): Promise<SessionConfigState | null> {
+    const rt = this.runtimes[agentId];
+    await rt.backend.setConfigOption(sessionId, configId, value);
+    if (configId === 'model') {
+      this.recordLastUsedConfig(agentId, { model: value });
+    } else if (configId === 'reasoning_effort' || configId === 'effort') {
+      this.recordLastUsedConfig(agentId, { effort: value });
+    }
+    return rt.backend.getSessionConfig(sessionId);
+  }
+
+  public getSessionConfig(agentId: AgentId, sessionId: string | null): SessionConfigState | null {
+    return this.runtimes[agentId].backend.getSessionConfig(sessionId);
+  }
+
+  public getSessionUsage(agentId: AgentId, sessionId: string | null): ContextUsageState | null {
+    return this.runtimes[agentId].backend.getSessionUsage(sessionId);
+  }
+
+  public async getSlashCommands(agentId: AgentId): Promise<SlashCommandItem[]> {
+    const rt = this.runtimes[agentId];
+    const now = Date.now();
+    if (now - rt.skillsLastScannedAt > LOCAL_SKILLS_CACHE_TTL_MS && !rt.skillsScanInFlight) {
+      rt.skillsScanInFlight = scanLocalSkills(agentId, this.cwd)
+        .then((skills) => {
+          rt.localSkills = skills;
+          rt.skillsLastScannedAt = Date.now();
+        })
+        .catch(() => {})
+        .finally(() => {
+          rt.skillsScanInFlight = null;
+        });
+    }
+    if (rt.skillsScanInFlight && rt.localSkills.length === 0) {
+      await rt.skillsScanInFlight;
+    }
+    const agentCommands = rt.backend.getAvailableCommands();
+    return mergeSlashItems(agentCommands, rt.localSkills);
+  }
+
+  public async getQuota(modelId = ''): Promise<UsageQuotaState> {
+    const key = resolveQuotaGroupKey(modelId);
+    const cached = this.cachedQuotaByGroup[key];
+    if (cached && Date.now() - cached.fetchedAt < QUOTA_CACHE_TTL_MS) {
+      return cached.state;
+    }
+    const state = await readAgyUsageQuota(modelId);
+    this.cachedQuotaByGroup[key] = { state, fetchedAt: Date.now() };
+    return state;
+  }
+
+  public async getGitBranch(): Promise<string | null> {
+    return readGitBranch(this.cwd);
+  }
+
+  public syncKeepaliveOpenSessions(openSessions: OpenSessionDescriptor[]): void {
+    this.keepalive.syncOpenSessions(openSessions);
+  }
+
+  public getKeepaliveStatus(agentId: AgentId, sessionId: string | null): KeepaliveSessionStatus | null {
+    if (!sessionId) {
+      return null;
+    }
+    return this.keepalive.getSessionStatus(agentId, sessionId);
+  }
+
+  public dispose(): void {
+    this.runtimes.agy.subscription.unsubscribe();
+    this.runtimes.pi.subscription.unsubscribe();
+    this.runtimes.agy.backend.dispose();
+    this.runtimes.pi.backend.dispose();
+  }
+}
+
+export class WorkspaceRuntimeManager {
+  private readonly workspaces = new Map<string, WorkspaceRuntime>();
+  private readonly homeDir?: string;
+  private readonly getConfig: () => DaemonConfig;
+  private readonly log: (msg: string) => void;
+  private readonly onEvent?: WorkspaceEventListener;
+
+  constructor(options: {
+    homeDir?: string;
+    getConfig: () => DaemonConfig;
+    log?: (msg: string) => void;
+    onEvent?: WorkspaceEventListener;
+  }) {
+    this.homeDir = options.homeDir;
+    this.getConfig = options.getConfig;
+    this.log = options.log ?? (() => {});
+    this.onEvent = options.onEvent;
+  }
+
+  public getOrCreate(cwd: string): WorkspaceRuntime {
+    const key = normalizeWorkspacePath(cwd);
+    const existing = this.workspaces.get(key);
+    if (existing) {
+      return existing;
+    }
+    const created = new WorkspaceRuntime({
+      cwd,
+      homeDir: this.homeDir,
+      getConfig: this.getConfig,
+      log: this.log,
+      onEvent: this.onEvent,
+    });
+    this.workspaces.set(key, created);
+    return created;
+  }
+
+  public get(cwd: string): WorkspaceRuntime | undefined {
+    return this.workspaces.get(normalizeWorkspacePath(cwd));
+  }
+
+  public list(): WorkspaceRuntime[] {
+    return Array.from(this.workspaces.values());
+  }
+
+  public applyConfig(cfg: DaemonConfig): void {
+    for (const ws of this.workspaces.values()) {
+      ws.applyConfig(cfg);
+    }
+  }
+
+  public disposeAll(): void {
+    for (const ws of this.workspaces.values()) {
+      ws.dispose();
+    }
+    this.workspaces.clear();
+  }
+}

@@ -1,0 +1,712 @@
+import * as crypto from 'node:crypto';
+import * as http from 'node:http';
+import type { ContentBlock } from '@agentclientprotocol/sdk';
+import type {
+  DaemonBroadcastEvent,
+  DaemonClientMessage,
+  DaemonConfigPayload,
+  DaemonHealthResponse,
+  DaemonRpcMethod,
+  DaemonRpcRequestMap,
+  DaemonRpcResponseMap,
+  DaemonServerMessage,
+} from '@vscode-chat/shared/daemonProtocol';
+import type { AgentId } from '@vscode-chat/shared/protocol';
+import { WebSocket, WebSocketServer } from 'ws';
+import {
+  type DaemonConfig,
+  loadDaemonConfig,
+  normalizeWorkspacePath,
+  saveDaemonConfig,
+} from './config.js';
+import { formatKeepalivePrompt, type OpenSessionDescriptor } from './keepalive.js';
+import { WorkspaceRuntimeManager } from './workspaceRuntime.js';
+
+export const DAEMON_VERSION = '0.1.0';
+const KEEPALIVE_TICK_MS = 10_000;
+
+interface PanelSubscription {
+  clientPanelId: string;
+  workspaceKey: string;
+  cwd: string;
+  agentId: AgentId;
+  sessionId: string | null;
+}
+
+export interface DaemonServerOptions {
+  host?: string;
+  port?: number;
+  token?: string;
+  homeDir?: string;
+  log?: (msg: string) => void;
+  onShutdownRequested?: () => void;
+}
+
+export interface StartedDaemonInfo {
+  host: string;
+  port: number;
+  token: string;
+}
+
+export class DaemonServer {
+  private readonly host: string;
+  private readonly requestedPort: number;
+  private readonly token: string;
+  private readonly homeDir?: string;
+  private readonly log: (msg: string) => void;
+  private readonly onShutdownRequested?: () => void;
+  private readonly startedAt = Date.now();
+
+  private config: DaemonConfig;
+  private readonly workspaceManager: WorkspaceRuntimeManager;
+  private readonly httpServer: http.Server;
+  private readonly wss: WebSocketServer;
+  private readonly clientSubs = new Map<WebSocket, Map<string, PanelSubscription>>();
+  private keepaliveTimer: NodeJS.Timeout | null = null;
+  private actualPort = 0;
+  private closed = false;
+
+  constructor(options: DaemonServerOptions = {}) {
+    this.host = options.host ?? '127.0.0.1';
+    this.requestedPort = options.port ?? 0;
+    this.token = options.token ?? crypto.randomBytes(24).toString('hex');
+    this.homeDir = options.homeDir;
+    this.log = options.log ?? (() => {});
+    this.onShutdownRequested = options.onShutdownRequested;
+    this.config = loadDaemonConfig(this.homeDir);
+
+    this.workspaceManager = new WorkspaceRuntimeManager({
+      homeDir: this.homeDir,
+      getConfig: () => this.config,
+      log: this.log,
+      onEvent: ({ workspaceKey, agentId, event }) => {
+        this.broadcastToWorkspace(workspaceKey, agentId, event);
+        if (event.type === 'acp/turnFinished') {
+          const ws = this.findWorkspaceByKey(workspaceKey);
+          if (ws) {
+            this.broadcastToWorkspace(workspaceKey, agentId, {
+              type: 'daemon/sessionsUpdated',
+              payload: { sessions: ws.getRuntime(agentId).store.getSessions() },
+            });
+            const status = ws.getKeepaliveStatus(agentId, event.payload.sessionId);
+            if (status) {
+              this.broadcastToWorkspace(workspaceKey, agentId, {
+                type: 'daemon/keepaliveStatus',
+                payload: { sessionId: event.payload.sessionId, status },
+              });
+            }
+          }
+        }
+      },
+    });
+
+    this.httpServer = http.createServer((req, res) => {
+      void this.handleHttpRequest(req, res);
+    });
+
+    this.wss = new WebSocketServer({ noServer: true });
+    this.httpServer.on('upgrade', (req, socket, head) => {
+      const url = new URL(req.url ?? '/', `http://${this.host}`);
+      if (url.pathname !== '/ws') {
+        socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      const token = url.searchParams.get('token') ?? this.extractBearerToken(req);
+      if (!this.isValidToken(token)) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      this.wss.handleUpgrade(req, socket, head, (ws) => {
+        this.handleWsConnection(ws);
+      });
+    });
+  }
+
+  public get address(): StartedDaemonInfo {
+    return {
+      host: this.host,
+      port: this.actualPort,
+      token: this.token,
+    };
+  }
+
+  public async start(): Promise<StartedDaemonInfo> {
+    await new Promise<void>((resolve, reject) => {
+      const onError = (err: Error) => {
+        this.httpServer.off('listening', onListening);
+        reject(err);
+      };
+      const onListening = () => {
+        this.httpServer.off('error', onError);
+        const addr = this.httpServer.address();
+        if (addr && typeof addr === 'object') {
+          this.actualPort = addr.port;
+        }
+        resolve();
+      };
+      this.httpServer.once('error', onError);
+      this.httpServer.once('listening', onListening);
+      this.httpServer.listen(this.requestedPort, this.host);
+    });
+
+    this.keepaliveTimer = setInterval(() => {
+      void this.runKeepaliveTick();
+    }, KEEPALIVE_TICK_MS);
+    this.keepaliveTimer.unref?.();
+
+    this.log(`Daemon listening on http://${this.host}:${this.actualPort}`);
+    return this.address;
+  }
+
+  public async close(): Promise<void> {
+    if (this.closed) {
+      return;
+    }
+    this.closed = true;
+    if (this.keepaliveTimer) {
+      clearInterval(this.keepaliveTimer);
+      this.keepaliveTimer = null;
+    }
+    for (const ws of this.clientSubs.keys()) {
+      try {
+        ws.close(1001, 'Daemon shutting down');
+      } catch {
+        // ignore
+      }
+    }
+    this.clientSubs.clear();
+    this.workspaceManager.disposeAll();
+    await new Promise<void>((resolve) => {
+      this.wss.close(() => {
+        this.httpServer.close(() => resolve());
+      });
+    });
+  }
+
+  public getActiveSubscriberCount(workspaceKey: string, agentId: AgentId, sessionId: string): number {
+    let count = 0;
+    for (const panels of this.clientSubs.values()) {
+      for (const sub of panels.values()) {
+        if (
+          sub.workspaceKey === workspaceKey &&
+          sub.agentId === agentId &&
+          sub.sessionId === sessionId
+        ) {
+          count += 1;
+        }
+      }
+    }
+    return count;
+  }
+
+  private extractBearerToken(req: http.IncomingMessage): string | null {
+    const header = req.headers.authorization;
+    if (!header) {
+      return null;
+    }
+    const match = /^Bearer\s+(.+)$/i.exec(header.trim());
+    return match ? match[1] : null;
+  }
+
+  private isValidToken(candidate: string | null): boolean {
+    if (!candidate || candidate.length !== this.token.length) {
+      return false;
+    }
+    return crypto.timingSafeEqual(Buffer.from(candidate), Buffer.from(this.token));
+  }
+
+  private writeJson(res: http.ServerResponse, status: number, body: unknown): void {
+    const payload = JSON.stringify(body);
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': Buffer.byteLength(payload),
+    });
+    res.end(payload);
+  }
+
+  private async readJsonBody(req: http.IncomingMessage): Promise<unknown> {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for await (const chunk of req) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > 1024 * 1024) {
+        throw new Error('Request body too large');
+      }
+      chunks.push(buf);
+    }
+    if (chunks.length === 0) {
+      return {};
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  }
+
+  private async handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const method = req.method ?? 'GET';
+    const url = new URL(req.url ?? '/', `http://${this.host}`);
+
+    if (method === 'GET' && url.pathname === '/health') {
+      let totalSubs = 0;
+      for (const panels of this.clientSubs.values()) {
+        totalSubs += panels.size;
+      }
+      const health: DaemonHealthResponse = {
+        ok: true,
+        pid: process.pid,
+        version: DAEMON_VERSION,
+        uptimeMs: Date.now() - this.startedAt,
+        workspaces: this.workspaceManager.list().map((w) => w.workspaceKey),
+        activeClients: this.clientSubs.size,
+        activeSubscriptions: totalSubs,
+      };
+      this.writeJson(res, 200, health);
+      return;
+    }
+
+    if (!this.isValidToken(this.extractBearerToken(req))) {
+      this.writeJson(res, 401, { error: 'Unauthorized' });
+      return;
+    }
+
+    try {
+      if (method === 'GET' && url.pathname === '/api/config') {
+        this.writeJson(res, 200, this.config);
+        return;
+      }
+
+      if (method === 'PATCH' && url.pathname === '/api/config') {
+        const patch = (await this.readJsonBody(req)) as Partial<DaemonConfigPayload>;
+        const updated = this.updateConfig(patch);
+        this.writeJson(res, 200, updated);
+        return;
+      }
+
+      if (method === 'POST' && url.pathname === '/api/shutdown') {
+        this.writeJson(res, 200, { ok: true });
+        setImmediate(() => {
+          this.onShutdownRequested?.();
+          void this.close();
+        });
+        return;
+      }
+
+      this.writeJson(res, 404, { error: 'Not Found' });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.writeJson(res, 500, { error: message });
+    }
+  }
+
+  private updateConfig(patch: Partial<DaemonConfigPayload>): DaemonConfig {
+    this.config = saveDaemonConfig(patch, this.homeDir);
+    this.workspaceManager.applyConfig(this.config);
+    for (const ws of this.workspaceManager.list()) {
+      this.broadcastToWorkspace(ws.workspaceKey, 'agy', {
+        type: 'daemon/configUpdated',
+        payload: { config: this.config },
+      });
+    }
+    return this.config;
+  }
+
+  private handleWsConnection(ws: WebSocket): void {
+    const panels = new Map<string, PanelSubscription>();
+    this.clientSubs.set(ws, panels);
+
+    ws.on('message', (raw) => {
+      let msg: DaemonClientMessage;
+      try {
+        msg = JSON.parse(String(raw)) as DaemonClientMessage;
+      } catch {
+        return;
+      }
+      if (msg.type === 'subscribe') {
+        const workspaceKey = normalizeWorkspacePath(msg.cwd);
+        const prev = panels.get(msg.clientPanelId);
+        panels.set(msg.clientPanelId, {
+          clientPanelId: msg.clientPanelId,
+          workspaceKey,
+          cwd: msg.cwd,
+          agentId: msg.agentId,
+          sessionId: msg.sessionId,
+        });
+        this.syncKeepaliveForWorkspace(workspaceKey);
+        if (prev && prev.workspaceKey !== workspaceKey) {
+          this.syncKeepaliveForWorkspace(prev.workspaceKey);
+        }
+        return;
+      }
+      if (msg.type === 'unsubscribe') {
+        const prev = panels.get(msg.clientPanelId);
+        panels.delete(msg.clientPanelId);
+        if (prev) {
+          this.syncKeepaliveForWorkspace(prev.workspaceKey);
+        }
+        return;
+      }
+      if (msg.type === 'req') {
+        void this.handleRpcRequest(ws, msg.id, msg.method, msg.params);
+      }
+    });
+
+    ws.on('close', () => {
+      const affectedWorkspaces = new Set<string>();
+      for (const sub of panels.values()) {
+        affectedWorkspaces.add(sub.workspaceKey);
+      }
+      this.clientSubs.delete(ws);
+      for (const workspaceKey of affectedWorkspaces) {
+        this.syncKeepaliveForWorkspace(workspaceKey);
+      }
+    });
+  }
+
+  private sendWs(ws: WebSocket, msg: DaemonServerMessage): void {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(msg));
+    }
+  }
+
+  private broadcastToWorkspace(
+    workspaceKey: string,
+    agentId: AgentId,
+    event: DaemonBroadcastEvent
+  ): void {
+    const envelope: DaemonServerMessage = {
+      type: 'event',
+      workspaceKey,
+      agentId,
+      event,
+    };
+    const serialized = JSON.stringify(envelope);
+    for (const [ws, panels] of this.clientSubs.entries()) {
+      if (ws.readyState !== WebSocket.OPEN) {
+        continue;
+      }
+      let subscribed = false;
+      for (const sub of panels.values()) {
+        if (sub.workspaceKey === workspaceKey) {
+          subscribed = true;
+          break;
+        }
+      }
+      if (subscribed) {
+        ws.send(serialized);
+      }
+    }
+  }
+
+  private findWorkspaceByKey(workspaceKey: string) {
+    return this.workspaceManager.list().find((w) => w.workspaceKey === workspaceKey);
+  }
+
+  private syncKeepaliveForWorkspace(workspaceKey: string): void {
+    const ws = this.findWorkspaceByKey(workspaceKey);
+    if (!ws) {
+      return;
+    }
+    const openMap = new Map<string, OpenSessionDescriptor>();
+    for (const panels of this.clientSubs.values()) {
+      for (const sub of panels.values()) {
+        if (sub.workspaceKey !== workspaceKey || !sub.sessionId) {
+          continue;
+        }
+        const key = `${sub.agentId}:${sub.sessionId}`;
+        if (openMap.has(key)) {
+          continue;
+        }
+        const rt = ws.getRuntime(sub.agentId);
+        const session = rt.store.getSessions().find((s) => s.id === sub.sessionId);
+        openMap.set(key, {
+          agentId: sub.agentId,
+          sessionId: sub.sessionId,
+          title: session?.title ?? 'Thread',
+          isStreaming: rt.store.isSessionStreaming(sub.sessionId),
+        });
+      }
+    }
+    ws.syncKeepaliveOpenSessions(Array.from(openMap.values()));
+  }
+
+  private async runKeepaliveTick(): Promise<void> {
+    const now = Date.now();
+    for (const ws of this.workspaceManager.list()) {
+      this.syncKeepaliveForWorkspace(ws.workspaceKey);
+
+      for (const notice of ws.keepalive.consumeNewlyCapped()) {
+        this.broadcastToWorkspace(ws.workspaceKey, notice.agentId, {
+          type: 'daemon/keepaliveCapped',
+          payload: {
+            sessionId: notice.sessionId,
+            title: notice.title,
+            count: notice.count,
+            maxCount: notice.maxCount,
+            maxDurationMinutes: notice.maxDurationMinutes,
+          },
+        });
+      }
+
+      const due = ws.keepalive.dueSessions(now);
+      for (const item of due) {
+        const preStatus = ws.getKeepaliveStatus(item.agentId, item.sessionId);
+        const promptText = formatKeepalivePrompt(
+          preStatus?.count ?? 0,
+          preStatus?.maxCount ?? ws.keepalive.getMaxCount(),
+          now
+        );
+        ws.keepalive.markPingStarted(item.agentId, item.sessionId, now);
+        const startedStatus = ws.getKeepaliveStatus(item.agentId, item.sessionId);
+        if (startedStatus) {
+          this.broadcastToWorkspace(ws.workspaceKey, item.agentId, {
+            type: 'daemon/keepaliveStatus',
+            payload: { sessionId: item.sessionId, status: startedStatus },
+          });
+        }
+
+        try {
+          this.broadcastToWorkspace(ws.workspaceKey, item.agentId, {
+            type: 'daemon/userTurnAppended',
+            payload: {
+              sessionId: item.sessionId,
+              prompt: promptText,
+              timestamp: now,
+              isKeepalive: true,
+            },
+          });
+          await ws.sendPrompt(item.agentId, item.sessionId, promptText, promptText, true);
+          ws.keepalive.markPingSent(item.agentId, item.sessionId, Date.now());
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          ws.keepalive.markPingFailed(item.agentId, item.sessionId, message, Date.now());
+        }
+
+        const updatedStatus = ws.getKeepaliveStatus(item.agentId, item.sessionId);
+        if (updatedStatus) {
+          this.broadcastToWorkspace(ws.workspaceKey, item.agentId, {
+            type: 'daemon/keepaliveStatus',
+            payload: { sessionId: item.sessionId, status: updatedStatus },
+          });
+        }
+      }
+    }
+  }
+
+  private async handleRpcRequest(
+    ws: WebSocket,
+    id: string,
+    method: DaemonRpcMethod,
+    rawParams: unknown
+  ): Promise<void> {
+    try {
+      const data = await this.dispatchRpc(method, rawParams);
+      this.sendWs(ws, { type: 'res', id, ok: true, data });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.sendWs(ws, { type: 'res', id, ok: false, error: message });
+    }
+  }
+
+  private async dispatchRpc(method: DaemonRpcMethod, rawParams: unknown): Promise<unknown> {
+    switch (method) {
+      case 'workspace/init': {
+        const params = rawParams as DaemonRpcRequestMap['workspace/init'];
+        const ws = this.workspaceManager.getOrCreate(params.cwd);
+        const agentId: AgentId = params.agentId ?? this.config.defaultAgent;
+        const rt = ws.getRuntime(agentId);
+        const [slashCommands, gitBranch] = await Promise.all([
+          ws.getSlashCommands(agentId),
+          ws.getGitBranch(),
+        ]);
+        const result: DaemonRpcResponseMap['workspace/init'] = {
+          workspaceKey: ws.workspaceKey,
+          config: this.config,
+          agentId,
+          connectionState: rt.backend.connectionState,
+          connectionError: rt.backend.connectionError,
+          sessions: rt.store.getSessions(),
+          sessionConfig: rt.backend.sessionConfig,
+          slashCommands,
+          gitBranch,
+          keepalivePaused: ws.keepalive.isPaused(),
+        };
+        return result;
+      }
+
+      case 'sessions/sync': {
+        const params = rawParams as DaemonRpcRequestMap['sessions/sync'];
+        const ws = this.workspaceManager.getOrCreate(params.cwd);
+        const sessions = await ws.syncSessions(params.agentId);
+        this.broadcastToWorkspace(ws.workspaceKey, params.agentId, {
+          type: 'daemon/sessionsUpdated',
+          payload: { sessions },
+        });
+        return { sessions } satisfies DaemonRpcResponseMap['sessions/sync'];
+      }
+
+      case 'sessions/create': {
+        const params = rawParams as DaemonRpcRequestMap['sessions/create'];
+        const ws = this.workspaceManager.getOrCreate(params.cwd);
+        const session = await ws.createSession(params.agentId);
+        const slashCommands = await ws.getSlashCommands(params.agentId);
+        this.broadcastToWorkspace(ws.workspaceKey, params.agentId, {
+          type: 'daemon/sessionsUpdated',
+          payload: { sessions: ws.getRuntime(params.agentId).store.getSessions() },
+        });
+        return {
+          session,
+          sessionConfig: ws.getSessionConfig(params.agentId, session.id),
+          slashCommands,
+        } satisfies DaemonRpcResponseMap['sessions/create'];
+      }
+
+      case 'sessions/load': {
+        const params = rawParams as DaemonRpcRequestMap['sessions/load'];
+        const ws = this.workspaceManager.getOrCreate(params.cwd);
+        const session = await ws.ensureSessionLoaded(params.agentId, params.sessionId);
+        const slashCommands = await ws.getSlashCommands(params.agentId);
+        return {
+          session,
+          sessionConfig: ws.getSessionConfig(params.agentId, params.sessionId),
+          usage: ws.getSessionUsage(params.agentId, params.sessionId),
+          slashCommands,
+          keepaliveStatus: ws.getKeepaliveStatus(params.agentId, params.sessionId),
+        } satisfies DaemonRpcResponseMap['sessions/load'];
+      }
+
+      case 'sessions/delete': {
+        const params = rawParams as DaemonRpcRequestMap['sessions/delete'];
+        const ws = this.workspaceManager.getOrCreate(params.cwd);
+        await ws.deleteSession(params.agentId, params.sessionId);
+        const sessions = ws.getRuntime(params.agentId).store.getSessions();
+        this.broadcastToWorkspace(ws.workspaceKey, params.agentId, {
+          type: 'daemon/sessionsUpdated',
+          payload: { sessions },
+        });
+        return { sessions } satisfies DaemonRpcResponseMap['sessions/delete'];
+      }
+
+      case 'prompt/send': {
+        const params = rawParams as DaemonRpcRequestMap['prompt/send'];
+        const ws = this.workspaceManager.getOrCreate(params.cwd);
+        const timestamp = Date.now();
+        this.broadcastToWorkspace(ws.workspaceKey, params.agentId, {
+          type: 'daemon/userTurnAppended',
+          payload: {
+            sessionId: params.sessionId,
+            prompt: params.displayPrompt,
+            timestamp,
+          },
+        });
+        void ws
+          .sendPrompt(
+            params.agentId,
+            params.sessionId,
+            params.prompt as string | ContentBlock[],
+            params.displayPrompt,
+            false
+          )
+          .then(() => {
+            this.broadcastToWorkspace(ws.workspaceKey, params.agentId, {
+              type: 'daemon/sessionsUpdated',
+              payload: { sessions: ws.getRuntime(params.agentId).store.getSessions() },
+            });
+            const status = ws.getKeepaliveStatus(params.agentId, params.sessionId);
+            if (status) {
+              this.broadcastToWorkspace(ws.workspaceKey, params.agentId, {
+                type: 'daemon/keepaliveStatus',
+                payload: { sessionId: params.sessionId, status },
+              });
+            }
+          })
+          .catch((err) => {
+            const message = err instanceof Error ? err.message : String(err);
+            this.broadcastToWorkspace(ws.workspaceKey, params.agentId, {
+              type: 'acp/error',
+              payload: {
+                agentId: params.agentId,
+                sessionId: params.sessionId,
+                message,
+              },
+            });
+          });
+        return { ok: true } satisfies DaemonRpcResponseMap['prompt/send'];
+      }
+
+      case 'prompt/cancel': {
+        const params = rawParams as DaemonRpcRequestMap['prompt/cancel'];
+        const ws = this.workspaceManager.getOrCreate(params.cwd);
+        await ws.cancelTurn(params.agentId, params.sessionId);
+        return { ok: true } satisfies DaemonRpcResponseMap['prompt/cancel'];
+      }
+
+      case 'config/setOption': {
+        const params = rawParams as DaemonRpcRequestMap['config/setOption'];
+        const ws = this.workspaceManager.getOrCreate(params.cwd);
+        const sessionConfig = await ws.setConfigOption(
+          params.agentId,
+          params.sessionId,
+          params.configId,
+          params.value
+        );
+        return { sessionConfig } satisfies DaemonRpcResponseMap['config/setOption'];
+      }
+
+      case 'config/update': {
+        const params = rawParams as DaemonRpcRequestMap['config/update'];
+        const config = this.updateConfig(params.patch);
+        return { config } satisfies DaemonRpcResponseMap['config/update'];
+      }
+
+      case 'keepalive/togglePause': {
+        const params = rawParams as DaemonRpcRequestMap['keepalive/togglePause'];
+        const ws = this.workspaceManager.getOrCreate(params.cwd);
+        const paused =
+          typeof params.paused === 'boolean'
+            ? (ws.keepalive.setPaused(params.paused), params.paused)
+            : ws.keepalive.togglePaused();
+        for (const agentId of ['agy', 'pi'] as const) {
+          for (const panels of this.clientSubs.values()) {
+            for (const sub of panels.values()) {
+              if (sub.workspaceKey === ws.workspaceKey && sub.agentId === agentId && sub.sessionId) {
+                const status = ws.getKeepaliveStatus(agentId, sub.sessionId);
+                if (status) {
+                  this.broadcastToWorkspace(ws.workspaceKey, agentId, {
+                    type: 'daemon/keepaliveStatus',
+                    payload: { sessionId: sub.sessionId, status },
+                  });
+                }
+              }
+            }
+          }
+        }
+        return { paused } satisfies DaemonRpcResponseMap['keepalive/togglePause'];
+      }
+
+      case 'quota/get': {
+        const params = rawParams as DaemonRpcRequestMap['quota/get'];
+        const ws = this.workspaceManager.getOrCreate(params.cwd);
+        const quota = await ws.getQuota(params.modelId);
+        return { quota } satisfies DaemonRpcResponseMap['quota/get'];
+      }
+
+      case 'git/branch': {
+        const params = rawParams as DaemonRpcRequestMap['git/branch'];
+        const ws = this.workspaceManager.getOrCreate(params.cwd);
+        const branch = await ws.getGitBranch();
+        return { branch } satisfies DaemonRpcResponseMap['git/branch'];
+      }
+
+      case 'slashCommands/get': {
+        const params = rawParams as DaemonRpcRequestMap['slashCommands/get'];
+        const ws = this.workspaceManager.getOrCreate(params.cwd);
+        const commands = await ws.getSlashCommands(params.agentId);
+        return { commands } satisfies DaemonRpcResponseMap['slashCommands/get'];
+      }
+
+      default:
+        throw new Error(`Unknown RPC method: ${String(method)}`);
+    }
+  }
+}
