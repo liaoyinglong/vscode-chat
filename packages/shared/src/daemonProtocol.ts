@@ -66,7 +66,8 @@ export type DaemonBroadcastEvent =
         maxDurationMinutes: number;
       };
     }
-  | { type: 'daemon/configUpdated'; payload: { config: DaemonConfigPayload } };
+  | { type: 'daemon/configUpdated'; payload: { config: DaemonConfigPayload } }
+  | { type: 'daemon/quotaUpdated'; payload: { quotas: Partial<Record<'gemini' | 'claude_gpt', UsageQuotaState>> } };
 
 export type DaemonRpcMethod =
   | 'workspace/init'
@@ -106,7 +107,7 @@ export interface DaemonRpcRequestMap {
   };
   'config/update': { patch: Partial<DaemonConfigPayload> };
   'keepalive/togglePause': { cwd: string; paused?: boolean };
-  'quota/get': { cwd: string; modelId?: string };
+  'quota/get': { cwd: string; modelId?: string; force?: boolean };
   'git/branch': { cwd: string };
   'slashCommands/get': { cwd: string; agentId: AgentId };
 }

@@ -7,7 +7,6 @@ import type {
   PersistedSession,
   SessionConfigState,
   SlashCommandItem,
-  UsageQuotaState,
 } from '@vscode-chat/shared/protocol';
 import { AgyAcpClient } from './acpClient.js';
 import type { AgentBackend, AgentEvent } from './agentBackend.js';
@@ -23,10 +22,9 @@ import { KeepaliveManager, type OpenSessionDescriptor } from './keepalive.js';
 import { PiBackend } from './piBackend.js';
 import { SessionStore } from './sessionStore.js';
 import { mergeSlashItems, scanLocalSkills } from './skillScanner.js';
-import { readAgyUsageQuota, readGitBranch, resolveQuotaGroupKey, type QuotaGroupKey } from './usageService.js';
+import { readGitBranch } from './usageService.js';
 
 const LOCAL_SKILLS_CACHE_TTL_MS = 60_000;
-const QUOTA_CACHE_TTL_MS = 60_000;
 
 export interface AgentRuntime {
   agentId: AgentId;
@@ -66,7 +64,6 @@ export class WorkspaceRuntime {
   private readonly persistedState: WorkspacePersistedState;
   private readonly runtimes: Record<AgentId, AgentRuntime>;
   public readonly keepalive: KeepaliveManager;
-  private cachedQuotaByGroup: Partial<Record<QuotaGroupKey, { state: UsageQuotaState; fetchedAt: number }>> = {};
 
   constructor(options: WorkspaceRuntimeOptions) {
     this.cwd = options.cwd;
@@ -337,17 +334,6 @@ export class WorkspaceRuntime {
     }
     const agentCommands = rt.backend.getAvailableCommands();
     return mergeSlashItems(agentCommands, rt.localSkills);
-  }
-
-  public async getQuota(modelId = ''): Promise<UsageQuotaState> {
-    const key = resolveQuotaGroupKey(modelId);
-    const cached = this.cachedQuotaByGroup[key];
-    if (cached && Date.now() - cached.fetchedAt < QUOTA_CACHE_TTL_MS) {
-      return cached.state;
-    }
-    const state = await readAgyUsageQuota(modelId);
-    this.cachedQuotaByGroup[key] = { state, fetchedAt: Date.now() };
-    return state;
   }
 
   public async getGitBranch(): Promise<string | null> {

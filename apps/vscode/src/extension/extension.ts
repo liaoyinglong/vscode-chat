@@ -6,6 +6,7 @@ import {
   DEFAULT_DAEMON_CONFIG,
   getDaemonConfigPath,
   normalizeWorkspacePath,
+  resolveQuotaGroupKey,
   saveDaemonConfig,
 } from '@vscode-chat/daemon';
 import type { DaemonConfigPayload } from '@vscode-chat/shared/daemonProtocol';
@@ -317,6 +318,18 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     },
     onEvent: ({ workspaceKey: eventWorkspaceKey, agentId, event }) => {
+      if (event.type === 'daemon/quotaUpdated') {
+        const groupKey = resolveQuotaGroupKey(mirrors.agy.sessionConfig?.modelId);
+        const nextQuota = event.payload.quotas[groupKey];
+        if (nextQuota) {
+          latestQuota = nextQuota;
+          broadcastAll({
+            type: 'host/telemetry',
+            payload: { quota: latestQuota },
+          });
+        }
+        return;
+      }
       if (eventWorkspaceKey !== workspaceKey) {
         return;
       }
@@ -431,9 +444,6 @@ export function activate(context: vscode.ExtensionContext): void {
           markUnreadForSession(agentId, event.payload.sessionId);
           syncAttentionIndicators();
           broadcastToAgent(agentId, event);
-          if (agentId === 'agy') {
-            void refreshTelemetry(mirror.sessionConfig?.modelId);
-          }
           return;
 
         case 'acp/error':
@@ -451,13 +461,14 @@ export function activate(context: vscode.ExtensionContext): void {
     },
   });
 
-  const refreshTelemetry = async (modelId?: string): Promise<void> => {
+  const refreshTelemetry = async (modelId?: string, forceQuota = false): Promise<void> => {
     try {
       const [branchRes, quotaRes] = await Promise.all([
         daemon.request('git/branch', { cwd: workspaceCwd }),
         daemon.request('quota/get', {
           cwd: workspaceCwd,
           modelId: modelId ?? mirrors.agy.sessionConfig?.modelId,
+          force: forceQuota,
         }),
       ]);
       latestGitBranch = branchRes.branch;
@@ -802,7 +813,7 @@ export function activate(context: vscode.ExtensionContext): void {
           break;
         }
         case 'webview/refreshTelemetry':
-          await refreshTelemetry();
+          await refreshTelemetry(undefined, true);
           break;
         case 'webview/removeReviewComment':
           reviewComments.removeComment(message.payload.id);

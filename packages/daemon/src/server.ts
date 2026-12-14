@@ -20,6 +20,7 @@ import {
   saveDaemonConfig,
 } from './config.js';
 import { formatKeepalivePrompt, type OpenSessionDescriptor } from './keepalive.js';
+import { DaemonQuotaCache } from './usageService.js';
 import { WorkspaceRuntimeManager } from './workspaceRuntime.js';
 
 export const DAEMON_VERSION = '0.1.0';
@@ -58,6 +59,7 @@ export class DaemonServer {
   private readonly startedAt = Date.now();
 
   private config: DaemonConfig;
+  private readonly quotaCache: DaemonQuotaCache;
   private readonly workspaceManager: WorkspaceRuntimeManager;
   private readonly httpServer: http.Server;
   private readonly wss: WebSocketServer;
@@ -74,6 +76,15 @@ export class DaemonServer {
     this.log = options.log ?? (() => {});
     this.onShutdownRequested = options.onShutdownRequested;
     this.config = loadDaemonConfig(this.homeDir);
+    this.quotaCache = new DaemonQuotaCache({
+      getAgyCommand: () => this.config.agyCommand,
+      onUpdated: (quotas) => {
+        this.broadcastToAllClients('agy', {
+          type: 'daemon/quotaUpdated',
+          payload: { quotas },
+        });
+      },
+    });
 
     this.workspaceManager = new WorkspaceRuntimeManager({
       homeDir: this.homeDir,
@@ -95,6 +106,9 @@ export class DaemonServer {
                 payload: { sessionId: event.payload.sessionId, status },
               });
             }
+          }
+          if (agentId === 'agy') {
+            void this.quotaCache.getAll({ force: true, cwd: ws?.cwd });
           }
         }
       },
@@ -366,6 +380,21 @@ export class DaemonServer {
   private sendWs(ws: WebSocket, msg: DaemonServerMessage): void {
     if (ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify(msg));
+    }
+  }
+
+  private broadcastToAllClients(agentId: AgentId, event: DaemonBroadcastEvent): void {
+    const envelope: DaemonServerMessage = {
+      type: 'event',
+      workspaceKey: '*',
+      agentId,
+      event,
+    };
+    const serialized = JSON.stringify(envelope);
+    for (const ws of this.clientSubs.keys()) {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(serialized);
+      }
     }
   }
 
@@ -686,8 +715,10 @@ export class DaemonServer {
 
       case 'quota/get': {
         const params = rawParams as DaemonRpcRequestMap['quota/get'];
-        const ws = this.workspaceManager.getOrCreate(params.cwd);
-        const quota = await ws.getQuota(params.modelId);
+        const quota = await this.quotaCache.getForModel(params.modelId, {
+          force: params.force,
+          cwd: params.cwd,
+        });
         return { quota } satisfies DaemonRpcResponseMap['quota/get'];
       }
 
