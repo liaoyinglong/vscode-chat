@@ -792,6 +792,8 @@ export function Composer(props: {
   queuedPrompts: QueuedPromptItem[];
   pendingQuote?: { seq: number; text: string } | null;
   pendingDraft?: { seq: number; text: string } | null;
+  focusRequest?: number;
+  onFocusRequestHandled?: () => void;
   workspaceFiles: WorkspaceFileItem[];
   slashItems: SlashCommandItem[];
   onSend: (
@@ -923,6 +925,22 @@ export function Composer(props: {
       const end = incoming.text.length;
       textareaRef.setSelectionRange(end, end);
       textareaRef.scrollTop = textareaRef.scrollHeight;
+    });
+  });
+
+  let lastHandledFocusSeq = 0;
+  createEffect(() => {
+    const seq = props.focusRequest;
+    if (!seq || seq === lastHandledFocusSeq) {
+      return;
+    }
+    lastHandledFocusSeq = seq;
+    queueMicrotask(() => {
+      if (!textareaRef) {
+        return;
+      }
+      textareaRef.focus();
+      props.onFocusRequestHandled?.();
     });
   });
 

@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { createSignal, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { ChatTimeline } from './components/ChatTimeline';
 import { Composer } from './components/Composer';
 import { HistoryIcon, OpenTabIcon, PlusIcon, SettingsIcon } from './components/Icons';
@@ -194,9 +194,25 @@ export function App() {
   const [historyOpen, setHistoryOpen] = createSignal(false);
   const [pendingQuote, setPendingQuote] = createSignal<{ seq: number; text: string } | null>(null);
   const [pendingDraft, setPendingDraft] = createSignal<{ seq: number; text: string } | null>(null);
+  const [focusRequest, setFocusRequest] = createSignal(0);
   let quoteSeq = 0;
   let draftSeq = 0;
+  let focusSeq = 0;
+  let focusAfterNewSession = false;
+  let sessionIdBeforeNew: string | null = null;
   let historyBtnRef: HTMLButtonElement | undefined;
+
+  const requestComposerFocus = () => {
+    setFocusRequest(++focusSeq);
+  };
+
+  createEffect(() => {
+    const sid = chatState.activeSessionId;
+    if (focusAfterNewSession && sid && sid !== sessionIdBeforeNew) {
+      focusAfterNewSession = false;
+      requestComposerFocus();
+    }
+  });
 
   const insertQuote = (text: string) => {
     const trimmed = text.trim();
@@ -216,9 +232,17 @@ export function App() {
 
   onMount(() => {
     const dispose = onExtensionMessage((message) => {
+      if (message.type === 'host/focusComposer') {
+        requestComposerFocus();
+        return;
+      }
       handleExtensionMessage(message);
+      if (message.type === 'host/init') {
+        requestComposerFocus();
+      }
     });
     postToExtension({ type: 'webview/ready' });
+    requestComposerFocus();
     onCleanup(dispose);
   });
 
@@ -269,6 +293,8 @@ export function App() {
       queuedPrompts={activeQueuedPrompts()}
       pendingQuote={pendingQuote()}
       pendingDraft={pendingDraft()}
+      focusRequest={focusRequest()}
+      onFocusRequestHandled={() => setFocusRequest(0)}
       workspaceFiles={chatState.workspaceFiles}
       slashItems={chatState.slashItems}
       onSend={(text, options) => sendUserPrompt(text, options)}
@@ -324,8 +350,11 @@ export function App() {
             title="New thread"
             {...stylex.props(styles.ghostBtn)}
             onClick={() => {
-              requestNewSession();
+              sessionIdBeforeNew = chatState.activeSessionId;
+              focusAfterNewSession = true;
               setHistoryOpen(false);
+              requestComposerFocus();
+              requestNewSession();
             }}
           >
             <PlusIcon size={13} />

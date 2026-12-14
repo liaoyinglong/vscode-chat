@@ -220,11 +220,13 @@ export class ChatSidebarViewProvider implements vscode.WebviewViewProvider {
     if (webviewView.visible) {
       this.options.onWebviewActivated?.(bridge.post);
       this.options.onWebviewVisibilityChanged?.(bridge.post, true);
+      bridge.post({ type: 'host/focusComposer' });
     }
     const visibilitySub = webviewView.onDidChangeVisibility(() => {
       this.options.onWebviewVisibilityChanged?.(bridge.post, webviewView.visible);
       if (webviewView.visible) {
         this.options.onWebviewActivated?.(bridge.post);
+        bridge.post({ type: 'host/focusComposer' });
       }
     });
     webviewView.onDidDispose(() => {
@@ -267,10 +269,14 @@ export function openChatTabPanel(
   );
   options.onWebviewActivated?.(bridge.post);
   options.onWebviewVisibilityChanged?.(bridge.post, panel.active);
+  if (panel.active) {
+    bridge.post({ type: 'host/focusComposer' });
+  }
   const viewStateSub = panel.onDidChangeViewState((e) => {
     options.onWebviewVisibilityChanged?.(bridge.post, e.webviewPanel.active);
     if (e.webviewPanel.active) {
       options.onWebviewActivated?.(bridge.post);
+      bridge.post({ type: 'host/focusComposer' });
     }
   });
   panel.onDidDispose(() => {

@@ -204,6 +204,7 @@ export type ExtensionToWebviewMessage =
   | { type: 'host/keepaliveStatus'; payload: { status: KeepaliveSessionStatus | null } }
   | { type: 'host/slashItemsUpdated'; payload: { agentId?: AgentId; items: SlashCommandItem[] } }
   | { type: 'host/settingsUpdated'; payload: { settings: ChatUiSettings } }
+  | { type: 'host/focusComposer' }
   | { type: 'acp/connectionState'; payload: { agentId?: AgentId; state: AcpConnectionState; error?: string } }
   | { type: 'acp/availableCommands'; payload: { agentId?: AgentId; items: SlashCommandItem[] } }
   | { type: 'acp/sessionCreated'; payload: { sessionId: string } }
