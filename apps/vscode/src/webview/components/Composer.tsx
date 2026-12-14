@@ -14,6 +14,12 @@ import type {
 } from '@vscode-chat/shared/protocol';
 import type { QueuedPromptItem } from '../types';
 import {
+  extractDroppedUris,
+  isFileOrUriDrag,
+  syncImageChips,
+  syncMentionChips,
+} from '../utils/composerDnd';
+import {
   insertImageTokenAtCursor,
   nextImageTokenLabel,
   readImageFile,
@@ -864,19 +870,6 @@ function findMentionAtCursor(value: string, cursorPos: number): MentionMatch | n
   };
 }
 
-function hasMentionToken(text: string, file: string): boolean {
-  const token = `@${file}`;
-  let idx = text.indexOf(token);
-  while (idx !== -1) {
-    const after = text[idx + token.length];
-    if (after === undefined || /[\s,;:!?)"'\]}>，。；：！？]/.test(after)) {
-      return true;
-    }
-    idx = text.indexOf(token, idx + token.length);
-  }
-  return false;
-}
-
 type HighlightTokenKind = 'text' | 'skill' | 'command' | 'mention' | 'image';
 
 interface HighlightSegment {
@@ -950,119 +943,6 @@ function tokenizeComposerText(
     pushSegment('\u200b', 'text');
   }
   return segments;
-}
-
-const URI_DRAG_TYPES = [
-  'files',
-  'text/uri-list',
-  'application/vnd.code.uri-list',
-  'resourceurls',
-  'codefiles',
-] as const;
-
-function hasDragType(dt: DataTransfer | null, target: string): boolean {
-  if (!dt) {
-    return false;
-  }
-  const needle = target.toLowerCase();
-  return Array.from(dt.types ?? []).some((type) => type.toLowerCase() === needle);
-}
-
-function isFileOrUriDrag(dt: DataTransfer | null): boolean {
-  if (!dt) {
-    return false;
-  }
-  return URI_DRAG_TYPES.some((type) => hasDragType(dt, type));
-}
-
-function getDragDataCaseInsensitive(dt: DataTransfer, target: string): string {
-  const needle = target.toLowerCase();
-  const matched = Array.from(dt.types ?? []).find((type) => type.toLowerCase() === needle);
-  if (!matched) {
-    return '';
-  }
-  return dt.getData(matched);
-}
-
-function looksLikePathOrUri(value: string): boolean {
-  return (
-    /^file:\/\//i.test(value) ||
-    value.startsWith('/') ||
-    /^[a-zA-Z]:[\\/]/.test(value)
-  );
-}
-
-function parseUriListPayload(raw: string): string[] {
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    return [];
-  }
-  if (trimmed.startsWith('[')) {
-    try {
-      const parsed = JSON.parse(trimmed);
-      if (Array.isArray(parsed)) {
-        return parsed.filter((item): item is string => typeof item === 'string');
-      }
-    } catch {
-      // Fall through to line-based parsing.
-    }
-  }
-  return trimmed
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !line.startsWith('#'));
-}
-
-function extractDroppedUris(dt: DataTransfer | null): string[] {
-  if (!dt) {
-    return [];
-  }
-  const seen = new Set<string>();
-  const uris: string[] = [];
-  const add = (value: string) => {
-    const trimmed = value.trim();
-    if (trimmed && !seen.has(trimmed)) {
-      seen.add(trimmed);
-      uris.push(trimmed);
-    }
-  };
-
-  for (const type of [
-    'application/vnd.code.uri-list',
-    'text/uri-list',
-    'resourceurls',
-    'codefiles',
-  ]) {
-    const raw = getDragDataCaseInsensitive(dt, type);
-    if (raw) {
-      for (const uri of parseUriListPayload(raw)) {
-        add(uri);
-      }
-    }
-  }
-
-  if (uris.length === 0) {
-    const plain = getDragDataCaseInsensitive(dt, 'text/plain');
-    if (plain) {
-      for (const line of parseUriListPayload(plain)) {
-        if (looksLikePathOrUri(line)) {
-          add(line);
-        }
-      }
-    }
-  }
-
-  for (const file of Array.from(dt.files ?? [])) {
-    if (file.type.startsWith('image/')) {
-      continue;
-    }
-    const localPath = (file as File & { path?: string }).path;
-    if (typeof localPath === 'string' && localPath.trim()) {
-      add(localPath);
-    }
-  }
-
-  return uris;
 }
 
 export function Composer(props: {
@@ -1307,14 +1187,8 @@ export function Composer(props: {
 
   createEffect(() => {
     const current = text();
-    setMentions((prev) => {
-      const next = prev.filter((file) => hasMentionToken(current, file));
-      return next.length === prev.length ? prev : next;
-    });
-    setImages((prev) => {
-      const next = prev.filter((img) => current.includes(img.token));
-      return next.length === prev.length ? prev : next;
-    });
+    setMentions((prev) => syncMentionChips(prev, current));
+    setImages((prev) => syncImageChips(prev, current));
   });
 
   const syncBackdropMetrics = () => {
