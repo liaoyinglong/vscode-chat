@@ -240,6 +240,7 @@ export type ExtensionToWebviewMessage =
     }
   | { type: 'host/reviewCommentsUpdated'; payload: { comments: ReviewCommentItem[] } }
   | { type: 'host/workspaceFiles'; payload: { query: string; files: WorkspaceFileItem[] } }
+  | { type: 'host/droppedFilesResolved'; payload: { files: string[] } }
   | { type: 'host/telemetry'; payload: { gitBranch?: string | null; quota?: UsageQuotaState | null } }
   | { type: 'host/keepaliveStatus'; payload: { status: KeepaliveSessionStatus | null } }
   | { type: 'host/slashItemsUpdated'; payload: { agentId?: AgentId; items: SlashCommandItem[] } }
@@ -264,6 +265,7 @@ export type WebviewToExtensionMessage =
   | { type: 'webview/openDiff'; payload: { path: string; oldText?: string | null; newText: string; title?: string } }
   | { type: 'webview/openFile'; payload: { path: string; line?: number | null; endLine?: number | null } }
   | { type: 'webview/searchFiles'; payload: { query: string } }
+  | { type: 'webview/resolveDroppedFiles'; payload: { uris: string[] } }
   | { type: 'webview/removeReviewComment'; payload: { id: string } }
   | { type: 'webview/clearReviewComments' }
   | { type: 'webview/revealReviewComment'; payload: { id: string } }

@@ -38,6 +38,7 @@ import {
 import {
   buildPromptWithContext,
   formatReviewCommentsSection,
+  resolveDroppedFilePaths,
   searchWorkspaceFiles,
 } from './workspaceContext.js';
 
@@ -668,6 +669,16 @@ export function activate(context: vscode.ExtensionContext): void {
             type: 'host/workspaceFiles',
             payload: { query: message.payload.query, files },
           });
+          break;
+        }
+        case 'webview/resolveDroppedFiles': {
+          const files = resolveDroppedFilePaths(message.payload.uris, workspaceCwd);
+          if (files.length > 0) {
+            post({
+              type: 'host/droppedFilesResolved',
+              payload: { files },
+            });
+          }
           break;
         }
         case 'acp/switchAgent': {

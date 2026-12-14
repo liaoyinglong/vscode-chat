@@ -1,5 +1,6 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { normalizeFileUriPath } from '@vscode-chat/shared/fileLink';
 import type { ReviewCommentItem, WorkspaceFileItem } from '@vscode-chat/shared/protocol';
 
 export async function searchWorkspaceFiles(
@@ -24,6 +25,53 @@ export async function searchWorkspaceFiles(
 
   items.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
   return items.slice(0, 15);
+}
+
+/**
+ * Converts dropped `file://` URIs or raw paths into workspace-relative paths
+ * when inside `workspaceCwd`, or preserves the absolute path otherwise.
+ */
+export function resolveDroppedFilePaths(
+  uris: string[],
+  workspaceCwd: string
+): string[] {
+  const seen = new Set<string>();
+  const resolved: string[] = [];
+
+  for (const raw of uris) {
+    const trimmed = raw.trim();
+    if (!trimmed || /^https?:\/\//i.test(trimmed) || /^mailto:/i.test(trimmed)) {
+      continue;
+    }
+
+    let fsPath: string;
+    if (trimmed.startsWith('file:')) {
+      try {
+        fsPath = vscode.Uri.parse(trimmed).fsPath;
+      } catch {
+        fsPath = normalizeFileUriPath(trimmed);
+      }
+    } else {
+      fsPath = trimmed;
+    }
+
+    if (!fsPath) {
+      continue;
+    }
+
+    const relative = path.relative(workspaceCwd, fsPath);
+    const displayPath =
+      relative && !relative.startsWith('..') && !path.isAbsolute(relative)
+        ? relative
+        : fsPath;
+
+    if (!seen.has(displayPath)) {
+      seen.add(displayPath);
+      resolved.push(displayPath);
+    }
+  }
+
+  return resolved;
 }
 
 export function formatReviewCommentsSection(comments: ReviewCommentItem[]): string {

@@ -25,7 +25,7 @@ import {
   filterAndRankSlashItems,
   type SlashTriggerMatch,
 } from '../utils/slashTrigger';
-import { postToExtension } from '../vscodeApi';
+import { onExtensionMessage, postToExtension } from '../vscodeApi';
 import {
   AgyIcon,
   ArrowUpIcon,
@@ -775,6 +775,120 @@ function findMentionAtCursor(value: string, cursorPos: number): MentionMatch | n
   };
 }
 
+const URI_DRAG_TYPES = [
+  'files',
+  'text/uri-list',
+  'application/vnd.code.uri-list',
+  'resourceurls',
+  'codefiles',
+  'text/plain',
+] as const;
+
+function hasDragType(dt: DataTransfer | null, target: string): boolean {
+  if (!dt) {
+    return false;
+  }
+  const needle = target.toLowerCase();
+  return Array.from(dt.types ?? []).some((type) => type.toLowerCase() === needle);
+}
+
+function isFileOrUriDrag(dt: DataTransfer | null): boolean {
+  if (!dt) {
+    return false;
+  }
+  return URI_DRAG_TYPES.some((type) => hasDragType(dt, type));
+}
+
+function getDragDataCaseInsensitive(dt: DataTransfer, target: string): string {
+  const needle = target.toLowerCase();
+  const matched = Array.from(dt.types ?? []).find((type) => type.toLowerCase() === needle);
+  if (!matched) {
+    return '';
+  }
+  return dt.getData(matched);
+}
+
+function looksLikePathOrUri(value: string): boolean {
+  return (
+    /^file:\/\//i.test(value) ||
+    value.startsWith('/') ||
+    /^[a-zA-Z]:[\\/]/.test(value)
+  );
+}
+
+function parseUriListPayload(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return [];
+  }
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return parsed.filter((item): item is string => typeof item === 'string');
+      }
+    } catch {
+      // Fall through to line-based parsing.
+    }
+  }
+  return trimmed
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith('#'));
+}
+
+function extractDroppedUris(dt: DataTransfer | null): string[] {
+  if (!dt) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const uris: string[] = [];
+  const add = (value: string) => {
+    const trimmed = value.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      uris.push(trimmed);
+    }
+  };
+
+  for (const type of [
+    'application/vnd.code.uri-list',
+    'text/uri-list',
+    'resourceurls',
+    'codefiles',
+  ]) {
+    const raw = getDragDataCaseInsensitive(dt, type);
+    if (raw) {
+      for (const uri of parseUriListPayload(raw)) {
+        add(uri);
+      }
+    }
+  }
+
+  if (uris.length === 0) {
+    const plain = getDragDataCaseInsensitive(dt, 'text/plain');
+    if (plain) {
+      for (const line of parseUriListPayload(plain)) {
+        if (looksLikePathOrUri(line)) {
+          add(line);
+        }
+      }
+    }
+  }
+
+  for (const file of Array.from(dt.files ?? [])) {
+    if (file.type.startsWith('image/')) {
+      continue;
+    }
+    const localPath = (file as File & { path?: string }).path;
+    if (typeof localPath === 'string' && localPath.trim()) {
+      add(localPath);
+    }
+  }
+
+  return uris;
+}
+
 export function Composer(props: {
   isHero?: boolean;
   isStreaming: boolean;
@@ -1054,6 +1168,51 @@ export function Composer(props: {
     });
   };
 
+  const insertMentions = (files: string[]) => {
+    if (files.length === 0) {
+      return;
+    }
+    setMentions((prev) => {
+      const next = [...prev];
+      for (const file of files) {
+        if (!next.includes(file)) {
+          next.push(file);
+        }
+      }
+      return next;
+    });
+
+    const current = text();
+    const start = textareaRef?.selectionStart ?? current.length;
+    const end = textareaRef?.selectionEnd ?? current.length;
+    const before = current.slice(0, start);
+    const after = current.slice(end);
+    const leadingSpace = before.length > 0 && !/\s$/.test(before) ? ' ' : '';
+    const tokens = files.map((file) => `@${file}`).join(' ');
+    const trailingSpace = after.length > 0 && !/^\s/.test(after) ? ' ' : ' ';
+    const inserted = `${leadingSpace}${tokens}${trailingSpace}`;
+    const nextValue = `${before}${inserted}${after}`;
+    const nextPos = before.length + inserted.length;
+
+    setText(nextValue);
+    setPasteError(null);
+    resize();
+    queueMicrotask(() => {
+      if (!textareaRef) {
+        return;
+      }
+      textareaRef.focus();
+      textareaRef.setSelectionRange(nextPos, nextPos);
+    });
+  };
+
+  const stopDroppedListener = onExtensionMessage((message) => {
+    if (message.type === 'host/droppedFilesResolved') {
+      insertMentions(message.payload.files);
+    }
+  });
+  onCleanup(stopDroppedListener);
+
   const attachImageFiles = async (files: File[]) => {
     const imageFiles = files.filter((f) => f.type.startsWith('image/'));
     if (imageFiles.length === 0) {
@@ -1287,9 +1446,21 @@ export function Composer(props: {
             focused() && styles.cardFocused,
             isDragging() && styles.cardDragging
           )}
-          onDragOver={(e) => {
-            if (e.dataTransfer?.types.includes('Files')) {
+          onDragEnter={(e) => {
+            if (isFileOrUriDrag(e.dataTransfer)) {
               e.preventDefault();
+              if (e.dataTransfer) {
+                e.dataTransfer.dropEffect = 'copy';
+              }
+              setIsDragging(true);
+            }
+          }}
+          onDragOver={(e) => {
+            if (isFileOrUriDrag(e.dataTransfer)) {
+              e.preventDefault();
+              if (e.dataTransfer) {
+                e.dataTransfer.dropEffect = 'copy';
+              }
               setIsDragging(true);
             }
           }}
@@ -1300,11 +1471,34 @@ export function Composer(props: {
           }}
           onDrop={(e) => {
             setIsDragging(false);
-            const dropped = Array.from(e.dataTransfer?.files ?? []);
-            const hasImage = dropped.some((f) => f.type.startsWith('image/'));
-            if (hasImage) {
-              e.preventDefault();
-              void attachImageFiles(dropped);
+            if (!isFileOrUriDrag(e.dataTransfer)) {
+              return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+
+            const droppedFiles = Array.from(e.dataTransfer?.files ?? []);
+            const imageFiles = droppedFiles.filter((f) => f.type.startsWith('image/'));
+            if (imageFiles.length > 0) {
+              void attachImageFiles(imageFiles);
+            }
+
+            const uris = extractDroppedUris(e.dataTransfer);
+            if (uris.length > 0) {
+              postToExtension({
+                type: 'webview/resolveDroppedFiles',
+                payload: { uris },
+              });
+              return;
+            }
+
+            if (imageFiles.length === 0) {
+              const hasNonImageFiles = droppedFiles.some((f) => !f.type.startsWith('image/'));
+              setPasteError(
+                hasNonImageFiles
+                  ? '无法获取 Finder 拖入的非图片文件路径（受 VS Code Webview 沙箱限制）。请从 VS Code 资源管理器按住 Shift 拖入，或使用 @ 引用文件。'
+                  : '未从拖入内容中解析到文件路径。'
+              );
             }
           }}
         >
