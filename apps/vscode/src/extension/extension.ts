@@ -1140,8 +1140,8 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     }),
     vscode.workspace.onDidSaveTextDocument((doc) => {
-      const configPath = path.resolve(getDaemonConfigPath());
-      if (path.resolve(doc.uri.fsPath) === configPath) {
+      const configPath = normalizeWorkspacePath(getDaemonConfigPath());
+      if (normalizeWorkspacePath(doc.uri.fsPath) === configPath) {
         const next = loadDaemonConfig();
         void daemon.request('config/update', { patch: next }).catch((err) => {
           const msg = err instanceof Error ? err.message : String(err);
