@@ -107,6 +107,16 @@ function scoreItem(item: SlashCommandItem, rawQuery: string): number | null {
   return null;
 }
 
+export const BUILTIN_SLASH_COMMANDS: SlashCommandItem[] = [
+  {
+    name: 'new',
+    description: 'Start a new conversation thread',
+    kind: 'command',
+    insertText: '/new',
+    source: 'builtin',
+  },
+];
+
 export function filterAndRankSlashItems(
   items: SlashCommandItem[],
   trigger: SlashTriggerMatch,

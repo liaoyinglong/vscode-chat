@@ -21,6 +21,7 @@ import {
   type PastedImageItem,
 } from '../utils/inlineImages';
 import {
+  BUILTIN_SLASH_COMMANDS,
   detectSlashTrigger,
   filterAndRankSlashItems,
   type SlashTriggerMatch,
@@ -951,6 +952,7 @@ export function Composer(props: {
   onRemoveQueued: (id: string) => void;
   onSteerQueued: (id: string) => void;
   onCancel: () => void;
+  onNewSession: () => void;
   onSwitchAgent: (agentId: AgentId, ensureConfig?: boolean) => void;
   onSetConfigOption: (configId: string, value: string) => void;
   onBootstrapConfig: () => void;
@@ -1172,7 +1174,16 @@ export function Composer(props: {
     if (!match) {
       return [];
     }
-    return filterAndRankSlashItems(props.slashItems, match, 20);
+    const builtinNames = new Set(
+      BUILTIN_SLASH_COMMANDS.map((item) => item.name.toLowerCase())
+    );
+    const merged = [
+      ...BUILTIN_SLASH_COMMANDS,
+      ...props.slashItems.filter(
+        (item) => !(item.kind === 'command' && builtinNames.has(item.name.toLowerCase()))
+      ),
+    ];
+    return filterAndRankSlashItems(merged, match, 20);
   };
 
   const showSlashPopup = () => slashMatch() !== null && matchedSlashItems().length > 0;
@@ -1189,6 +1200,11 @@ export function Composer(props: {
   const applySlashItem = (item: SlashCommandItem) => {
     const match = slashMatch();
     if (!match) {
+      return;
+    }
+    if (item.source === 'builtin' && item.name === 'new' && match.isAtPromptStart) {
+      clearDraft();
+      props.onNewSession();
       return;
     }
     const insertToken =
@@ -1385,6 +1401,11 @@ export function Composer(props: {
 
   const submit = (mode: 'default' | 'interrupt' = 'default') => {
     const value = text().trim();
+    if (value === '/new') {
+      clearDraft();
+      props.onNewSession();
+      return;
+    }
     const attachedImages = images();
     const reviewCommentIds = props.reviewComments.map((item) => item.id);
     if (!value && attachedImages.length === 0 && reviewCommentIds.length === 0) {

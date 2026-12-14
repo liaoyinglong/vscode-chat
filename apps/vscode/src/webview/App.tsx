@@ -206,6 +206,14 @@ export function App() {
     setFocusRequest(++focusSeq);
   };
 
+  const startNewSession = () => {
+    sessionIdBeforeNew = chatState.activeSessionId;
+    focusAfterNewSession = true;
+    setHistoryOpen(false);
+    requestComposerFocus();
+    requestNewSession();
+  };
+
   createEffect(() => {
     const sid = chatState.activeSessionId;
     if (focusAfterNewSession && sid && sid !== sessionIdBeforeNew) {
@@ -292,6 +300,7 @@ export function App() {
       onRemoveQueued={(id) => removeQueuedPrompt(id)}
       onSteerQueued={(id) => steerQueuedPrompt(id)}
       onCancel={() => requestCancelTurn()}
+      onNewSession={startNewSession}
       onSwitchAgent={(agentId, ensureConfig) => requestSwitchAgent(agentId, ensureConfig)}
       onSetConfigOption={(configId, value) => requestSetConfigOption(configId, value)}
       onBootstrapConfig={() => requestNewSession()}
@@ -334,13 +343,7 @@ export function App() {
             type="button"
             title="New thread"
             {...stylex.props(styles.ghostBtn)}
-            onClick={() => {
-              sessionIdBeforeNew = chatState.activeSessionId;
-              focusAfterNewSession = true;
-              setHistoryOpen(false);
-              requestComposerFocus();
-              requestNewSession();
-            }}
+            onClick={startNewSession}
           >
             <PlusIcon size={13} />
             <span>New</span>

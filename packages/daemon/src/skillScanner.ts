@@ -146,20 +146,38 @@ export function mergeSlashItems(
   const merged: SlashCommandItem[] = [];
   const seen = new Set<string>();
 
-  const normalizeKey = (item: SlashCommandItem): string => {
-    const clean = item.name.replace(/^\/+/, '').replace(/^skill:/i, '').toLowerCase();
-    return `${item.kind}:${clean}`;
-  };
+  const normalizeName = (name: string): string =>
+    name.replace(/^\/+/, '').replace(/^skill:/i, '').toLowerCase();
+
+  const localSkillMap = new Map<string, SlashCommandItem>();
+  for (const skill of localSkills) {
+    const key = normalizeName(skill.name);
+    if (!localSkillMap.has(key)) {
+      localSkillMap.set(key, skill);
+    }
+  }
 
   for (const item of backendItems) {
-    const key = normalizeKey(item);
+    const key = normalizeName(item.name);
     if (seen.has(key)) continue;
     seen.add(key);
+
+    // Some backends (e.g. agy ACP) report skills without a `skill:` prefix.
+    // Reconcile against scanned local skills so they appear once as a skill.
+    const matchedSkill = item.kind === 'command' ? localSkillMap.get(key) : undefined;
+    if (matchedSkill) {
+      merged.push({
+        ...matchedSkill,
+        description: matchedSkill.description || item.description,
+      });
+      continue;
+    }
+
     merged.push(item);
   }
 
   for (const skill of localSkills) {
-    const key = normalizeKey(skill);
+    const key = normalizeName(skill.name);
     if (seen.has(key)) continue;
     seen.add(key);
     merged.push(skill);
