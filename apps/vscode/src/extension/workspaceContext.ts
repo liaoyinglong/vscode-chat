@@ -23,7 +23,10 @@ export async function searchWorkspaceFiles(
 
   for (const uri of uris) {
     const fullPath = uri.fsPath;
-    const relativePath = path.relative(workspaceCwd, fullPath) || path.basename(fullPath);
+    const relativePath = (path.relative(workspaceCwd, fullPath) || path.basename(fullPath)).replace(
+      /\\/g,
+      '/'
+    );
     if (!needle || relativePath.toLowerCase().includes(needle)) {
       items.push({ relativePath, fullPath });
     }
@@ -65,7 +68,7 @@ export function resolveDroppedFilePaths(
       continue;
     }
 
-    const relative = path.relative(workspaceCwd, fsPath);
+    const relative = path.relative(workspaceCwd, fsPath).replace(/\\/g, '/');
     const displayPath =
       relative && !relative.startsWith('..') && !path.isAbsolute(relative)
         ? relative
