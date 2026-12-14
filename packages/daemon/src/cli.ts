@@ -78,6 +78,7 @@ function printUsage(): void {
 }
 
 async function runForeground(parsed: ParsedArgs): Promise<void> {
+  process.title = 'duneagent';
   const homeDir = getDaemonHomeDir(parsed.homeDir);
   const existing = await getRunningDaemon(homeDir);
   if (existing) {
