@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import { SessionStore } from '../src/sessionStore.js';
+
+describe('SessionStore', () => {
+  it('hydrates initial summaries sorted by updatedAt descending while skipping hidden IDs', () => {
+    const store = new SessionStore(
+      ['hidden-1'],
+      [
+        { id: 's-old', title: 'Old', createdAt: 1, updatedAt: 10 },
+        { id: 'hidden-1', title: 'Hidden', createdAt: 1, updatedAt: 99 },
+        { id: 's-new', title: 'New', createdAt: 1, updatedAt: 50 },
+        { id: 's-new', title: 'Dup', createdAt: 1, updatedAt: 60 },
+      ]
+    );
+    const sessions = store.getSessions();
+    expect(sessions.map((s) => s.id)).toEqual(['s-new', 's-old']);
+    expect(sessions[0].title).toBe('New');
+  });
+
+  it('tracks streaming lifecycle across user turn, chunks, tool calls, and finish', () => {
+    const store = new SessionStore();
+    const userIndex = store.appendUserTurn('s1', 'Hello world from user prompt');
+    expect(userIndex).toBe(0);
+    expect(store.getActiveSessionId()).toBe('s1');
+    expect(store.isSessionStreaming('s1')).toBe(true);
+    expect(store.isLoaded('s1')).toBe(true);
+    expect(store.getSessions()[0].title).toBe('Hello world from user prompt');
+
+    store.appendThoughtChunk('s1', 'Thinking ');
+    store.appendThoughtChunk('s1', 'hard');
+    store.appendAssistantChunk('s1', 'Hi ');
+    store.appendAssistantChunk('s1', 'there!');
+
+    store.upsertToolCall('s1', {
+      sessionId: 's1',
+      toolCallId: 'tc-1',
+      title: 'Run command',
+      status: 'pending',
+    });
+    store.upsertToolCall('s1', {
+      sessionId: 's1',
+      toolCallId: 'tc-1',
+      title: 'Run command',
+      status: 'completed',
+      rawOutput: 'ok',
+    });
+
+    const asst = store.getSessions()[0].turns[1];
+    expect(asst.thought).toBe('Thinking hard');
+    expect(asst.text).toBe('Hi there!');
+    expect(asst.toolCalls).toHaveLength(1);
+    expect(asst.toolCalls?.[0].status).toBe('completed');
+    expect(asst.toolCalls?.[0].rawOutput).toBe('ok');
+
+    store.finishTurn('s1', 'end_turn');
+    expect(store.isSessionStreaming('s1')).toBe(false);
+    expect(asst.stopReason).toBe('end_turn');
+    expect(typeof asst.completedAt).toBe('number');
+  });
+
+  it('records error on streaming turn or appends an error turn when idle', () => {
+    const store = new SessionStore();
+    store.appendUserTurn('s1', 'hi');
+    store.recordError('s1', 'boom');
+    expect(store.isSessionStreaming('s1')).toBe(false);
+    expect(store.getSessions()[0].turns[1].error).toBe('boom');
+
+    store.recordError('s1', 'second failure');
+    expect(store.getSessions()[0].turns).toHaveLength(3);
+    expect(store.getSessions()[0].turns[2].error).toBe('second failure');
+  });
+
+  it('preserves active unsaved session during syncFromAcp and hides deleted sessions', () => {
+    const store = new SessionStore();
+    store.appendUserTurn('local-active', 'unsaved draft');
+    store.syncFromAcp([
+      { sessionId: 'remote-1', title: 'Remote 1', cwd: '/repo', updatedAt: 100 },
+      { sessionId: 'remote-2', title: 'Remote 2', cwd: '/repo', updatedAt: 50 },
+    ]);
+    expect(store.getSessions().map((s) => s.id)).toEqual([
+      'local-active',
+      'remote-1',
+      'remote-2',
+    ]);
+
+    store.removeSession('remote-1');
+    expect(store.getHiddenSessionIds()).toContain('remote-1');
+    store.syncFromAcp([
+      { sessionId: 'remote-1', title: 'Remote 1', cwd: '/repo', updatedAt: 200 },
+    ]);
+    expect(store.getSessions().some((s) => s.id === 'remote-1')).toBe(false);
+  });
+});

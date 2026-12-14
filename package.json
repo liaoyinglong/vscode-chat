@@ -10,11 +10,18 @@
     "install:cli": "node scripts/install-cli.mjs",
     "uninstall:cli": "node scripts/uninstall-cli.mjs",
     "typecheck": "pnpm run build:shared && pnpm run build:daemon && pnpm -r run typecheck",
+    "test:shared": "vitest run packages/shared/test",
+    "test:daemon": "vitest run packages/daemon/test",
+    "test:vscode": "vitest run apps/vscode/test",
+    "test:affected": "vitest run --since-last-run",
+    "test:watch": "vitest",
+    "test": "vitest run",
     "watch:ext": "pnpm --filter vscode-chat run watch:ext",
     "watch:webview": "pnpm --filter vscode-chat run watch:webview"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   }
 }

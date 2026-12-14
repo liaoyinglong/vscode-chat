@@ -1,0 +1,189 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { PersistedTurn } from '@vscode-chat/shared/protocol';
+import type { AgentEvent } from '../src/agentBackend.js';
+import { PiBackend } from '../src/piBackend.js';
+
+interface PiTestAccess {
+  activeSessionId: string | null;
+  child: { stdin: { write: (data: string) => void }; killed: boolean; kill: () => void } | null;
+  pending: Map<string, { resolve: (data: Record<string, unknown>) => void; reject: (err: Error) => void }>;
+  handleStdoutLine(line: string): void;
+  convertPiMessagesToTurns(sessionId: string, messages: Array<Record<string, unknown>>): PersistedTurn[];
+}
+
+function createBackend() {
+  const backend = new PiBackend({ cwd: '/repo', command: 'pi' });
+  const events: AgentEvent[] = [];
+  backend.events$.subscribe((evt) => events.push(evt));
+  return {
+    backend,
+    access: backend as unknown as PiTestAccess,
+    events,
+  };
+}
+
+describe('PiBackend protocol parsing', () => {
+  it('ignores invalid JSON and settles pending RPC responses', async () => {
+    const { backend, access } = createBackend();
+    access.handleStdoutLine('{not-json');
+
+    const okPromise = new Promise<Record<string, unknown>>((resolve, reject) => {
+      access.pending.set('rpc-1', { resolve, reject });
+    });
+    access.handleStdoutLine(
+      JSON.stringify({ type: 'response', id: 'rpc-1', success: true, data: { value: 42 } })
+    );
+    await expect(okPromise).resolves.toEqual({ value: 42 });
+
+    const errPromise = new Promise<Record<string, unknown>>((resolve, reject) => {
+      access.pending.set('rpc-2', { resolve, reject });
+    });
+    access.handleStdoutLine(
+      JSON.stringify({ type: 'response', id: 'rpc-2', success: false, error: 'boom' })
+    );
+    await expect(errPromise).rejects.toThrow('boom');
+    backend.dispose();
+  });
+
+  it('auto-replies to extension_ui_request confirm and cancels input requests', () => {
+    const { backend, access } = createBackend();
+    const write = vi.fn();
+    access.child = { stdin: { write }, killed: false, kill: vi.fn() };
+
+    access.handleStdoutLine(
+      JSON.stringify({ type: 'extension_ui_request', id: 'ui-1', method: 'confirm' })
+    );
+    access.handleStdoutLine(
+      JSON.stringify({ type: 'extension_ui_request', id: 'ui-2', method: 'input' })
+    );
+
+    expect(write).toHaveBeenNthCalledWith(
+      1,
+      JSON.stringify({ type: 'extension_ui_response', id: 'ui-1', confirmed: true }) + '\n'
+    );
+    expect(write).toHaveBeenNthCalledWith(
+      2,
+      JSON.stringify({ type: 'extension_ui_response', id: 'ui-2', cancelled: true }) + '\n'
+    );
+    backend.dispose();
+  });
+
+  it('emits streaming text, thought, tool calls, usage with cache drop, and agent_end', () => {
+    const { backend, access, events } = createBackend();
+    access.activeSessionId = 'pi-1';
+
+    access.handleStdoutLine(
+      JSON.stringify({
+        type: 'message_update',
+        assistantMessageEvent: { type: 'thinking_delta', delta: 'hmm' },
+      })
+    );
+    access.handleStdoutLine(
+      JSON.stringify({
+        type: 'message_update',
+        assistantMessageEvent: { type: 'text_delta', delta: 'answer' },
+      })
+    );
+    access.handleStdoutLine(
+      JSON.stringify({
+        type: 'tool_execution_start',
+        toolCallId: 'tc-1',
+        toolName: 'bash',
+        args: { cmd: 'ls' },
+      })
+    );
+    access.handleStdoutLine(
+      JSON.stringify({
+        type: 'tool_execution_end',
+        toolCallId: 'tc-1',
+        toolName: 'bash',
+        isError: true,
+        result: 'failed',
+      })
+    );
+    access.handleStdoutLine(
+      JSON.stringify({
+        type: 'message_end',
+        message: {
+          role: 'assistant',
+          usage: { input: 2_000, output: 100, cacheRead: 28_000, totalTokens: 30_100 },
+        },
+      })
+    );
+    access.handleStdoutLine(
+      JSON.stringify({
+        type: 'message_end',
+        message: {
+          role: 'assistant',
+          usage: { input: 15_000, output: 120, cacheRead: 15_000, totalTokens: 30_120 },
+        },
+      })
+    );
+    access.handleStdoutLine(JSON.stringify({ type: 'agent_end' }));
+
+    expect(events[0]).toEqual({
+      type: 'acp/agentThoughtChunk',
+      payload: { sessionId: 'pi-1', text: 'hmm' },
+    });
+    expect(events[1]).toEqual({
+      type: 'acp/agentMessageChunk',
+      payload: { sessionId: 'pi-1', text: 'answer' },
+    });
+    expect(events[2]).toMatchObject({
+      type: 'acp/toolCall',
+      payload: { toolCallId: 'tc-1', status: 'in_progress' },
+    });
+    expect(events[3]).toMatchObject({
+      type: 'acp/toolCall',
+      payload: { toolCallId: 'tc-1', status: 'failed', rawOutput: 'failed' },
+    });
+    expect(backend.getSessionUsage('pi-1')?.lastCacheDrop).toEqual({
+      prevHitPercent: 93,
+      hitPercent: 50,
+      missedTokens: 15_000,
+      promptTokens: 30_000,
+      severity: 'warn',
+    });
+    expect(events[events.length - 1]).toEqual({
+      type: 'acp/turnFinished',
+      payload: { sessionId: 'pi-1', stopReason: 'end_turn' },
+    });
+    backend.dispose();
+  });
+
+  it('converts persisted Pi messages into normalized turns', () => {
+    const { backend, access } = createBackend();
+    const turns = access.convertPiMessagesToTurns('pi-1', [
+      { role: 'user', timestamp: 1000, content: 'hello' },
+      {
+        role: 'assistant',
+        timestamp: 2000,
+        content: [
+          { type: 'thinking', thinking: 'plan' },
+          { type: 'text', text: 'done' },
+          { type: 'toolCall', id: 'tc-9', name: 'read', arguments: { path: 'a.ts' } },
+        ],
+      },
+    ]);
+
+    expect(turns).toHaveLength(2);
+    expect(turns[0]).toMatchObject({ role: 'user', text: 'hello', createdAt: 1000 });
+    expect(turns[1]).toMatchObject({
+      role: 'assistant',
+      thought: 'plan',
+      text: 'done',
+      isStreaming: false,
+      createdAt: 2000,
+    });
+    expect(turns[1].toolCalls).toEqual([
+      {
+        sessionId: 'pi-1',
+        toolCallId: 'tc-9',
+        title: 'read',
+        status: 'completed',
+        rawInput: { path: 'a.ts' },
+      },
+    ]);
+    backend.dispose();
+  });
+});

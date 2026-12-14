@@ -1,0 +1,170 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const postToExtension = vi.fn();
+
+vi.mock('../src/webview/vscodeApi', () => ({
+  postToExtension,
+}));
+
+const {
+  chatState,
+  enqueueUserPrompt,
+  getActiveSession,
+  handleExtensionMessage,
+  isTurnStreaming,
+  removeQueuedPrompt,
+  sendUserPrompt,
+} = await import('../src/webview/state/chatStore');
+
+describe('chatStore', () => {
+  beforeEach(() => {
+    postToExtension.mockReset();
+    handleExtensionMessage({
+      type: 'host/init',
+      payload: {
+        placement: 'sidebar',
+        workspaceName: 'vscode-chat',
+        agentId: 'agy',
+        availableAgents: [
+          { id: 'agy', name: 'Antigravity', shortName: 'agy' },
+          { id: 'pi', name: 'Pi', shortName: 'pi' },
+        ],
+        connectionState: 'ready',
+        activeSessionId: 's-1',
+        sessions: [
+          {
+            id: 's-1',
+            title: 'Session 1',
+            turns: [],
+            createdAt: 1,
+            updatedAt: 2,
+          },
+        ],
+        reviewComments: [],
+      },
+    });
+  });
+
+  it('initializes workspace state and active session from host/init', () => {
+    expect(chatState.workspaceName).toBe('vscode-chat');
+    expect(chatState.activeSessionId).toBe('s-1');
+    expect(chatState.connectionState).toBe('ready');
+    expect(getActiveSession()?.title).toBe('Session 1');
+    expect(isTurnStreaming()).toBe(false);
+  });
+
+  it('streams chunks, upserts tool calls, attaches cacheDrop, and finishes turn', () => {
+    sendUserPrompt('Hello');
+    expect(postToExtension).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'acp/sendPrompt',
+        payload: expect.objectContaining({ sessionId: 's-1', text: 'Hello' }),
+      })
+    );
+    expect(isTurnStreaming()).toBe(true);
+
+    handleExtensionMessage({
+      type: 'acp/agentThoughtChunk',
+      payload: { sessionId: 's-1', text: 'thinking' },
+    });
+    handleExtensionMessage({
+      type: 'acp/agentMessageChunk',
+      payload: { sessionId: 's-1', text: 'Hi!' },
+    });
+    handleExtensionMessage({
+      type: 'acp/toolCall',
+      payload: {
+        sessionId: 's-1',
+        toolCallId: 'tc-1',
+        title: 'Run tests',
+        status: 'pending',
+      },
+    });
+    handleExtensionMessage({
+      type: 'acp/toolCall',
+      payload: {
+        sessionId: 's-1',
+        toolCallId: 'tc-1',
+        title: 'Run tests',
+        status: 'completed',
+        rawOutput: 'ok',
+      },
+    });
+
+    const cacheDrop = {
+      prevHitPercent: 90,
+      hitPercent: 30,
+      missedTokens: 25_000,
+      promptTokens: 35_000,
+      severity: 'danger' as const,
+    };
+    handleExtensionMessage({
+      type: 'acp/usageUpdate',
+      payload: {
+        agentId: 'agy',
+        sessionId: 's-1',
+        usage: {
+          usedTokens: 35_000,
+          contextWindow: 200_000,
+          inputTokens: 25_000,
+          outputTokens: 500,
+          cacheReadTokens: 10_000,
+          lastCacheDrop: cacheDrop,
+        },
+      },
+    });
+
+    handleExtensionMessage({
+      type: 'acp/turnFinished',
+      payload: { sessionId: 's-1', stopReason: 'end_turn' },
+    });
+
+    const session = getActiveSession()!;
+    const asst = session.turns[session.turns.length - 1];
+    expect(isTurnStreaming()).toBe(false);
+    expect(asst.thought).toBe('thinking');
+    expect(asst.text).toBe('Hi!');
+    expect(asst.toolCalls).toHaveLength(1);
+    expect(asst.toolCalls?.[0].status).toBe('completed');
+    expect(asst.cacheDrop).toEqual(cacheDrop);
+    expect(asst.stopReason).toBe('end_turn');
+  });
+
+  it('queues prompts while streaming, allows removal, and flushes next on turnFinished', async () => {
+    sendUserPrompt('First');
+    enqueueUserPrompt('Second');
+    enqueueUserPrompt('Third');
+    expect(chatState.queuedPrompts).toHaveLength(2);
+
+    const thirdId = chatState.queuedPrompts[1].id;
+    removeQueuedPrompt(thirdId);
+    expect(chatState.queuedPrompts).toHaveLength(1);
+
+    postToExtension.mockClear();
+    handleExtensionMessage({
+      type: 'acp/turnFinished',
+      payload: { sessionId: 's-1', stopReason: 'end_turn' },
+    });
+    await Promise.resolve();
+
+    expect(chatState.queuedPrompts).toHaveLength(0);
+    expect(postToExtension).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'acp/sendPrompt',
+        payload: expect.objectContaining({ sessionId: 's-1', text: 'Second' }),
+      })
+    );
+  });
+
+  it('stops streaming and records error on acp/error', () => {
+    sendUserPrompt('Will fail');
+    handleExtensionMessage({
+      type: 'acp/error',
+      payload: { sessionId: 's-1', message: 'network down' },
+    });
+
+    expect(isTurnStreaming()).toBe(false);
+    const asst = getActiveSession()!.turns[1];
+    expect(asst.error).toBe('network down');
+  });
+});

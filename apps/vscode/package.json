@@ -167,7 +167,8 @@
     "build": "pnpm run build:ext && pnpm run build:webview",
     "watch:ext": "vite build --config vite.config.ext.mts --watch",
     "watch:webview": "vite build --config vite.config.webview.mts --watch",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.webview.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.webview.json",
+    "test": "vitest run test"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.14.0",
