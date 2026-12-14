@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { getDaemonHomeDir } from './config.js';
 import {
+  appendDaemonLog,
   ensureDaemonRunning,
   getDaemonLogPath,
   getRunningDaemon,
@@ -91,8 +92,11 @@ async function runForeground(parsed: ParsedArgs): Promise<void> {
   }
 
   const log = (msg: string) => {
-    const ts = new Date().toISOString();
-    console.error(`[${ts}] ${msg}`);
+    const line = `[${new Date().toISOString()}] ${msg}`;
+    appendDaemonLog(homeDir, line);
+    if (process.stderr.isTTY) {
+      console.error(line);
+    }
   };
 
   let shuttingDown = false;

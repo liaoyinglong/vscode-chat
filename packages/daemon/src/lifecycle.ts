@@ -5,8 +5,147 @@ import { fileURLToPath } from 'node:url';
 import type { DaemonHealthResponse, DaemonStateFile } from '@vscode-chat/shared/daemonProtocol';
 import { getDaemonHomeDir, getDaemonStatePath } from './config.js';
 
+export const DAEMON_LOG_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
+export const DAEMON_LOG_MAX_FILE_BYTES = 10 * 1024 * 1024;
+export const DAEMON_LOG_MAX_AGE_MS = 15 * 24 * 60 * 60 * 1000;
+
+export interface DaemonLogRotationOptions {
+  maxTotalBytes?: number;
+  maxFileBytes?: number;
+  maxAgeMs?: number;
+  now?: number;
+}
+
 export function getDaemonLogPath(homeDir?: string): string {
   return path.join(getDaemonHomeDir(homeDir), 'daemon.log');
+}
+
+function formatLogArchiveTimestamp(nowMs: number): string {
+  const iso = new Date(nowMs).toISOString(); // 2026-12-14T09:20:35.123Z
+  return iso.replace(/[-:]/g, '').replace('T', '-').replace('.', '-').replace('Z', '');
+}
+
+function listRotatedDaemonLogs(dir: string): Array<{ filePath: string; size: number; mtimeMs: number }> {
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const archives: Array<{ filePath: string; size: number; mtimeMs: number }> = [];
+  for (const name of entries) {
+    if (!name.startsWith('daemon.log.')) {
+      continue;
+    }
+    const filePath = path.join(dir, name);
+    try {
+      const stat = fs.statSync(filePath);
+      if (stat.isFile()) {
+        archives.push({ filePath, size: stat.size, mtimeMs: stat.mtimeMs });
+      }
+    } catch {
+      // ignore files removed concurrently
+    }
+  }
+  return archives.sort((a, b) => a.mtimeMs - b.mtimeMs || a.filePath.localeCompare(b.filePath));
+}
+
+export function pruneDaemonLogs(homeDir?: string, options: DaemonLogRotationOptions = {}): void {
+  const dir = getDaemonHomeDir(homeDir);
+  const maxTotalBytes = options.maxTotalBytes ?? DAEMON_LOG_MAX_TOTAL_BYTES;
+  const maxAgeMs = options.maxAgeMs ?? DAEMON_LOG_MAX_AGE_MS;
+  const now = options.now ?? Date.now();
+  const activeLogPath = getDaemonLogPath(homeDir);
+
+  let activeSize = 0;
+  try {
+    activeSize = fs.statSync(activeLogPath).size;
+  } catch {
+    activeSize = 0;
+  }
+
+  const remaining: Array<{ filePath: string; size: number; mtimeMs: number }> = [];
+  for (const archive of listRotatedDaemonLogs(dir)) {
+    if (now - archive.mtimeMs > maxAgeMs) {
+      try {
+        fs.unlinkSync(archive.filePath);
+      } catch {
+        // ignore
+      }
+      continue;
+    }
+    remaining.push(archive);
+  }
+
+  let totalBytes = activeSize + remaining.reduce((sum, item) => sum + item.size, 0);
+  while (totalBytes > maxTotalBytes && remaining.length > 0) {
+    const oldest = remaining.shift()!;
+    try {
+      fs.unlinkSync(oldest.filePath);
+    } catch {
+      // ignore
+    }
+    totalBytes -= oldest.size;
+  }
+}
+
+export function rotateDaemonLog(
+  homeDir?: string,
+  options: DaemonLogRotationOptions & { force?: boolean } = {}
+): void {
+  const dir = getDaemonHomeDir(homeDir);
+  const maxTotalBytes = options.maxTotalBytes ?? DAEMON_LOG_MAX_TOTAL_BYTES;
+  const maxFileBytes = Math.min(options.maxFileBytes ?? DAEMON_LOG_MAX_FILE_BYTES, maxTotalBytes);
+  const now = options.now ?? Date.now();
+  const activeLogPath = getDaemonLogPath(homeDir);
+
+  let activeSize = 0;
+  try {
+    activeSize = fs.statSync(activeLogPath).size;
+  } catch {
+    activeSize = 0;
+  }
+
+  if (activeSize > 0 && (options.force || activeSize >= maxFileBytes)) {
+    const stamp = formatLogArchiveTimestamp(now);
+    let archivePath = path.join(dir, `daemon.log.${stamp}`);
+    let seq = 1;
+    while (fs.existsSync(archivePath)) {
+      archivePath = path.join(dir, `daemon.log.${stamp}-${seq++}`);
+    }
+    try {
+      fs.renameSync(activeLogPath, archivePath);
+    } catch {
+      // ignore rename races; prune still runs below
+    }
+  }
+
+  pruneDaemonLogs(homeDir, options);
+}
+
+export function appendDaemonLog(
+  homeDir: string | undefined,
+  line: string,
+  options: DaemonLogRotationOptions = {}
+): void {
+  const dir = getDaemonHomeDir(homeDir);
+  fs.mkdirSync(dir, { recursive: true });
+  const logPath = getDaemonLogPath(homeDir);
+  const text = line.endsWith('\n') ? line : `${line}\n`;
+  const byteLength = Buffer.byteLength(text, 'utf8');
+  const maxTotalBytes = options.maxTotalBytes ?? DAEMON_LOG_MAX_TOTAL_BYTES;
+  const maxFileBytes = Math.min(options.maxFileBytes ?? DAEMON_LOG_MAX_FILE_BYTES, maxTotalBytes);
+
+  let activeSize = 0;
+  try {
+    activeSize = fs.statSync(logPath).size;
+  } catch {
+    activeSize = 0;
+  }
+  if (activeSize > 0 && activeSize + byteLength > maxFileBytes) {
+    rotateDaemonLog(homeDir, { ...options, force: true });
+  }
+  fs.appendFileSync(logPath, text, 'utf8');
 }
 
 export function getDaemonCliEntryPath(): string {
@@ -193,6 +332,7 @@ export async function ensureDaemonRunning(
   const homeDir = getDaemonHomeDir(options.homeDir);
   fs.mkdirSync(homeDir, { recursive: true });
   const logPath = getDaemonLogPath(homeDir);
+  rotateDaemonLog(homeDir);
   const logFd = fs.openSync(logPath, 'a');
 
   const args = [cliEntryPath, 'daemon', 'start', '--foreground', '--home', homeDir];
