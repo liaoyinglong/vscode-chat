@@ -198,3 +198,11 @@ export function PiIcon(props: IconProps) {
     </Svg>
   );
 }
+
+export function ZapIcon(props: IconProps) {
+  return (
+    <Svg size={props.size ?? 14}>
+      <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />
+    </Svg>
+  );
+}

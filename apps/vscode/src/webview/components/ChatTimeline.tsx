@@ -3,7 +3,17 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show }
 import type { CacheDropInfo, SectionDisplayMode } from '@vscode-chat/shared/protocol';
 import type { ChatTurn } from '../types';
 import { ChangedFilesBar } from './ChangedFilesBar';
-import { ArrowDownIcon, CheckIcon, CopyIcon, EditIcon, QuoteIcon, RefreshIcon } from './Icons';
+import {
+  ArrowDownIcon,
+  CheckIcon,
+  CloseIcon,
+  CopyIcon,
+  EditIcon,
+  QuoteIcon,
+  RefreshIcon,
+  TrashIcon,
+  ZapIcon,
+} from './Icons';
 import { ImagePreviewModal, type PreviewImageItem } from './ImagePreviewModal';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ToolCallGroup } from './ToolCallCard';
@@ -136,27 +146,144 @@ const styles = stylex.create({
     flexDirection: 'column',
     gap: '6px',
   },
-  selectionFloatBtn: {
+  selectionToolbarWrap: {
     position: 'fixed',
     zIndex: 50,
+    transform: 'translate(-50%, -100%)',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+  },
+  selectionToolbar: {
     display: 'inline-flex',
     alignItems: 'center',
-    gap: '5px',
-    height: '28px',
-    padding: '0 10px',
-    borderRadius: '8px',
+    gap: '2px',
+    height: '32px',
+    padding: '0 4px',
+    borderRadius: '10px',
     borderWidth: '1px',
     borderStyle: 'solid',
     borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 18%, transparent)',
     backgroundColor:
       'var(--vscode-editorWidget-background, var(--vscode-editor-background, #1e1e22))',
     color: 'var(--vscode-foreground, #e4e4e7)',
-    boxShadow: '0 6px 18px rgba(0, 0, 0, 0.24)',
+    boxShadow: '0 8px 24px rgba(0, 0, 0, 0.22)',
+  },
+  selectionToolBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '26px',
+    height: '24px',
+    padding: 0,
+    borderRadius: '6px',
+    borderWidth: 0,
+    borderStyle: 'none',
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent)',
+    },
+    color: {
+      default: 'var(--vscode-foreground, #e4e4e7)',
+      ':hover': 'var(--vscode-foreground, #e4e4e7)',
+    },
+    fontSize: '13px',
+    cursor: 'pointer',
+    transition: 'background-color 120ms ease, color 120ms ease',
+  },
+  selectionToolBtnZap: {
+    color: '#d97706',
+  },
+  selectionToolBtnZapActive: {
+    backgroundColor: 'color-mix(in srgb, #f59e0b 20%, transparent)',
+    color: '#d97706',
+  },
+  selectionToolBtnQuote: {
+    color: 'var(--vscode-textLink-foreground, #0d9488)',
+  },
+  selectionToolBtnDelete: {
+    color: 'var(--vscode-errorForeground, #dc2626)',
+  },
+  selectionToolBtnCopied: {
+    color: 'var(--vscode-testing-iconPassed, #16a34a)',
+  },
+  selectionDivider: {
+    width: '1px',
+    height: '16px',
+    margin: '0 2px',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 16%, transparent)',
+    flexShrink: 0,
+  },
+  quickMenu: {
+    position: 'absolute',
+    left: '50%',
+    transform: 'translateX(-50%)',
+    minWidth: '216px',
+    padding: '5px',
+    borderRadius: '12px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 16%, transparent)',
+    backgroundColor:
+      'var(--vscode-editorWidget-background, var(--vscode-editor-background, #1e1e22))',
+    boxShadow: '0 12px 32px rgba(0, 0, 0, 0.24)',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '1px',
+  },
+  quickMenuDown: {
+    top: 'calc(100% + 6px)',
+  },
+  quickMenuUp: {
+    bottom: 'calc(100% + 6px)',
+  },
+  quickMenuItem: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    width: '100%',
+    height: '28px',
+    padding: '0 8px 0 6px',
+    borderRadius: '7px',
+    borderWidth: 0,
+    borderStyle: 'none',
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 10%, transparent)',
+    },
+    color: 'var(--vscode-foreground, #e4e4e7)',
     fontSize: '12px',
     fontWeight: 500,
+    textAlign: 'left',
     cursor: 'pointer',
-    transform: 'translate(-50%, -100%)',
-    transition: 'background-color 120ms ease',
+    boxSizing: 'border-box',
+  },
+  quickAccentBar: {
+    width: '3px',
+    height: '16px',
+    borderRadius: '999px',
+    flexShrink: 0,
+  },
+  quickEmoji: {
+    fontSize: '12px',
+    lineHeight: 1,
+    width: '16px',
+    textAlign: 'center',
+    flexShrink: 0,
+  },
+  quickLabel: {
+    flex: 1,
+    minWidth: 0,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+  quickShortcut: {
+    fontSize: '11px',
+    fontWeight: 400,
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    fontVariantNumeric: 'tabular-nums',
+    flexShrink: 0,
   },
   assistantRow: {
     display: 'flex',
@@ -886,12 +1013,33 @@ function AssistantTurnView(props: {
   );
 }
 
+interface QuickQuoteAction {
+  key: string;
+  label: string;
+  emoji: string;
+  color: string;
+  prompt: string;
+}
+
+const QUICK_QUOTE_ACTIONS: QuickQuoteAction[] = [
+  { key: '1', label: 'Clarify this', emoji: '❓', color: '#d97706', prompt: '请解释清楚这段内容。' },
+  { key: '2', label: 'Missing overview', emoji: '🗺️', color: '#9333ea', prompt: '这里缺少整体概览，请补充说明。' },
+  { key: '3', label: 'Verify this', emoji: '🔍', color: '#ea580c', prompt: '请核实这个结论是否正确。' },
+  { key: '4', label: 'Give me an example', emoji: '🔬', color: '#0891b2', prompt: '请给一个具体例子说明。' },
+  { key: '5', label: 'Match existing patterns', emoji: '🧬', color: '#0d9488', prompt: '请确保符合项目现有模式与规范。' },
+  { key: '6', label: 'Consider alternatives', emoji: '🔄', color: '#db2777', prompt: '有没有其他替代方案及取舍？' },
+  { key: '7', label: 'Ensure no regression', emoji: '📉', color: '#b45309', prompt: '请确认这里不会引入回归问题。' },
+  { key: '8', label: 'Out of scope', emoji: '🚫', color: '#dc2626', prompt: '这部分不在当前范围内，先忽略。' },
+  { key: '9', label: 'Needs tests', emoji: '🧪', color: '#2563eb', prompt: '这里需要补充测试。' },
+  { key: '0', label: 'Looks good', emoji: '👍', color: '#16a34a', prompt: 'Looks good.' },
+];
+
 export function ChatTimeline(props: {
   turns: ChatTurn[];
   isStreaming?: boolean;
   toolCallsDefaultState: SectionDisplayMode;
   thoughtDefaultState: SectionDisplayMode;
-  onQuote: (text: string) => void;
+  onQuote: (text: string, prompt?: string) => void;
   onEditPrompt: (text: string) => void;
   onRetryPrompt: (text: string) => void;
 }) {
@@ -915,37 +1063,53 @@ export function ChatTimeline(props: {
     x: number;
     y: number;
   } | null>(null);
+  const [quickMenuOpen, setQuickMenuOpen] = createSignal(false);
+  const [selectionCopied, setSelectionCopied] = createSignal(false);
+
+  const dismissSelectionPopup = (clearSelection = false) => {
+    if (clearSelection) {
+      window.getSelection()?.removeAllRanges();
+    }
+    setQuickMenuOpen(false);
+    setSelectionCopied(false);
+    setSelectionQuote(null);
+  };
+
+  const triggerQuote = (text: string, prompt?: string) => {
+    props.onQuote(text, prompt);
+    dismissSelectionPopup(true);
+  };
 
   const updateSelectionPopup = () => {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !scrollerRef) {
-      setSelectionQuote(null);
+      dismissSelectionPopup();
       return;
     }
     const text = sel.toString().trim();
     if (!text) {
-      setSelectionQuote(null);
+      dismissSelectionPopup();
       return;
     }
     const range = sel.getRangeAt(0);
     const common = range.commonAncestorContainer;
     const el = common.nodeType === Node.ELEMENT_NODE ? (common as Element) : common.parentElement;
     if (!el || !scrollerRef.contains(el)) {
-      setSelectionQuote(null);
+      dismissSelectionPopup();
       return;
     }
     const turnEl = el.closest('[data-turn-role]');
     const roleAttr = turnEl?.getAttribute('data-turn-role');
     if (roleAttr !== 'user' && roleAttr !== 'assistant') {
-      setSelectionQuote(null);
+      dismissSelectionPopup();
       return;
     }
     const rect = range.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) {
-      setSelectionQuote(null);
+      dismissSelectionPopup();
       return;
     }
-    const x = Math.min(Math.max(rect.left + rect.width / 2, 56), window.innerWidth - 56);
+    const x = Math.min(Math.max(rect.left + rect.width / 2, 108), window.innerWidth - 108);
     const y = Math.max(rect.top - 8, 44);
     setSelectionQuote({ role: roleAttr, text, x, y });
   };
@@ -966,7 +1130,7 @@ export function ChatTimeline(props: {
   onMount(() => {
     const onSelectionChange = () => updateSelectionPopup();
     const onScroll = () => {
-      setSelectionQuote(null);
+      dismissSelectionPopup();
       if (!scrollerRef) {
         return;
       }
@@ -975,7 +1139,35 @@ export function ChatTimeline(props: {
       pinnedToBottom = distanceFromBottom <= 36;
       setShowScrollBottom(distanceFromBottom > 80);
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      const sel = selectionQuote();
+      if (!sel) {
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (quickMenuOpen()) {
+          setQuickMenuOpen(false);
+        } else {
+          dismissSelectionPopup(true);
+        }
+        return;
+      }
+      if (!quickMenuOpen() || e.metaKey || e.ctrlKey || e.altKey) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+        return;
+      }
+      const action = QUICK_QUOTE_ACTIONS.find((item) => item.key === e.key);
+      if (action) {
+        e.preventDefault();
+        triggerQuote(sel.text, action.prompt);
+      }
+    };
     document.addEventListener('selectionchange', onSelectionChange);
+    document.addEventListener('keydown', onKeyDown);
     scrollerRef?.addEventListener('scroll', onScroll, { passive: true });
 
     let resizeObserver: ResizeObserver | undefined;
@@ -1000,6 +1192,7 @@ export function ChatTimeline(props: {
 
     onCleanup(() => {
       document.removeEventListener('selectionchange', onSelectionChange);
+      document.removeEventListener('keydown', onKeyDown);
       scrollerRef?.removeEventListener('scroll', onScroll);
       resizeObserver?.disconnect();
       if (pendingRaf !== null) {
@@ -1186,23 +1379,119 @@ export function ChatTimeline(props: {
       </Show>
 
       <Show when={selectionQuote()}>
-        {(sel) => (
-          <button
-            type="button"
-            title="Quote selected text"
-            {...stylex.props(styles.selectionFloatBtn)}
-            style={{ left: `${sel().x}px`, top: `${sel().y}px` }}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              props.onQuote(sel().text);
-              window.getSelection()?.removeAllRanges();
-              setSelectionQuote(null);
-            }}
-          >
-            <QuoteIcon size={12} />
-            <span>Quote</span>
-          </button>
-        )}
+        {(sel) => {
+          const openUp = () => window.innerHeight - sel().y < 330;
+          return (
+            <div
+              {...stylex.props(styles.selectionToolbarWrap)}
+              style={{ left: `${sel().x}px`, top: `${sel().y}px` }}
+              onMouseDown={(e) => e.preventDefault()}
+            >
+              <div {...stylex.props(styles.selectionToolbar)}>
+                <button
+                  type="button"
+                  title="Quote selected text"
+                  aria-label="Quote selected text"
+                  {...stylex.props(styles.selectionToolBtn, styles.selectionToolBtnQuote)}
+                  onClick={() => triggerQuote(sel().text)}
+                >
+                  <QuoteIcon size={13} />
+                </button>
+                <button
+                  type="button"
+                  title="Quick feedback actions"
+                  aria-label="Quick feedback actions"
+                  aria-expanded={quickMenuOpen()}
+                  {...stylex.props(
+                    styles.selectionToolBtn,
+                    styles.selectionToolBtnZap,
+                    quickMenuOpen() && styles.selectionToolBtnZapActive
+                  )}
+                  onClick={() => setQuickMenuOpen((prev) => !prev)}
+                >
+                  <ZapIcon size={13} />
+                </button>
+                <button
+                  type="button"
+                  title="Looks good"
+                  aria-label="Looks good"
+                  {...stylex.props(styles.selectionToolBtn)}
+                  onClick={() => triggerQuote(sel().text, 'Looks good.')}
+                >
+                  👍
+                </button>
+                <span {...stylex.props(styles.selectionDivider)} />
+                <button
+                  type="button"
+                  title="Copy selected text"
+                  aria-label="Copy selected text"
+                  {...stylex.props(
+                    styles.selectionToolBtn,
+                    selectionCopied() && styles.selectionToolBtnCopied
+                  )}
+                  onClick={() => {
+                    void navigator.clipboard.writeText(sel().text).then(() => {
+                      setSelectionCopied(true);
+                      setTimeout(() => setSelectionCopied(false), 1200);
+                    });
+                  }}
+                >
+                  <Show when={selectionCopied()} fallback={<CopyIcon size={13} />}>
+                    <CheckIcon size={13} />
+                  </Show>
+                </button>
+                <button
+                  type="button"
+                  title="Request deletion"
+                  aria-label="Request deletion"
+                  {...stylex.props(styles.selectionToolBtn, styles.selectionToolBtnDelete)}
+                  onClick={() => triggerQuote(sel().text, '请删除这部分内容。')}
+                >
+                  <TrashIcon size={13} />
+                </button>
+                <span {...stylex.props(styles.selectionDivider)} />
+                <button
+                  type="button"
+                  title="Dismiss"
+                  aria-label="Dismiss selection toolbar"
+                  {...stylex.props(styles.selectionToolBtn)}
+                  onClick={() => dismissSelectionPopup(true)}
+                >
+                  <CloseIcon size={12} />
+                </button>
+              </div>
+
+              <Show when={quickMenuOpen()}>
+                <div
+                  {...stylex.props(
+                    styles.quickMenu,
+                    openUp() ? styles.quickMenuUp : styles.quickMenuDown
+                  )}
+                  role="menu"
+                >
+                  <For each={QUICK_QUOTE_ACTIONS}>
+                    {(action) => (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        {...stylex.props(styles.quickMenuItem)}
+                        onClick={() => triggerQuote(sel().text, action.prompt)}
+                      >
+                        <span
+                          {...stylex.props(styles.quickAccentBar)}
+                          style={{ 'background-color': action.color }}
+                        />
+                        <span {...stylex.props(styles.quickEmoji)}>{action.emoji}</span>
+                        <span {...stylex.props(styles.quickLabel)}>{action.label}</span>
+                        <span {...stylex.props(styles.quickShortcut)}>{action.key}</span>
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </Show>
+            </div>
+          );
+        }}
       </Show>
 
       <Show when={previewState()}>

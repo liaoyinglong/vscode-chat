@@ -192,7 +192,11 @@ const styles = stylex.create({
 
 export function App() {
   const [historyOpen, setHistoryOpen] = createSignal(false);
-  const [pendingQuote, setPendingQuote] = createSignal<{ seq: number; text: string } | null>(null);
+  const [pendingQuote, setPendingQuote] = createSignal<{
+    seq: number;
+    text: string;
+    prompt?: string;
+  } | null>(null);
   const [pendingDraft, setPendingDraft] = createSignal<{ seq: number; text: string } | null>(null);
   const [focusRequest, setFocusRequest] = createSignal(0);
   let quoteSeq = 0;
@@ -222,12 +226,12 @@ export function App() {
     }
   });
 
-  const insertQuote = (text: string) => {
+  const insertQuote = (text: string, prompt?: string) => {
     const trimmed = text.trim();
     if (!trimmed) {
       return;
     }
-    setPendingQuote({ seq: ++quoteSeq, text: trimmed });
+    setPendingQuote({ seq: ++quoteSeq, text: trimmed, prompt: prompt?.trim() || undefined });
   };
 
   const loadDraft = (text: string) => {

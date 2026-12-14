@@ -1080,7 +1080,7 @@ export function Composer(props: {
   keepaliveStatus: KeepaliveSessionStatus | null;
   reviewComments: ReviewCommentItem[];
   queuedPrompts: QueuedPromptItem[];
-  pendingQuote?: { seq: number; text: string } | null;
+  pendingQuote?: { seq: number; text: string; prompt?: string } | null;
   onPendingQuoteHandled?: () => void;
   pendingDraft?: { seq: number; text: string } | null;
   onPendingDraftHandled?: () => void;
@@ -1251,7 +1251,8 @@ export function Composer(props: {
     const after = current.slice(end);
     const leadingSep =
       before.length === 0 ? '' : before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
-    const inserted = `${leadingSep}${quotedBlock}\n\n`;
+    const suffix = incoming.prompt?.trim() ? `${incoming.prompt.trim()} ` : '';
+    const inserted = `${leadingSep}${quotedBlock}\n\n${suffix}`;
     const nextValue = `${before}${inserted}${after}`;
     const nextCursor = before.length + inserted.length;
     setText(nextValue);
