@@ -791,7 +791,9 @@ export function Composer(props: {
   reviewComments: ReviewCommentItem[];
   queuedPrompts: QueuedPromptItem[];
   pendingQuote?: { seq: number; text: string } | null;
+  onPendingQuoteHandled?: () => void;
   pendingDraft?: { seq: number; text: string } | null;
+  onPendingDraftHandled?: () => void;
   focusRequest?: number;
   onFocusRequestHandled?: () => void;
   workspaceFiles: WorkspaceFileItem[];
@@ -897,6 +899,7 @@ export function Composer(props: {
     const nextValue = `${before}${inserted}${after}`;
     const nextCursor = before.length + inserted.length;
     setText(nextValue);
+    props.onPendingQuoteHandled?.();
     queueMicrotask(() => {
       if (!textareaRef) {
         return;
@@ -916,6 +919,7 @@ export function Composer(props: {
     }
     lastHandledDraftSeq = incoming.seq;
     setText(incoming.text);
+    props.onPendingDraftHandled?.();
     queueMicrotask(() => {
       if (!textareaRef) {
         return;

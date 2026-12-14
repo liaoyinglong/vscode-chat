@@ -279,7 +279,9 @@ export function App() {
       reviewComments={chatState.reviewComments}
       queuedPrompts={activeQueuedPrompts()}
       pendingQuote={pendingQuote()}
+      onPendingQuoteHandled={() => setPendingQuote(null)}
       pendingDraft={pendingDraft()}
+      onPendingDraftHandled={() => setPendingDraft(null)}
       focusRequest={focusRequest()}
       onFocusRequestHandled={() => setFocusRequest(0)}
       workspaceFiles={chatState.workspaceFiles}
