@@ -71,6 +71,36 @@ function readUiSettings(): UiOnlySettings {
   };
 }
 
+function findExecutableInPath(command: string): string | undefined {
+  const pathEnv = process.env.PATH ?? '';
+  if (!pathEnv) {
+    return undefined;
+  }
+  const exts =
+    process.platform === 'win32'
+      ? (process.env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean)
+      : [''];
+  for (const dir of pathEnv.split(path.delimiter)) {
+    const trimmed = dir.trim();
+    if (!trimmed) {
+      continue;
+    }
+    for (const ext of exts) {
+      const candidate = path.join(trimmed, `${command}${ext}`);
+      try {
+        if (!fs.statSync(candidate).isFile()) {
+          continue;
+        }
+        fs.accessSync(candidate, fs.constants.X_OK);
+        return candidate;
+      } catch {
+        // not executable or does not exist
+      }
+    }
+  }
+  return undefined;
+}
+
 function resolveDaemonCliPath(extensionPath: string): string | undefined {
   const envPath = process.env.DUNEAGENT_CLI?.trim();
   if (envPath && fs.existsSync(envPath)) {
@@ -82,14 +112,17 @@ function resolveDaemonCliPath(extensionPath: string): string | undefined {
   } catch {
     // keep original path
   }
-  const candidates = [
-    path.resolve(realExtensionPath, '../../packages/daemon/dist/cli.js'),
-    path.resolve(realExtensionPath, 'dist/daemon/cli.js'),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
+  const devCandidate = path.resolve(realExtensionPath, '../../packages/daemon/dist/cli.js');
+  if (fs.existsSync(devCandidate)) {
+    return devCandidate;
+  }
+  const pathCandidate = findExecutableInPath('duneagent');
+  if (pathCandidate) {
+    return pathCandidate;
+  }
+  const bundledCandidate = path.resolve(realExtensionPath, 'dist/daemon/cli.js');
+  if (fs.existsSync(bundledCandidate)) {
+    return bundledCandidate;
   }
   return undefined;
 }

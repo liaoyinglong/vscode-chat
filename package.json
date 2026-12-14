@@ -7,6 +7,8 @@
     "build:daemon": "pnpm --filter @vscode-chat/daemon run build",
     "build:vscode": "pnpm --filter vscode-chat run build",
     "build": "pnpm run build:shared && pnpm run build:daemon && pnpm run build:vscode",
+    "install:cli": "node scripts/install-cli.mjs",
+    "uninstall:cli": "node scripts/uninstall-cli.mjs",
     "typecheck": "pnpm run build:shared && pnpm run build:daemon && pnpm -r run typecheck",
     "watch:ext": "pnpm --filter vscode-chat run watch:ext",
     "watch:webview": "pnpm --filter vscode-chat run watch:webview"

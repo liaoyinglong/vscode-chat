@@ -53,15 +53,29 @@ An AI Chat extension for VS Code (Sidebar & Editor Tabs) powered by **Antigravit
 
 ## Daemon CLI (`duneagent`)
 
+Install `duneagent` to `~/.local/bin/duneagent` (symlinked to `packages/daemon/dist/cli.js`):
+
 ```bash
+# Build daemon and symlink to ~/.local/bin/duneagent (pass -- --restart to restart a running daemon)
+pnpm run install:cli
+
+# Check version
+duneagent --version
+
 # Start resident background daemon (idempotent)
-node packages/daemon/dist/cli.js daemon start
+duneagent daemon start
 
 # Check daemon status (PID, port, active clients & subscriptions)
-node packages/daemon/dist/cli.js daemon status
+duneagent daemon status
+
+# Restart running daemon
+duneagent daemon restart
 
 # Stop running daemon
-node packages/daemon/dist/cli.js daemon stop
+duneagent daemon stop
+
+# Uninstall symlink (preserves ~/.config/duneagent/)
+pnpm run uninstall:cli
 ```
 
 ## Development & Build

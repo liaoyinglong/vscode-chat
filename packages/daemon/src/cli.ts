@@ -65,6 +65,7 @@ function printUsage(): void {
       '  daemon stop     Stop the running daemon',
       '  daemon restart  Restart the daemon (use --if-running to skip if stopped)',
       '  daemon status   Show daemon status',
+      '  version         Show duneagent version',
       '',
       'Options:',
       '  --foreground, -f   Run in foreground instead of detaching',
@@ -73,6 +74,7 @@ function printUsage(): void {
       '  --port <port>      Bind port (default: ephemeral)',
       '  --home <dir>       Override config/state directory (~/.config/duneagent)',
       '  --json             Output status as JSON',
+      '  --version, -v      Show duneagent version',
     ].join('\n')
   );
 }
@@ -249,6 +251,12 @@ async function main(): Promise<void> {
       }
       return;
     }
+
+    case '--version':
+    case '-v':
+    case 'version':
+      console.log(parsed.json ? JSON.stringify({ version: DAEMON_VERSION }) : DAEMON_VERSION);
+      return;
 
     case '--help':
     case '-h':
