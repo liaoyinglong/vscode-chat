@@ -397,21 +397,81 @@ const styles = stylex.create({
     cursor: 'pointer',
     whiteSpace: 'nowrap',
   },
+  editorWrap: {
+    position: 'relative',
+    width: '100%',
+  },
+  backdrop: {
+    position: 'absolute',
+    inset: 0,
+    width: '100%',
+    height: '100%',
+    padding: 0,
+    margin: 0,
+    borderWidth: 0,
+    borderStyle: 'none',
+    boxSizing: 'border-box',
+    overflow: 'hidden',
+    pointerEvents: 'none',
+    whiteSpace: 'pre-wrap',
+    overflowWrap: 'break-word',
+    wordWrap: 'break-word',
+    fontFamily: 'var(--vscode-font-family, system-ui, sans-serif)',
+    fontSize: 'var(--chat-font-size, 14px)',
+    lineHeight: 1.5,
+    letterSpacing: 'normal',
+    wordSpacing: 'normal',
+    color: 'var(--vscode-input-foreground, var(--vscode-foreground, #e4e4e7))',
+  },
+  tokenSkill: {
+    borderRadius: '4px',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-textLink-foreground, #3b82f6) 16%, transparent)',
+    boxShadow: '0 0 0 1px color-mix(in srgb, var(--vscode-textLink-foreground, #3b82f6) 16%, transparent)',
+    color: 'var(--vscode-textLink-foreground, #3b82f6)',
+  },
+  tokenCommand: {
+    borderRadius: '4px',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent)',
+    boxShadow: '0 0 0 1px color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent)',
+    color: 'var(--vscode-foreground, #e4e4e7)',
+  },
+  tokenMention: {
+    borderRadius: '4px',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-charts-green, #10b981) 15%, transparent)',
+    boxShadow: '0 0 0 1px color-mix(in srgb, var(--vscode-charts-green, #10b981) 15%, transparent)',
+    color: 'var(--vscode-charts-green, #10b981)',
+  },
+  tokenImage: {
+    borderRadius: '4px',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-charts-purple, #a855f7) 15%, transparent)',
+    boxShadow: '0 0 0 1px color-mix(in srgb, var(--vscode-charts-purple, #a855f7) 15%, transparent)',
+    color: 'var(--vscode-charts-purple, #a855f7)',
+  },
   textarea: {
+    position: 'relative',
+    display: 'block',
     width: '100%',
     resize: 'none',
     borderWidth: 0,
     borderStyle: 'none',
     outline: 'none',
     backgroundColor: 'transparent',
-    color: 'var(--vscode-input-foreground, var(--vscode-foreground, #e4e4e7))',
+    color: 'transparent',
+    caretColor: 'var(--vscode-input-foreground, var(--vscode-foreground, #e4e4e7))',
     fontFamily: 'var(--vscode-font-family, system-ui, sans-serif)',
     fontSize: 'var(--chat-font-size, 14px)',
     lineHeight: 1.5,
+    letterSpacing: 'normal',
+    wordSpacing: 'normal',
     minHeight: '40px',
     maxHeight: '180px',
     padding: 0,
+    margin: 0,
     boxSizing: 'border-box',
+    overflowY: 'auto',
+    whiteSpace: 'pre-wrap',
+    overflowWrap: 'break-word',
+    wordWrap: 'break-word',
   },
   footer: {
     display: 'flex',
@@ -789,6 +849,81 @@ function hasMentionToken(text: string, file: string): boolean {
   return false;
 }
 
+type HighlightTokenKind = 'text' | 'skill' | 'command' | 'mention' | 'image';
+
+interface HighlightSegment {
+  text: string;
+  kind: HighlightTokenKind;
+}
+
+function tokenizeComposerText(
+  text: string,
+  options: {
+    skillNames: ReadonlySet<string>;
+    commandNames: ReadonlySet<string>;
+    mentions: ReadonlySet<string>;
+    imageTokens: ReadonlySet<string>;
+  }
+): HighlightSegment[] {
+  if (!text) {
+    return [];
+  }
+  const segments: HighlightSegment[] = [];
+  const tokenPattern = /([^\s,;:!?)"'\]}>，。；：！？]+)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  const pushSegment = (segmentText: string, kind: HighlightTokenKind) => {
+    if (!segmentText) {
+      return;
+    }
+    const prev = segments[segments.length - 1];
+    if (prev && prev.kind === kind) {
+      prev.text += segmentText;
+    } else {
+      segments.push({ text: segmentText, kind });
+    }
+  };
+
+  while ((match = tokenPattern.exec(text)) !== null) {
+    const word = match[1];
+    const start = match.index;
+    if (start > lastIndex) {
+      pushSegment(text.slice(lastIndex, start), 'text');
+    }
+
+    let kind: HighlightTokenKind = 'text';
+    if (word.startsWith('/skill:') && word.length > '/skill:'.length) {
+      kind = 'skill';
+    } else if (word.startsWith('/') && word.length > 1 && !/[/\\]/.test(word.slice(1))) {
+      const name = word.slice(1).toLowerCase();
+      if (options.skillNames.has(name)) {
+        kind = 'skill';
+      } else if (
+        options.commandNames.has(name) &&
+        text.slice(0, start).trim().length === 0
+      ) {
+        kind = 'command';
+      }
+    } else if (word.startsWith('@') && options.mentions.has(word.slice(1))) {
+      kind = 'mention';
+    } else if (options.imageTokens.has(word)) {
+      kind = 'image';
+    }
+
+    pushSegment(word, kind);
+    lastIndex = start + word.length;
+  }
+
+  if (lastIndex < text.length) {
+    pushSegment(text.slice(lastIndex), 'text');
+  }
+  if (text.endsWith('\n')) {
+    pushSegment('\u200b', 'text');
+  }
+  return segments;
+}
+
 const URI_DRAG_TYPES = [
   'files',
   'text/uri-list',
@@ -976,6 +1111,7 @@ export function Composer(props: {
   const [focused, setFocused] = createSignal(false);
 
   let textareaRef: HTMLTextAreaElement | undefined;
+  let backdropRef: HTMLDivElement | undefined;
   let pickerGroupRef: HTMLDivElement | undefined;
   let searchInputRef: HTMLInputElement | undefined;
   let slashPopupRef: HTMLDivElement | undefined;
@@ -1133,12 +1269,43 @@ export function Composer(props: {
     });
   });
 
+  const syncBackdropMetrics = () => {
+    if (!textareaRef || !backdropRef) {
+      return;
+    }
+    const scrollbarWidth = Math.max(0, textareaRef.offsetWidth - textareaRef.clientWidth);
+    backdropRef.style.paddingRight = `${scrollbarWidth}px`;
+    backdropRef.scrollTop = textareaRef.scrollTop;
+  };
+
   const resize = () => {
     if (!textareaRef) {
       return;
     }
     textareaRef.style.height = 'auto';
     textareaRef.style.height = `${Math.min(textareaRef.scrollHeight, 180)}px`;
+    syncBackdropMetrics();
+  };
+
+  const highlightedSegments = () => {
+    const skillNames = new Set<string>();
+    const commandNames = new Set<string>(
+      BUILTIN_SLASH_COMMANDS.map((item) => item.name.toLowerCase())
+    );
+    for (const item of props.slashItems) {
+      const clean = item.name.replace(/^\/+/, '').replace(/^skill:/i, '').toLowerCase();
+      if (item.kind === 'skill') {
+        skillNames.add(clean);
+      } else {
+        commandNames.add(clean);
+      }
+    }
+    return tokenizeComposerText(text(), {
+      skillNames,
+      commandNames,
+      mentions: new Set(mentions()),
+      imageTokens: new Set(images().map((img) => img.token)),
+    });
   };
 
   const updateTriggers = () => {
@@ -1725,43 +1892,67 @@ export function Composer(props: {
             </div>
           </Show>
 
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            value={text()}
-            placeholder="Ask anything... / commands & skills, @ files, paste images"
-            {...stylex.props(styles.textarea)}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
-            onPaste={(e) => {
-              const items = Array.from(e.clipboardData?.items ?? []);
-              const imageFiles: File[] = [];
-              for (const item of items) {
-                if (item.kind === 'file' && item.type.startsWith('image/')) {
-                  const file = item.getAsFile();
-                  if (file) {
-                    imageFiles.push(file);
+          <div {...stylex.props(styles.editorWrap)}>
+            <Show when={text().length > 0}>
+              <div ref={backdropRef} aria-hidden="true" {...stylex.props(styles.backdrop)}>
+                <For each={highlightedSegments()}>
+                  {(seg) =>
+                    seg.kind === 'text' ? (
+                      seg.text
+                    ) : (
+                      <span
+                        {...stylex.props(
+                          seg.kind === 'skill' && styles.tokenSkill,
+                          seg.kind === 'command' && styles.tokenCommand,
+                          seg.kind === 'mention' && styles.tokenMention,
+                          seg.kind === 'image' && styles.tokenImage
+                        )}
+                      >
+                        {seg.text}
+                      </span>
+                    )
+                  }
+                </For>
+              </div>
+            </Show>
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={text()}
+              placeholder="Ask anything... / commands & skills, @ files, paste images"
+              {...stylex.props(styles.textarea)}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              onScroll={() => syncBackdropMetrics()}
+              onPaste={(e) => {
+                const items = Array.from(e.clipboardData?.items ?? []);
+                const imageFiles: File[] = [];
+                for (const item of items) {
+                  if (item.kind === 'file' && item.type.startsWith('image/')) {
+                    const file = item.getAsFile();
+                    if (file) {
+                      imageFiles.push(file);
+                    }
                   }
                 }
-              }
-              if (imageFiles.length === 0) {
-                const fallbackFiles = Array.from(e.clipboardData?.files ?? []).filter((f) =>
-                  f.type.startsWith('image/')
-                );
-                imageFiles.push(...fallbackFiles);
-              }
-              if (imageFiles.length > 0) {
-                e.preventDefault();
-                void attachImageFiles(imageFiles);
-              }
-            }}
-            onInput={(e) => {
-              setText(e.currentTarget.value);
-              resize();
-              updateTriggers();
-            }}
-            onClick={() => updateTriggers()}
-            onKeyDown={(e) => {
+                if (imageFiles.length === 0) {
+                  const fallbackFiles = Array.from(e.clipboardData?.files ?? []).filter((f) =>
+                    f.type.startsWith('image/')
+                  );
+                  imageFiles.push(...fallbackFiles);
+                }
+                if (imageFiles.length > 0) {
+                  e.preventDefault();
+                  void attachImageFiles(imageFiles);
+                }
+              }}
+              onInput={(e) => {
+                setText(e.currentTarget.value);
+                resize();
+                updateTriggers();
+              }}
+              onClick={() => updateTriggers()}
+              onKeyDown={(e) => {
               if (showSlashPopup()) {
                 const items = matchedSlashItems();
                 if (e.key === 'ArrowDown') {
@@ -1824,7 +2015,8 @@ export function Composer(props: {
                 }
               }
             }}
-          />
+            />
+          </div>
 
           <div {...stylex.props(styles.footer)}>
             <div ref={pickerGroupRef} {...stylex.props(styles.footerLeft)}>
