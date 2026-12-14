@@ -96,36 +96,41 @@ function flushNextQueuedForSession(sessionId: string): void {
 function hydrateSessions(
   draft: ChatRootState,
   sessions: PersistedSession[],
-  activeId?: string | null
+  activeId?: string | null,
+  preserveExistingTurns = false
 ): void {
   const prevSessions = draft.sessions;
   const nextSessions: Record<string, ChatSessionState> = {};
   const order: string[] = [];
   for (const s of sessions) {
     const prevTurns = prevSessions[s.id]?.turns ?? [];
+    const turns =
+      preserveExistingTurns && s.turns.length === 0 && prevTurns.length > 0
+        ? prevTurns
+        : s.turns.map((t, idx) => {
+            const prev = prevTurns[idx];
+            const hydratedImages =
+              t.images && t.images.length > 0
+                ? t.images.map((img) => ({ ...img, id: `${t.id}:${img.token}` }))
+                : prev && prev.role === 'user' && prev.text === t.text
+                  ? prev.images
+                  : undefined;
+            const hydratedSkillRefs =
+              t.skillRefs && t.skillRefs.length > 0
+                ? t.skillRefs
+                : prev && prev.role === 'user' && prev.text === t.text
+                  ? prev.skillRefs
+                  : undefined;
+            return {
+              ...t,
+              images: hydratedImages,
+              ...(hydratedSkillRefs ? { skillRefs: hydratedSkillRefs } : {}),
+            };
+          });
     nextSessions[s.id] = {
       id: s.id,
       title: s.title,
-      turns: s.turns.map((t, idx) => {
-        const prev = prevTurns[idx];
-        const hydratedImages =
-          t.images && t.images.length > 0
-            ? t.images.map((img) => ({ ...img, id: `${t.id}:${img.token}` }))
-            : prev && prev.role === 'user' && prev.text === t.text
-              ? prev.images
-              : undefined;
-        const hydratedSkillRefs =
-          t.skillRefs && t.skillRefs.length > 0
-            ? t.skillRefs
-            : prev && prev.role === 'user' && prev.text === t.text
-              ? prev.skillRefs
-              : undefined;
-        return {
-          ...t,
-          images: hydratedImages,
-          ...(hydratedSkillRefs ? { skillRefs: hydratedSkillRefs } : {}),
-        };
-      }),
+      turns,
       createdAt: s.createdAt,
       updatedAt: s.updatedAt,
     };
@@ -213,7 +218,7 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
           break;
         }
         case 'host/sessionsUpdated': {
-          hydrateSessions(draft, message.payload.sessions, message.payload.activeSessionId);
+          hydrateSessions(draft, message.payload.sessions, message.payload.activeSessionId, true);
           break;
         }
         case 'host/activeSessionChanged': {

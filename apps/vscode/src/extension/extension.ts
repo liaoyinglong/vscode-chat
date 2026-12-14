@@ -335,6 +335,8 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   };
 
+  let hasConnectedDaemon = false;
+
   const daemon = new DaemonClient({
     cliEntryPath: resolveDaemonCliPath(context.extensionPath),
     log: (msg) => output.appendLine(`[daemon] ${msg}`),
@@ -349,8 +351,10 @@ export function activate(context: vscode.ExtensionContext): void {
           });
         }
       } else {
-        void initializeAgentFromDaemon('agy');
-        void initializeAgentFromDaemon('pi');
+        const isReconnect = hasConnectedDaemon;
+        hasConnectedDaemon = true;
+        void restoreAgentFromDaemon('agy', isReconnect);
+        void restoreAgentFromDaemon('pi', isReconnect);
       }
     },
     onEvent: ({ workspaceKey: eventWorkspaceKey, agentId, event }) => {
@@ -528,9 +532,13 @@ export function activate(context: vscode.ExtensionContext): void {
       const mirror = mirrors[agentId];
       mirror.connectionState = res.connectionState;
       mirror.connectionError = res.connectionError;
-      mirror.sessions = res.sessions;
       mirror.sessionConfig = res.sessionConfig;
       mirror.slashItems = res.slashCommands;
+
+      const shouldUpdateSessions = res.sessions.length > 0 || mirror.sessions.length === 0;
+      if (shouldUpdateSessions) {
+        mirror.sessions = res.sessions;
+      }
 
       broadcastAll({
         type: 'host/settingsUpdated',
@@ -540,10 +548,12 @@ export function activate(context: vscode.ExtensionContext): void {
         type: 'acp/connectionState',
         payload: { agentId, state: mirror.connectionState, error: mirror.connectionError },
       });
-      broadcastToAgent(agentId, {
-        type: 'host/sessionsUpdated',
-        payload: { sessions: mirror.sessions },
-      });
+      if (shouldUpdateSessions) {
+        broadcastToAgent(agentId, {
+          type: 'host/sessionsUpdated',
+          payload: { sessions: mirror.sessions },
+        });
+      }
       broadcastToAgent(agentId, {
         type: 'host/slashItemsUpdated',
         payload: { agentId, items: mirror.slashItems },
@@ -556,6 +566,87 @@ export function activate(context: vscode.ExtensionContext): void {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       output.appendLine(`[init:${agentId}] ${msg}`);
+    }
+  };
+
+  const reloadSessionSilently = async (agentId: AgentId, sessionId: string): Promise<void> => {
+    try {
+      const loaded = await daemon.request('sessions/load', {
+        cwd: workspaceCwd,
+        agentId,
+        sessionId,
+      });
+      const mirror = mirrors[agentId];
+      if (loaded.session) {
+        const idx = mirror.sessions.findIndex((s) => s.id === sessionId);
+        if (idx >= 0) {
+          mirror.sessions[idx] = loaded.session;
+        } else {
+          mirror.sessions = [loaded.session, ...mirror.sessions];
+        }
+        broadcastToAgent(agentId, {
+          type: 'host/sessionsUpdated',
+          payload: { sessions: mirror.sessions },
+        });
+      }
+      if (loaded.sessionConfig) {
+        mirror.sessionConfig = loaded.sessionConfig;
+        mirror.sessionConfigById.set(sessionId, loaded.sessionConfig);
+        broadcastToAgent(agentId, {
+          type: 'acp/sessionConfig',
+          payload: { agentId, sessionId, config: loaded.sessionConfig },
+        });
+      }
+      if (loaded.usage) {
+        mirror.usageById.set(sessionId, loaded.usage);
+        broadcastToAgent(agentId, {
+          type: 'acp/usageUpdate',
+          payload: { agentId, sessionId, usage: loaded.usage },
+        });
+      }
+      if (loaded.keepaliveStatus) {
+        mirror.keepaliveById.set(sessionId, loaded.keepaliveStatus);
+        for (const [send, view] of webviewStates.entries()) {
+          if (view.agentId === agentId && view.activeSessionId === sessionId) {
+            send({
+              type: 'host/keepaliveStatus',
+              payload: { status: loaded.keepaliveStatus },
+            });
+          }
+        }
+      }
+      mirror.slashItems = loaded.slashCommands;
+      broadcastToAgent(agentId, {
+        type: 'host/slashItemsUpdated',
+        payload: { agentId, items: mirror.slashItems },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      output.appendLine(`[reconnect:${agentId}:load:${sessionId}] ${msg}`);
+    }
+  };
+
+  const restoreAgentFromDaemon = async (agentId: AgentId, isReconnect: boolean): Promise<void> => {
+    await initializeAgentFromDaemon(agentId);
+    if (!isReconnect) {
+      return;
+    }
+    const openSessionIds = new Set<string>();
+    for (const view of webviewStates.values()) {
+      if (
+        view.agentId === agentId &&
+        view.activeSessionId &&
+        !view.activeSessionId.startsWith('pending-')
+      ) {
+        openSessionIds.add(view.activeSessionId);
+      }
+    }
+    if (openSessionIds.size === 0 && mirrors[agentId].sessions.length === 0) {
+      return;
+    }
+    await syncSessionsFromDaemon(agentId);
+    for (const sessionId of openSessionIds) {
+      await reloadSessionSilently(agentId, sessionId);
     }
   };
 

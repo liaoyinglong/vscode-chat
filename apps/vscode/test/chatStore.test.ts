@@ -167,4 +167,36 @@ describe('chatStore', () => {
     const asst = getActiveSession()!.turns[1];
     expect(asst.error).toBe('network down');
   });
+
+  it('preserves rendered turns when host/sessionsUpdated sends empty summary turns', () => {
+    sendUserPrompt('Keep me visible');
+    handleExtensionMessage({
+      type: 'acp/agentMessageChunk',
+      payload: { sessionId: 's-1', text: 'Reply kept' },
+    });
+    handleExtensionMessage({
+      type: 'acp/turnFinished',
+      payload: { sessionId: 's-1', stopReason: 'end_turn' },
+    });
+
+    handleExtensionMessage({
+      type: 'host/sessionsUpdated',
+      payload: {
+        sessions: [
+          {
+            id: 's-1',
+            title: 'Session 1',
+            turns: [],
+            createdAt: 1,
+            updatedAt: 10,
+          },
+        ],
+      },
+    });
+
+    const session = getActiveSession()!;
+    expect(session.turns).toHaveLength(2);
+    expect(session.turns[0].text).toBe('Keep me visible');
+    expect(session.turns[1].text).toBe('Reply kept');
+  });
 });
