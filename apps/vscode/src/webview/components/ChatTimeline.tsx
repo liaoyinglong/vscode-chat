@@ -154,9 +154,10 @@ const styles = stylex.create({
     gap: '6px',
   },
   userSkillRefsWrap: {
+    maxWidth: '86%',
     display: 'flex',
     flexDirection: 'column',
-    alignItems: 'flex-start',
+    alignItems: 'flex-end',
     gap: '4px',
   },
   userSkillRefsToggle: {
@@ -187,10 +188,10 @@ const styles = stylex.create({
     transform: 'rotate(-90deg)',
   },
   userSkillRefsList: {
-    width: '100%',
+    maxWidth: '100%',
     display: 'flex',
     flexDirection: 'column',
-    gap: '3px',
+    gap: '4px',
     padding: '5px 8px',
     borderRadius: '6px',
     borderWidth: '1px',
@@ -964,7 +965,9 @@ function SkillRefsChip(props: { refs: PersistedTurnSkillRef[] }) {
           <For each={props.refs}>
             {(ref) => (
               <div {...stylex.props(styles.userSkillRefRow)}>
-                <span {...stylex.props(styles.userSkillRefName)}>{ref.name}</span>
+                <Show when={props.refs.length > 1}>
+                  <span {...stylex.props(styles.userSkillRefName)}>{ref.name}</span>
+                </Show>
                 <span {...stylex.props(styles.userSkillRefPath)} title={ref.filePath}>
                   {ref.filePath}
                 </span>
@@ -1456,10 +1459,10 @@ export function ChatTimeline(props: {
                                   </For>
                                 </div>
                               </Show>
-                              <Show when={skillRefs().length > 0}>
-                                <SkillRefsChip refs={skillRefs()} />
-                              </Show>
                             </div>
+                            <Show when={skillRefs().length > 0}>
+                              <SkillRefsChip refs={skillRefs()} />
+                            </Show>
                             <TurnMetaBar
                               createdAt={turn.createdAt}
                               copyText={displayText()}
