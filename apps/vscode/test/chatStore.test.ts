@@ -199,4 +199,83 @@ describe('chatStore', () => {
     expect(session.turns[0].text).toBe('Keep me visible');
     expect(session.turns[1].text).toBe('Reply kept');
   });
+
+  it('updates an earlier assistant turn tool call in place instead of duplicating it into the next turn', () => {
+    sendUserPrompt('Ask me');
+    handleExtensionMessage({
+      type: 'acp/toolCall',
+      payload: {
+        sessionId: 's-1',
+        toolCallId: 'tc-ask',
+        title: 'Run ask_question',
+        status: 'in_progress',
+      },
+    });
+    // User answers while the tool call is still in_progress.
+    sendUserPrompt('Option 1');
+    handleExtensionMessage({
+      type: 'acp/toolCall',
+      payload: {
+        sessionId: 's-1',
+        toolCallId: 'tc-ask',
+        title: 'Run ask_question',
+        status: 'completed',
+        rawOutput: 'A1: Option 1',
+      },
+    });
+
+    const turns = getActiveSession()?.turns ?? [];
+    const firstAssistant = turns[1];
+    const laterTurns = turns.slice(2);
+    expect(firstAssistant?.toolCalls).toHaveLength(1);
+    expect(firstAssistant?.toolCalls?.[0].status).toBe('completed');
+    expect(firstAssistant?.toolCalls?.[0].rawOutput).toBe('A1: Option 1');
+    expect(
+      laterTurns.some((t) => t.toolCalls?.some((c) => c.toolCallId === 'tc-ask'))
+    ).toBe(false);
+  });
+
+  it('merges a completed ask_question with a new toolCallId into the earlier open matching ask_question', () => {
+    const rawInput = { questions: [{ question: 'Ready?', options: ['Yes', 'No'] }] };
+    sendUserPrompt('Ask me');
+    handleExtensionMessage({
+      type: 'acp/toolCall',
+      payload: {
+        sessionId: 's-1',
+        toolCallId: 'tc-ask-1',
+        title: 'Run ask_question',
+        status: 'in_progress',
+        rawInput,
+      },
+    });
+    sendUserPrompt('Yes');
+    handleExtensionMessage({
+      type: 'acp/toolCall',
+      payload: {
+        sessionId: 's-1',
+        toolCallId: 'tc-ask-2',
+        title: 'Run ask_question',
+        status: 'in_progress',
+        rawInput,
+      },
+    });
+    handleExtensionMessage({
+      type: 'acp/toolCall',
+      payload: {
+        sessionId: 's-1',
+        toolCallId: 'tc-ask-2',
+        title: 'Run ask_question',
+        status: 'completed',
+        rawOutput: 'A1: Yes',
+      },
+    });
+
+    const turns = getActiveSession()?.turns ?? [];
+    expect(turns[1]?.toolCalls).toHaveLength(1);
+    expect(turns[1]?.toolCalls?.[0].status).toBe('completed');
+    expect(turns[1]?.toolCalls?.[0].rawOutput).toBe('A1: Yes');
+    expect(
+      turns.slice(2).some((t) => (t.toolCalls?.length ?? 0) > 0)
+    ).toBe(false);
+  });
 });

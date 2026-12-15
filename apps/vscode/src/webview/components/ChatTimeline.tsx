@@ -11,6 +11,7 @@ import {
 import type { ChatTurn } from '../types';
 import {
   parseStructuredToolData,
+  stripDuplicateQuestionMarkdown,
   type StructuredQuestionsData,
 } from '../utils/toolCallFormat';
 import { AskQuestionCard } from './AskQuestionCard';
@@ -1035,18 +1036,34 @@ function AssistantTurnView(props: {
   const [thoughtOpen, setThoughtOpen] = createSignal(props.thoughtDefaultState === 'expanded');
   const [nowMs, setNowMs] = createSignal(Date.now());
 
-  const latestQuestionData = createMemo<StructuredQuestionsData | null>(() => {
-    const calls = props.turn.toolCalls;
-    if (!calls || calls.length === 0) {
+  const latestQuestionCall = createMemo<{ data: StructuredQuestionsData; locked: boolean } | null>(
+    () => {
+      const calls = props.turn.toolCalls;
+      if (!calls || calls.length === 0) {
+        return null;
+      }
+      for (let i = calls.length - 1; i >= 0; i -= 1) {
+        const call = calls[i];
+        const parsed = parseStructuredToolData(call);
+        if (parsed?.kind === 'questions') {
+          const locked =
+            Boolean(props.hasLaterTurn) ||
+            call.status === 'completed' ||
+            call.status === 'failed' ||
+            Boolean(parsed.output);
+          return { data: parsed, locked };
+        }
+      }
       return null;
     }
-    for (let i = calls.length - 1; i >= 0; i -= 1) {
-      const parsed = parseStructuredToolData(calls[i]);
-      if (parsed?.kind === 'questions') {
-        return parsed;
-      }
+  );
+
+  const visibleTurnText = createMemo(() => {
+    const q = latestQuestionCall();
+    if (!q || !props.turn.text) {
+      return props.turn.text;
     }
-    return null;
+    return stripDuplicateQuestionMarkdown(props.turn.text, q.data.questions);
   });
 
   createEffect(() => {
@@ -1122,19 +1139,19 @@ function AssistantTurnView(props: {
         />
       </Show>
 
-      <Show when={props.turn.text.length > 0}>
+      <Show when={visibleTurnText().length > 0}>
         <MarkdownRenderer
-          text={props.turn.text}
+          text={visibleTurnText()}
           slashItems={props.slashItems}
           onInsertSlash={props.onInsertSlash}
         />
       </Show>
 
-      <Show when={latestQuestionData()}>
+      <Show when={latestQuestionCall()}>
         {(q) => (
           <AskQuestionCard
-            data={q()}
-            answered={props.hasLaterTurn}
+            data={q().data}
+            answered={q().locked}
             onSubmit={props.onAnswerQuestion}
           />
         )}

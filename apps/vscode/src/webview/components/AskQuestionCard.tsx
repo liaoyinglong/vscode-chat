@@ -182,6 +182,36 @@ const styles = stylex.create({
     whiteSpace: 'pre-wrap',
     wordBreak: 'break-word',
   },
+  otherRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    width: '100%',
+    padding: '6px 10px',
+    borderRadius: '8px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 14%, transparent)',
+    boxSizing: 'border-box',
+    transition: 'border-color 120ms ease, background-color 120ms ease',
+  },
+  otherRowActive: {
+    borderColor: 'var(--vscode-textLink-foreground, #3b82f6)',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-textLink-foreground, #3b82f6) 10%, transparent)',
+  },
+  otherInput: {
+    flex: 1,
+    minWidth: 0,
+    borderWidth: 0,
+    borderStyle: 'none',
+    backgroundColor: 'transparent',
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    fontSize: '12.5px',
+    lineHeight: 1.4,
+    fontFamily: 'inherit',
+    outline: 'none',
+    padding: 0,
+  },
 });
 
 const RECOMMENDED_PREFIX = /^\(Recommended\)\s*/i;
@@ -201,12 +231,23 @@ export function AskQuestionCard(props: {
   const [selections, setSelections] = createSignal<string[][]>(
     props.data.questions.map(() => [])
   );
+  const [otherTexts, setOtherTexts] = createSignal<string[]>(
+    props.data.questions.map(() => '')
+  );
   const [submitted, setSubmitted] = createSignal(false);
 
   const isLocked = () => Boolean(props.answered || submitted());
 
+  const effectiveSelections = createMemo<string[][]>(() =>
+    props.data.questions.map((_, qIdx) => {
+      const preset = selections()[qIdx] ?? [];
+      const custom = (otherTexts()[qIdx] ?? '').trim();
+      return custom ? [...preset, custom] : preset;
+    })
+  );
+
   const answeredCount = createMemo(() =>
-    selections().filter((group) => group.length > 0).length
+    effectiveSelections().filter((group) => group.length > 0).length
   );
 
   const canSubmit = () => !isLocked() && answeredCount() > 0 && Boolean(props.onSubmit);
@@ -214,6 +255,16 @@ export function AskQuestionCard(props: {
   const toggleOption = (qIdx: number, question: ParsedQuestionItem, option: string) => {
     if (isLocked()) {
       return;
+    }
+    if (!question.isMultiSelect) {
+      setOtherTexts((prev) => {
+        const next = prev.slice();
+        while (next.length <= qIdx) {
+          next.push('');
+        }
+        next[qIdx] = '';
+        return next;
+      });
     }
     setSelections((prev) => {
       const next = prev.map((arr) => arr.slice());
@@ -232,11 +283,35 @@ export function AskQuestionCard(props: {
     });
   };
 
+  const updateOtherText = (qIdx: number, question: ParsedQuestionItem, value: string) => {
+    if (isLocked()) {
+      return;
+    }
+    setOtherTexts((prev) => {
+      const next = prev.slice();
+      while (next.length <= qIdx) {
+        next.push('');
+      }
+      next[qIdx] = value;
+      return next;
+    });
+    if (!question.isMultiSelect && value.trim().length > 0) {
+      setSelections((prev) => {
+        const next = prev.map((arr) => arr.slice());
+        while (next.length <= qIdx) {
+          next.push([]);
+        }
+        next[qIdx] = [];
+        return next;
+      });
+    }
+  };
+
   const handleSubmit = () => {
     if (!canSubmit()) {
       return;
     }
-    const replyText = formatQuestionAnswers(props.data.questions, selections());
+    const replyText = formatQuestionAnswers(props.data.questions, effectiveSelections());
     if (!replyText.trim()) {
       return;
     }
@@ -308,6 +383,38 @@ export function AskQuestionCard(props: {
                   );
                 }}
               </For>
+              <Show when={!isLocked() || (otherTexts()[qIdx()] ?? '').trim().length > 0}>
+                <div
+                  {...stylex.props(
+                    styles.otherRow,
+                    (otherTexts()[qIdx()] ?? '').trim().length > 0 && styles.otherRowActive
+                  )}
+                >
+                  <span
+                    {...stylex.props(
+                      styles.optionIndex,
+                      (otherTexts()[qIdx()] ?? '').trim().length > 0 &&
+                        styles.optionIndexSelected
+                    )}
+                  >
+                    Other
+                  </span>
+                  <input
+                    type="text"
+                    disabled={isLocked()}
+                    placeholder="Type a custom answer..."
+                    value={otherTexts()[qIdx()] ?? ''}
+                    {...stylex.props(styles.otherInput)}
+                    onInput={(e) => updateOtherText(qIdx(), q, e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.isComposing && canSubmit()) {
+                        e.preventDefault();
+                        handleSubmit();
+                      }
+                    }}
+                  />
+                </div>
+              </Show>
             </div>
           </div>
         )}

@@ -29,6 +29,30 @@ const MAX_SESSIONS = 50;
  * Optional lightweight summary hydration avoids an empty history drawer on reload
  * without persisting full conversation turns in VSCode workspaceState.
  */
+function getAskQuestionSignature(rawInput: unknown): string | null {
+  if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+    return null;
+  }
+  const questions = (rawInput as Record<string, unknown>).questions;
+  if (!Array.isArray(questions) || questions.length === 0) {
+    return null;
+  }
+  const normalized = questions.map((q) => {
+    const rec = q && typeof q === 'object' ? (q as Record<string, unknown>) : {};
+    return {
+      q: typeof rec.question === 'string' ? rec.question.trim() : '',
+      o: Array.isArray(rec.options)
+        ? rec.options.map((opt) => (typeof opt === 'string' ? opt.trim() : ''))
+        : [],
+    };
+  });
+  return JSON.stringify(normalized);
+}
+
+function isOpenToolCallStatus(status?: string): boolean {
+  return !status || status === 'pending' || status === 'in_progress';
+}
+
 export class SessionStore {
   private sessions: PersistedSession[] = [];
   private activeSessionId: string | null = null;
@@ -243,10 +267,45 @@ export class SessionStore {
   }
 
   public upsertToolCall(sessionId: string, toolCall: AcpToolCallPayload): void {
-    const turn = this.getOrCreateStreamingTurn(sessionId);
-    turn.toolCalls ??= [];
-    const existing = turn.toolCalls.find((t) => t.toolCallId === toolCall.toolCallId);
+    const session = this.sessions.find((s) => s.id === sessionId);
+    let existing: AcpToolCallPayload | undefined;
+    if (session) {
+      for (let i = session.turns.length - 1; i >= 0; i -= 1) {
+        const candidateTurn = session.turns[i];
+        if (candidateTurn.role !== 'assistant' || !candidateTurn.toolCalls) {
+          continue;
+        }
+        const found = candidateTurn.toolCalls.find(
+          (t) => t.toolCallId === toolCall.toolCallId
+        );
+        if (found) {
+          existing = found;
+          break;
+        }
+      }
+      if (!existing) {
+        const incomingSig = getAskQuestionSignature(toolCall.rawInput);
+        if (incomingSig) {
+          for (let i = session.turns.length - 1; i >= 0; i -= 1) {
+            const candidateTurn = session.turns[i];
+            if (candidateTurn.role !== 'assistant' || !candidateTurn.toolCalls) {
+              continue;
+            }
+            const found = candidateTurn.toolCalls.find(
+              (t) =>
+                isOpenToolCallStatus(t.status) &&
+                getAskQuestionSignature(t.rawInput) === incomingSig
+            );
+            if (found) {
+              existing = found;
+              break;
+            }
+          }
+        }
+      }
+    }
     if (existing) {
+      existing.toolCallId = toolCall.toolCallId || existing.toolCallId;
       existing.title = toolCall.title || existing.title;
       existing.kind = toolCall.kind ?? existing.kind;
       existing.status = toolCall.status ?? existing.status;
@@ -254,9 +313,12 @@ export class SessionStore {
       existing.rawOutput = toolCall.rawOutput ?? existing.rawOutput;
       existing.locations = toolCall.locations ?? existing.locations;
       existing.diff = toolCall.diff ?? existing.diff;
-    } else {
-      turn.toolCalls.push({ ...toolCall });
+      this.touchSession(sessionId);
+      return;
     }
+    const turn = this.getOrCreateStreamingTurn(sessionId);
+    turn.toolCalls ??= [];
+    turn.toolCalls.push({ ...toolCall });
     this.touchSession(sessionId);
   }
 

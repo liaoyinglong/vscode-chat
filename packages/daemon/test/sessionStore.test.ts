@@ -91,6 +91,67 @@ describe('SessionStore', () => {
     expect(store.getSessions().some((s) => s.id === 'remote-1')).toBe(false);
   });
 
+  it('updates an existing toolCallId on an earlier assistant turn instead of duplicating it', () => {
+    const store = new SessionStore();
+    store.appendUserTurn('s1', 'Ask me');
+    store.upsertToolCall('s1', {
+      sessionId: 's1',
+      toolCallId: 'tc-ask',
+      title: 'Run ask_question',
+      status: 'in_progress',
+    });
+    store.appendUserTurn('s1', 'Option 1');
+    store.upsertToolCall('s1', {
+      sessionId: 's1',
+      toolCallId: 'tc-ask',
+      title: 'Run ask_question',
+      status: 'completed',
+      rawOutput: 'A1: Option 1',
+    });
+
+    const turns = store.getSessions()[0].turns;
+    expect(turns[1].toolCalls).toHaveLength(1);
+    expect(turns[1].toolCalls?.[0].status).toBe('completed');
+    expect(turns[1].toolCalls?.[0].rawOutput).toBe('A1: Option 1');
+    expect(
+      turns.slice(2).some((t) => t.toolCalls?.some((c) => c.toolCallId === 'tc-ask'))
+    ).toBe(false);
+  });
+
+  it('merges a completed ask_question with a new toolCallId into the earlier open matching ask_question', () => {
+    const store = new SessionStore();
+    const rawInput = { questions: [{ question: 'Ready?', options: ['Yes', 'No'] }] };
+    store.appendUserTurn('s1', 'Ask me');
+    store.upsertToolCall('s1', {
+      sessionId: 's1',
+      toolCallId: 'tc-ask-1',
+      title: 'Run ask_question',
+      status: 'in_progress',
+      rawInput,
+    });
+    store.appendUserTurn('s1', 'Yes');
+    store.upsertToolCall('s1', {
+      sessionId: 's1',
+      toolCallId: 'tc-ask-2',
+      title: 'Run ask_question',
+      status: 'in_progress',
+      rawInput,
+    });
+    store.upsertToolCall('s1', {
+      sessionId: 's1',
+      toolCallId: 'tc-ask-2',
+      title: 'Run ask_question',
+      status: 'completed',
+      rawOutput: 'A1: Yes',
+    });
+
+    const turns = store.getSessions()[0].turns;
+    expect(turns[1].toolCalls).toHaveLength(1);
+    expect(turns[1].toolCalls?.[0].status).toBe('completed');
+    expect(turns[1].toolCalls?.[0].rawOutput).toBe('A1: Yes');
+    expect(turns.slice(2).some((t) => (t.toolCalls?.length ?? 0) > 0)).toBe(false);
+  });
+
   it('stores skillRefs on appended user turns when provided', () => {
     const store = new SessionStore();
     const skillRefs = [{ name: 'skill:upskill', filePath: '/skills/upskill/SKILL.md' }];

@@ -7,6 +7,7 @@ import {
   parseStructuredAgyFastData,
   parseStructuredToolData,
   resolveToolFilePath,
+  stripDuplicateQuestionMarkdown,
 } from '../src/webview/utils/toolCallFormat.ts';
 
 describe('extractRawOutputText', () => {
@@ -176,5 +177,23 @@ describe('parseStructuredToolData (ask_question)', () => {
       '1. 定位是什么？: A\n2. 技术栈？: SolidJS, Vue'
     );
     expect(formatQuestionAnswers(questions, [[], ['SolidJS']])).toBe('2. 技术栈？: SolidJS');
+  });
+
+  it('strips duplicated markdown question and option lines while preserving surrounding text', () => {
+    const questions = [
+      {
+        question: '这次回答后，下一轮还会有重复的 Question 卡片吗？',
+        options: ['(Recommended) 正常，提交这个 fix commit', '还是有重复或异常'],
+      },
+    ];
+    const onlyDuplicate = [
+      '这次回答后，下一轮还会有重复的 Question 卡片吗？',
+      '• [1] (Recommended) 正常，提交这个 fix commit',
+      '• [2] 还是有重复或异常',
+    ].join('\n');
+    expect(stripDuplicateQuestionMarkdown(onlyDuplicate, questions)).toBe('');
+
+    const withContext = `先确认一下：\n\n${onlyDuplicate}\n\n选完我继续。`;
+    expect(stripDuplicateQuestionMarkdown(withContext, questions)).toBe('先确认一下：\n\n选完我继续。');
   });
 });

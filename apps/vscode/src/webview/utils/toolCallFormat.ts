@@ -829,6 +829,50 @@ export function formatQuestionAnswers(
     .join('\n');
 }
 
+function normalizeForMatch(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+export function stripDuplicateQuestionMarkdown(
+  text: string,
+  questions: ParsedQuestionItem[]
+): string {
+  if (!text || questions.length === 0) {
+    return text;
+  }
+  const questionSet = new Set(questions.map((q) => normalizeForMatch(q.question)));
+  const optionSet = new Set(
+    questions.flatMap((q) => q.options.map((opt) => normalizeForMatch(opt)))
+  );
+
+  const lines = text.split('\n');
+  const kept: string[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      kept.push(line);
+      continue;
+    }
+
+    const strippedQuestion = normalizeForMatch(
+      trimmed.replace(/^#{1,6}\s+/, '').replace(/^\*\*(.+)\*\*$/, '$1')
+    );
+    if (questionSet.has(strippedQuestion)) {
+      continue;
+    }
+
+    const bulletMatch = trimmed.match(/^(?:[-*•]\s+)?\[\d+\]\s+(.+)$/);
+    if (bulletMatch && optionSet.has(normalizeForMatch(bulletMatch[1]))) {
+      continue;
+    }
+
+    kept.push(line);
+  }
+
+  return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export function isCurrentWorkspaceCwd(cwd?: string, workspaceName?: string | null): boolean {
   if (!cwd || !workspaceName) {
     return false;

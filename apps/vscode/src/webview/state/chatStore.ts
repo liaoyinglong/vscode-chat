@@ -11,6 +11,7 @@ import type {
   ChatTurn,
   ChatTurnImage,
   QueuedPromptItem,
+  ToolCallItem,
 } from '../types';
 import { postToExtension } from '../vscodeApi';
 
@@ -190,6 +191,67 @@ function getOrCreateStreamingAssistantTurn(session: ChatSessionState): ChatTurn 
   };
   session.turns.push(turn);
   return turn;
+}
+
+function getAskQuestionSignature(rawInput: unknown): string | null {
+  if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
+    return null;
+  }
+  const questions = (rawInput as Record<string, unknown>).questions;
+  if (!Array.isArray(questions) || questions.length === 0) {
+    return null;
+  }
+  const normalized = questions.map((q) => {
+    const rec = q && typeof q === 'object' ? (q as Record<string, unknown>) : {};
+    return {
+      q: typeof rec.question === 'string' ? rec.question.trim() : '',
+      o: Array.isArray(rec.options)
+        ? rec.options.map((opt) => (typeof opt === 'string' ? opt.trim() : ''))
+        : [],
+    };
+  });
+  return JSON.stringify(normalized);
+}
+
+function isOpenToolCallStatus(status?: string): boolean {
+  return !status || status === 'pending' || status === 'in_progress';
+}
+
+function findMatchingToolCall(
+  turns: ChatTurn[],
+  incoming: ToolCallItem
+): ToolCallItem | undefined {
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    const candidateTurn = turns[i];
+    if (candidateTurn.role !== 'assistant' || !candidateTurn.toolCalls) {
+      continue;
+    }
+    const found = candidateTurn.toolCalls.find(
+      (item) => item.toolCallId === incoming.toolCallId
+    );
+    if (found) {
+      return found;
+    }
+  }
+  const incomingSig = getAskQuestionSignature(incoming.rawInput);
+  if (!incomingSig) {
+    return undefined;
+  }
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    const candidateTurn = turns[i];
+    if (candidateTurn.role !== 'assistant' || !candidateTurn.toolCalls) {
+      continue;
+    }
+    const found = candidateTurn.toolCalls.find(
+      (item) =>
+        isOpenToolCallStatus(item.status) &&
+        getAskQuestionSignature(item.rawInput) === incomingSig
+    );
+    if (found) {
+      return found;
+    }
+  }
+  return undefined;
 }
 
 export function handleExtensionMessage(message: ExtensionToWebviewMessage): void {
@@ -377,12 +439,9 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
         }
         case 'acp/toolCall': {
           const session = ensureSessionBucket(draft, message.payload.sessionId);
-          const turn = getOrCreateStreamingAssistantTurn(session);
-          turn.toolCalls ??= [];
-          const existing = turn.toolCalls.find(
-            (item) => item.toolCallId === message.payload.toolCallId
-          );
+          const existing = findMatchingToolCall(session.turns, message.payload);
           if (existing) {
+            existing.toolCallId = message.payload.toolCallId || existing.toolCallId;
             existing.title = message.payload.title || existing.title;
             existing.kind = message.payload.kind ?? existing.kind;
             existing.status = message.payload.status ?? existing.status;
@@ -391,6 +450,8 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
             existing.locations = message.payload.locations ?? existing.locations;
             existing.diff = message.payload.diff ?? existing.diff;
           } else {
+            const turn = getOrCreateStreamingAssistantTurn(session);
+            turn.toolCalls ??= [];
             turn.toolCalls.push({ ...message.payload });
           }
           session.updatedAt = Date.now();
