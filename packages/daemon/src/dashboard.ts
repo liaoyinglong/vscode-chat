@@ -2172,12 +2172,21 @@ export function renderDashboardHtml(): string {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto 64px;
     align-items: center;
-    gap: 12px;
-    height: 32px;
-    padding: 0 8px 0 24px;
+    gap: 2px 12px;
+    padding: 8px 8px 8px 24px;
     border-bottom: 1px solid var(--line);
     font-size: 12px;
     color: var(--muted);
+  }
+
+  .archive-item-metrics {
+    grid-column: 1 / -1;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .archive-item-title {
@@ -3033,12 +3042,34 @@ export function renderDashboardHtml(): string {
 
     document.getElementById('archive-body').innerHTML = sorted.map((item) => {
       const u = item.todayUsage;
-      const tot = u.inputTokens + u.outputTokens + u.cacheReadTokens;
+      const cacheTok = Number(u.cacheReadTokens || 0);
+      const inTok = Number(u.inputTokens || 0);
+      const outTok = Number(u.outputTokens || 0);
+      const tot = cacheTok + inTok + outTok;
+      const promptTok = cacheTok + inTok;
+      const hitPct = promptTok > 0 ? Math.round((cacheTok / promptTok) * 100) : null;
       const shortId = String(item.sessionId || '').slice(0, 8);
+      const metrics = [];
+      if (hitPct !== null) metrics.push(hitPct + '% cached');
+      metrics.push(fmtCompact(cacheTok) + ' cache');
+      metrics.push(fmtCompact(inTok) + ' in');
+      metrics.push(fmtCompact(outTok) + ' out');
+      if (item.createdAt && item.updatedAt && item.updatedAt >= item.createdAt) {
+        const durSec = Math.max(0, Math.floor((item.updatedAt - item.createdAt) / 1000));
+        const d = Math.floor(durSec / 86400);
+        const h = Math.floor((durSec % 86400) / 3600);
+        const m = Math.floor((durSec % 3600) / 60);
+        const dur = d > 0 ? d + 'd ' + h + 'h' : (h > 0 ? h + 'h ' + m + 'm' : (m > 0 ? m + 'm' : durSec + 's'));
+        metrics.push(dur);
+      }
+      if (item.updatedAt) {
+        metrics.push('<span data-ago-ts="' + item.updatedAt + '">' + esc(fmtAgo(item.updatedAt)) + '</span>');
+      }
       return '<div class="archive-item">' +
         '<span class="archive-item-title" title="' + esc(item.title || item.sessionId) + '">' + esc(item.title || ('Session ' + shortId)) + '</span>' +
         '<span class="s-row-meta">' + esc(basename(item.workspaceKey)) + ' · ' + esc(item.agentId) + '</span>' +
         '<span class="num" style="text-align:right;">' + esc(fmtCompact(tot)) + '</span>' +
+        '<div class="archive-item-metrics num">' + metrics.join(' · ') + '</div>' +
       '</div>';
     }).join('');
   };

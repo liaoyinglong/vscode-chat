@@ -609,6 +609,7 @@ export class DaemonServer {
         agentId: row.agentId,
         sessionId: row.sessionId,
         title: ws?.getSessionTitle(row.agentId, row.sessionId) ?? row.title ?? null,
+        createdAt: ws?.getSessionCreatedAt(row.agentId, row.sessionId) ?? null,
         updatedAt: row.updatedAt,
         todayUsage: {
           inputTokens: row.inputTokens,
