@@ -887,7 +887,13 @@ export function ChatsView(props: ChatsViewProps) {
               <Show when={props.workspaces.length === 0}>
                 <option value="">No workspaces yet</option>
               </Show>
-              <For each={props.workspaces}>{(ws) => <option value={ws.cwd}>{ws.name}</option>}</For>
+              <For each={props.workspaces}>
+                {(ws) => (
+                  <option value={ws.cwd} selected={ws.cwd === selectedCwd()}>
+                    {ws.name}
+                  </option>
+                )}
+              </For>
             </select>
             <span {...stylex.props(styles.selectChevron)} aria-hidden="true">
               <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -1008,7 +1014,11 @@ export function ChatsView(props: ChatsViewProps) {
                 onChange={(ev) => void handleModelChange(ev.currentTarget.value)}
               >
                 <For each={opt().options ?? []}>
-                  {(choice) => <option value={choice.value}>{choice.name}</option>}
+                  {(choice) => (
+                    <option value={choice.value} selected={choice.value === (opt().currentValue ?? '')}>
+                      {choice.name}
+                    </option>
+                  )}
                 </For>
               </select>
             )}
