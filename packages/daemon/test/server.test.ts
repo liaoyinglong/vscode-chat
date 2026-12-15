@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import WebSocket from 'ws';
+import { ModelPricingService } from '../src/modelPricingService.js';
 import { DaemonServer } from '../src/server.js';
 import { SessionStore } from '../src/sessionStore.js';
 
@@ -399,6 +400,171 @@ describe('DaemonServer HTTP & WS', () => {
         replyState: 'idle',
         unreadCount: 2,
         needsAttention: true,
+      });
+
+      ws.close();
+      await new Promise<void>((resolve) => ws.once('close', () => resolve()));
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('resolves reported costUsd first, falls back to models.dev estimate, and nulls unmatched models', async () => {
+    const homeDir = makeTempDir();
+    const workspaceDir = makeTempDir();
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          anthropic: {
+            models: {
+              'claude-sonnet-4': {
+                id: 'claude-sonnet-4',
+                name: 'Claude Sonnet 4',
+                cost: { input: 3, output: 15, cache_read: 0.3 },
+              },
+            },
+          },
+        }),
+        { status: 200 }
+      )
+    );
+    const t0 = Date.now();
+    const modelPricing = new ModelPricingService({ homeDir, fetchImpl: fetchMock });
+    expect(await modelPricing.refreshNow(t0)).toBe(true);
+
+    const server = new DaemonServer({
+      host: '127.0.0.1',
+      port: 0,
+      token: 'pricing-test',
+      homeDir,
+      modelPricing,
+    });
+    const info = await server.start();
+    const base = `http://${info.host}:${info.port}`;
+
+    try {
+      const ws = new WebSocket(`ws://${info.host}:${info.port}/ws?token=${info.token}`);
+      await new Promise<void>((resolve, reject) => {
+        ws.once('open', () => resolve());
+        ws.once('error', reject);
+      });
+
+      const initAck = new Promise<{ ok: boolean }>((resolve) => {
+        ws.on('message', (raw) => {
+          const msg = JSON.parse(raw.toString()) as { type: string; id?: string; ok: boolean };
+          if (msg.type === 'res' && msg.id === 'init-cost') {
+            resolve(msg);
+          }
+        });
+      });
+
+      ws.send(
+        JSON.stringify({
+          type: 'req',
+          id: 'init-cost',
+          method: 'git/branch',
+          params: { cwd: workspaceDir },
+        })
+      );
+      expect((await initAck).ok).toBe(true);
+
+      const manager = (
+        server as unknown as {
+          workspaceManager: {
+            list: () => Array<{
+              workspaceKey: string;
+              sqliteStore: {
+                addDailyUsage: (params: {
+                  workspaceKey: string;
+                  agentId: 'agy';
+                  sessionId: string;
+                  title?: string | null;
+                  inputTokens: number;
+                  outputTokens: number;
+                  cacheReadTokens: number;
+                }) => void;
+              };
+              getSessionConfig: (agentId: 'agy', sessionId: string) => unknown;
+              getSessionUsage: (agentId: 'agy', sessionId: string) => unknown;
+            }>;
+          };
+        }
+      ).workspaceManager;
+      const runtime = manager.list()[0]!;
+
+      // Record usage for 3 sessions
+      for (const id of ['sess-reported', 'sess-estimated', 'sess-unknown']) {
+        runtime.sqliteStore.addDailyUsage({
+          workspaceKey: runtime.workspaceKey,
+          agentId: 'agy',
+          sessionId: id,
+          title: id,
+          inputTokens: 1_000_000,
+          outputTokens: 0,
+          cacheReadTokens: 1_000_000,
+        });
+      }
+
+      vi.spyOn(runtime, 'getSessionConfig').mockImplementation((_agent, id) => {
+        if (id === 'sess-unknown') {
+          return { modelId: 'unknown-xyz', modelName: 'Unknown', effortId: null, effortLabel: null };
+        }
+        return {
+          modelId: 'claude-sonnet-4',
+          modelName: 'Claude Sonnet 4',
+          effortId: null,
+          effortLabel: null,
+        };
+      });
+      vi.spyOn(runtime, 'getSessionUsage').mockImplementation((_agent, id) => {
+        if (id === 'sess-reported') {
+          return { usedTokens: 100, contextWindow: 1000, costUsd: 9.87 };
+        }
+        return { usedTokens: 100, contextWindow: 1000 };
+      });
+
+      for (const id of ['sess-reported', 'sess-estimated', 'sess-unknown']) {
+        ws.send(
+          JSON.stringify({
+            type: 'subscribe',
+            clientPanelId: `panel-${id}`,
+            cwd: workspaceDir,
+            agentId: 'agy',
+            sessionId: id,
+          })
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      const apiRes = await fetch(`${base}/api/dashboard`);
+      expect(apiRes.status).toBe(200);
+      const payload = (await apiRes.json()) as {
+        pricingUpdatedAt: number | null;
+        sessions: Array<{
+          sessionId: string;
+          costUsd: number | null;
+          costSource: 'reported' | 'estimated' | null;
+          estimatedCacheSavedUsd: number | null;
+        }>;
+      };
+      expect(payload.pricingUpdatedAt).toBe(t0);
+      const byId = new Map(payload.sessions.map((s) => [s.sessionId, s]));
+
+      expect(byId.get('sess-reported')).toMatchObject({
+        costUsd: 9.87,
+        costSource: 'reported',
+      });
+      expect(byId.get('sess-reported')?.estimatedCacheSavedUsd).toBeCloseTo(2.7, 6);
+
+      expect(byId.get('sess-estimated')?.costSource).toBe('estimated');
+      // 1M * 3 + 1M * 0.3 = 3.3
+      expect(byId.get('sess-estimated')?.costUsd).toBeCloseTo(3.3, 6);
+      expect(byId.get('sess-estimated')?.estimatedCacheSavedUsd).toBeCloseTo(2.7, 6);
+
+      expect(byId.get('sess-unknown')).toMatchObject({
+        costUsd: null,
+        costSource: null,
+        estimatedCacheSavedUsd: null,
       });
 
       ws.close();

@@ -32,6 +32,9 @@ export interface DashboardSession {
   effortId: string | null;
   effortLabel: string | null;
   contextUsage: ContextUsage | null;
+  costUsd: number | null;
+  costSource: 'reported' | 'estimated' | null;
+  estimatedCacheSavedUsd: number | null;
   isOpen: boolean;
   hasActivity: boolean;
   count: number;
@@ -108,6 +111,7 @@ export interface DashboardPayload {
   previousPeriodTotal: number;
   previousPeriodLabel: string;
   quotas: Record<string, QuotaProviderState | undefined>;
+  pricingUpdatedAt: number | null;
   sessions: DashboardSession[];
   archivedSessions: ArchivedSession[];
 }

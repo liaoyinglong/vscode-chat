@@ -22,6 +22,7 @@ import {
 } from './config.js';
 import { createDaemonHttpApp } from './httpApp.js';
 import { formatKeepalivePrompt, type OpenSessionDescriptor } from './keepalive.js';
+import { ModelPricingService } from './modelPricingService.js';
 import { type DashboardUsageRange, resolveUsageRange } from './sqliteStore.js';
 import { DaemonQuotaCache } from './usageService.js';
 import { type WorkspaceRuntime, WorkspaceRuntimeManager } from './workspaceRuntime.js';
@@ -43,6 +44,7 @@ export interface DaemonServerOptions {
   port?: number;
   token?: string;
   homeDir?: string;
+  modelPricing?: ModelPricingService;
   log?: (msg: string) => void;
   onShutdownRequested?: () => void;
 }
@@ -64,6 +66,7 @@ export class DaemonServer {
 
   private config: DaemonConfig;
   private readonly quotaCache: DaemonQuotaCache;
+  private readonly modelPricing: ModelPricingService;
   private readonly workspaceManager: WorkspaceRuntimeManager;
   private readonly httpServer: http.Server;
   private readonly wss: WebSocketServer;
@@ -80,6 +83,12 @@ export class DaemonServer {
     this.log = options.log ?? (() => {});
     this.onShutdownRequested = options.onShutdownRequested;
     this.config = loadDaemonConfig(this.homeDir);
+    this.modelPricing =
+      options.modelPricing ??
+      new ModelPricingService({
+        homeDir: this.homeDir,
+        log: this.log,
+      });
     this.quotaCache = new DaemonQuotaCache({
       getAgyCommand: () => this.config.agyCommand,
       onUpdated: (quotas) => {
@@ -334,6 +343,7 @@ export class DaemonServer {
   }
 
   private buildDashboardPayload(range: DashboardUsageRange = 'day') {
+    this.modelPricing.maybeRefresh();
     const resolved = resolveUsageRange(range);
     const todayUsage = this.workspaceManager.getDailyUsageSummary();
     const usageHistory = this.workspaceManager.getDailyUsageHistory(14);
@@ -503,6 +513,17 @@ export class DaemonServer {
               costUsd: ctx.costUsd ?? null,
             }
           : null;
+        const reportedCostUsd =
+          typeof ctx?.costUsd === 'number' && Number.isFinite(ctx.costUsd) && ctx.costUsd > 0
+            ? ctx.costUsd
+            : null;
+        const estimate = hasPeriodUsage
+          ? this.modelPricing.estimateCost(cfg?.modelId ?? null, cfg?.modelName ?? null, pUsage)
+          : null;
+        const costUsd = reportedCostUsd ?? estimate?.costUsd ?? null;
+        const costSource: 'reported' | 'estimated' | null =
+          reportedCostUsd !== null ? 'reported' : estimate !== null ? 'estimated' : null;
+        const estimatedCacheSavedUsd = estimate?.estimatedCacheSavedUsd ?? null;
         sessions.push({
           workspaceKey: ws.workspaceKey,
           agentId: s.agentId,
@@ -513,6 +534,9 @@ export class DaemonServer {
           effortId: cfg?.effortId ?? null,
           effortLabel: cfg?.effortLabel ?? null,
           contextUsage,
+          costUsd,
+          costSource,
+          estimatedCacheSavedUsd,
           isOpen: s.isOpen,
           hasActivity: s.hasActivity,
           count: s.count,
@@ -594,6 +618,7 @@ export class DaemonServer {
       previousPeriodTotal,
       previousPeriodLabel: resolved.prevLabel,
       quotas: this.quotaCache.getCached(),
+      pricingUpdatedAt: this.modelPricing.getUpdatedAt(),
       sessions,
       archivedSessions,
     };

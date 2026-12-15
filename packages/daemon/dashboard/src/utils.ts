@@ -62,6 +62,17 @@ export function fmtExact(n: number): string {
   return Math.round(Number(n || 0)).toLocaleString('en-US');
 }
 
+export function fmtUsd(
+  amount: number | null | undefined,
+  source: 'reported' | 'estimated' | null = null
+): string {
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) return '—';
+  const est = source === 'estimated';
+  if (amount > 0 && amount < 0.01) return est ? '<~$0.01' : '<$0.01';
+  const decimals = amount >= 100 ? 0 : 2;
+  return `${est ? '~$' : '$'}${amount.toFixed(decimals)}`;
+}
+
 export function fmtDuration(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(totalSec / 3600);

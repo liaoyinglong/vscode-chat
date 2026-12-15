@@ -11,6 +11,7 @@ import {
   fmtExact,
   fmtSessionDuration,
   fmtTime,
+  fmtUsd,
   focusSessionInVsCode,
   getItemUsage,
   getReplyStateMeta,
@@ -550,6 +551,18 @@ export function SessionsSection(props: SessionsSectionProps) {
     if (s.nextPingAt) tipParts.push(`next ping in ${fmtCountdown(s.nextPingAt, props.now)}`);
 
     const metrics: string[] = [];
+    const modelLabel = s.modelName || s.modelId;
+    if (modelLabel) {
+      metrics.push(modelLabel);
+    }
+    if (s.costUsd != null) {
+      metrics.push(fmtUsd(s.costUsd, s.costSource));
+    } else if (totalTok > 0) {
+      metrics.push('—');
+    }
+    if (s.estimatedCacheSavedUsd != null && s.estimatedCacheSavedUsd >= 0.01) {
+      metrics.push(`saved ${fmtUsd(s.estimatedCacheSavedUsd, 'estimated')}`);
+    }
     if (totalTok > 0) {
       if (hitPct !== null) metrics.push(`${hitPct}% cached`);
       metrics.push(`${fmtCompact(cacheTok)} cache`);
