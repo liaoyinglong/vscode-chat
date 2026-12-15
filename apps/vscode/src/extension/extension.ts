@@ -496,6 +496,12 @@ export function activate(context: vscode.ExtensionContext): void {
           broadcastToAgent(agentId, event);
           return;
 
+        case 'acp/sessionCreated':
+          // The initiating view switches via setViewActiveSession -> host/activeSessionChanged,
+          // and session lists sync via daemon/sessionsUpdated. Broadcasting this event would
+          // hijack other open views sharing the same agentId.
+          return;
+
         default:
           broadcastToAgent(agentId, event);
       }
