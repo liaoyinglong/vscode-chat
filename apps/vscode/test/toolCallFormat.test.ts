@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   extractRawOutputText,
+  formatQuestionAnswers,
   formatToolCallTitle,
   isCurrentWorkspaceCwd,
   parseStructuredAgyFastData,
+  parseStructuredToolData,
   resolveToolFilePath,
 } from '../src/webview/utils/toolCallFormat.ts';
 
@@ -45,6 +47,36 @@ describe('formatToolCallTitle', () => {
     });
     expect(formatted.badge).toBe('Steps');
     expect(formatted.title).toBe('Test (1/3)');
+  });
+
+  it('formats ask_question input into a concise question title', () => {
+    const single = formatToolCallTitle({
+      toolCallId: 'tc-q1',
+      title: 'Run ask_question',
+      rawInput: {
+        questions: [
+          {
+            question: 'packages/webui 的定位是什么？',
+            options: ['(Recommended) 独立 SPA 包', '共享 UI 组件库'],
+          },
+        ],
+      },
+    });
+    expect(single.badge).toBe('Question');
+    expect(single.title).toBe('packages/webui 的定位是什么？');
+
+    const multi = formatToolCallTitle({
+      toolCallId: 'tc-q2',
+      title: 'Run ask_question',
+      rawInput: {
+        questions: [
+          { question: '定位是什么？', options: ['A', 'B'] },
+          { question: '技术栈怎么定？', options: ['SolidJS', 'React'], is_multi_select: true },
+        ],
+      },
+    });
+    expect(multi.badge).toBe('Question');
+    expect(multi.title).toBe('2 questions · 定位是什么？');
   });
 });
 
@@ -108,5 +140,41 @@ describe('parseStructuredAgyFastData', () => {
         title: 'run_command',
       })
     ).toBeNull();
+  });
+});
+
+describe('parseStructuredToolData (ask_question)', () => {
+  it('parses questions, options, multi-select flag, and answer output', () => {
+    const parsed = parseStructuredToolData({
+      toolCallId: 'tc-ask',
+      title: 'Run ask_question',
+      rawInput: {
+        questions: [
+          { question: '定位是什么？', options: ['(Recommended) SPA', '组件库'] },
+          { question: '技术栈？', options: ['SolidJS', 'Vue'], is_multi_select: true },
+        ],
+      },
+      rawOutput: 'A1: (Recommended) SPA',
+    });
+    expect(parsed).toEqual({
+      kind: 'questions',
+      questions: [
+        { question: '定位是什么？', options: ['(Recommended) SPA', '组件库'] },
+        { question: '技术栈？', options: ['SolidJS', 'Vue'], isMultiSelect: true },
+      ],
+      output: 'A1: (Recommended) SPA',
+    });
+  });
+
+  it('formats single and multi-question selections into reply text', () => {
+    const questions = [
+      { question: '定位是什么？', options: ['A', 'B'] },
+      { question: '技术栈？', options: ['SolidJS', 'Vue'], isMultiSelect: true },
+    ];
+    expect(formatQuestionAnswers([questions[0]], [['A']])).toBe('A');
+    expect(formatQuestionAnswers(questions, [['A'], ['SolidJS', 'Vue']])).toBe(
+      '1. 定位是什么？: A\n2. 技术栈？: SolidJS, Vue'
+    );
+    expect(formatQuestionAnswers(questions, [[], ['SolidJS']])).toBe('2. 技术栈？: SolidJS');
   });
 });

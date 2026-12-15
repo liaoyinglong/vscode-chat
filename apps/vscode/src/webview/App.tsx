@@ -437,6 +437,7 @@ export function App() {
           onQuote={insertQuote}
           onEditPrompt={loadDraft}
           onRetryPrompt={(text) => sendUserPrompt(text)}
+          onAnswerQuestion={(text) => sendUserPrompt(text)}
         />
         {renderComposer(false)}
       </Show>

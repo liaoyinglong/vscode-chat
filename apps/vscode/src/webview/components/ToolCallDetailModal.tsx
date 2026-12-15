@@ -12,6 +12,7 @@ import {
   type StructuredCommandData,
   type StructuredFileOpData,
   type StructuredMcpData,
+  type StructuredQuestionsData,
   type StructuredStepsData,
   type StructuredToolData,
 } from '../utils/toolCallFormat';
@@ -395,6 +396,28 @@ const styles = stylex.create({
   stepTitleMuted: {
     color: 'var(--vscode-descriptionForeground, #71717a)',
   },
+  questionOptions: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '4px',
+  },
+  questionOptionRow: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: '8px',
+    fontSize: '12px',
+    lineHeight: 1.45,
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    padding: '4px 8px',
+    borderRadius: '6px',
+    backgroundColor: 'rgba(128, 128, 128, 0.05)',
+  },
+  questionOptionIndex: {
+    fontSize: '11px',
+    fontFamily: 'var(--vscode-editor-font-family, monospace)',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    flexShrink: 0,
+  },
 });
 
 function formatJson(value: unknown): string {
@@ -653,6 +676,63 @@ function StructuredStepsView(props: { data: StructuredStepsData }) {
   );
 }
 
+function StructuredQuestionsView(props: { data: StructuredQuestionsData }) {
+  return (
+    <>
+      <div {...stylex.props(styles.metaRow)}>
+        <span>
+          {props.data.questions.length}{' '}
+          {props.data.questions.length === 1 ? 'question' : 'questions'}
+        </span>
+      </div>
+      <div {...stylex.props(styles.stepList)}>
+        <For each={props.data.questions}>
+          {(q, qIdx) => (
+            <div {...stylex.props(styles.structuredCard)}>
+              <div {...stylex.props(styles.structuredCardHeader)}>
+                <div {...stylex.props(styles.structuredCardLeft)}>
+                  <span {...stylex.props(styles.typeTag)}>Q{qIdx() + 1}</span>
+                  <span {...stylex.props(styles.stepTitle)}>{q.question}</span>
+                </div>
+                <Show when={q.isMultiSelect}>
+                  <span {...stylex.props(styles.statusBadge)}>Multi-select</span>
+                </Show>
+              </div>
+              <Show when={q.options.length > 0}>
+                <div {...stylex.props(styles.structuredBody)}>
+                  <div {...stylex.props(styles.questionOptions)}>
+                    <For each={q.options}>
+                      {(opt, optIdx) => (
+                        <div {...stylex.props(styles.questionOptionRow)}>
+                          <span {...stylex.props(styles.questionOptionIndex)}>
+                            [{optIdx() + 1}]
+                          </span>
+                          <span>{opt}</span>
+                        </div>
+                      )}
+                    </For>
+                  </div>
+                </div>
+              </Show>
+            </div>
+          )}
+        </For>
+      </div>
+      <Show when={props.data.output}>
+        {(output) => (
+          <div {...stylex.props(styles.section)}>
+            <div {...stylex.props(styles.sectionHeader)}>
+              <span>Answer</span>
+              <CopySectionButton text={output()} label="Copy" />
+            </div>
+            <pre {...stylex.props(styles.pre)}>{output()}</pre>
+          </div>
+        )}
+      </Show>
+    </>
+  );
+}
+
 function StructuredCodemodeView(props: { data: StructuredCodemodeData }) {
   const formatArgs = (raw?: string): string | undefined => {
     if (!raw || raw.trim() === '' || raw.trim() === '{}') {
@@ -802,6 +882,9 @@ function StructuredToolView(props: { data: StructuredToolData }) {
       <Show when={props.data.kind === 'steps'}>
         <StructuredStepsView data={props.data as StructuredStepsData} />
       </Show>
+      <Show when={props.data.kind === 'questions'}>
+        <StructuredQuestionsView data={props.data as StructuredQuestionsData} />
+      </Show>
       <Show when={props.data.kind === 'codemode'}>
         <StructuredCodemodeView data={props.data as StructuredCodemodeData} />
       </Show>
@@ -813,6 +896,7 @@ function StructuredToolView(props: { data: StructuredToolData }) {
           props.data.kind !== 'command' &&
           props.data.kind !== 'file_op' &&
           props.data.kind !== 'steps' &&
+          props.data.kind !== 'questions' &&
           props.data.kind !== 'codemode' &&
           props.data.kind !== 'mcp'
         }

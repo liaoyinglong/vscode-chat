@@ -9,6 +9,11 @@ import {
   type SlashCommandItem,
 } from '@vscode-chat/shared/protocol';
 import type { ChatTurn } from '../types';
+import {
+  parseStructuredToolData,
+  type StructuredQuestionsData,
+} from '../utils/toolCallFormat';
+import { AskQuestionCard } from './AskQuestionCard';
 import { ChangedFilesBar } from './ChangedFilesBar';
 import {
   ArrowDownIcon,
@@ -1020,6 +1025,8 @@ function AssistantTurnView(props: {
   onInsertSlash?: (insertText: string) => void;
   toolCallsDefaultState: SectionDisplayMode;
   thoughtDefaultState: SectionDisplayMode;
+  hasLaterTurn?: boolean;
+  onAnswerQuestion?: (text: string) => void;
   canRetry?: boolean;
   onRetry?: () => void;
   onUserExpand?: () => void;
@@ -1027,6 +1034,20 @@ function AssistantTurnView(props: {
 }) {
   const [thoughtOpen, setThoughtOpen] = createSignal(props.thoughtDefaultState === 'expanded');
   const [nowMs, setNowMs] = createSignal(Date.now());
+
+  const latestQuestionData = createMemo<StructuredQuestionsData | null>(() => {
+    const calls = props.turn.toolCalls;
+    if (!calls || calls.length === 0) {
+      return null;
+    }
+    for (let i = calls.length - 1; i >= 0; i -= 1) {
+      const parsed = parseStructuredToolData(calls[i]);
+      if (parsed?.kind === 'questions') {
+        return parsed;
+      }
+    }
+    return null;
+  });
 
   createEffect(() => {
     if (!props.turn.isStreaming) {
@@ -1109,6 +1130,16 @@ function AssistantTurnView(props: {
         />
       </Show>
 
+      <Show when={latestQuestionData()}>
+        {(q) => (
+          <AskQuestionCard
+            data={q()}
+            answered={props.hasLaterTurn}
+            onSubmit={props.onAnswerQuestion}
+          />
+        )}
+      </Show>
+
       <Show when={props.turn.toolCalls && props.turn.toolCalls.length > 0}>
         <ChangedFilesBar toolCalls={props.turn.toolCalls!} />
       </Show>
@@ -1175,6 +1206,7 @@ export function ChatTimeline(props: {
   onQuote: (text: string, prompt?: string) => void;
   onEditPrompt: (text: string) => void;
   onRetryPrompt: (text: string) => void;
+  onAnswerQuestion?: (text: string) => void;
 }) {
   let scrollerRef: HTMLDivElement | undefined;
   let trackRef: HTMLDivElement | undefined;
@@ -1403,6 +1435,8 @@ export function ChatTimeline(props: {
                             onInsertSlash={props.onInsertSlash}
                             toolCallsDefaultState={props.toolCallsDefaultState}
                             thoughtDefaultState={props.thoughtDefaultState}
+                            hasLaterTurn={idx() < props.turns.length - 1}
+                            onAnswerQuestion={props.onAnswerQuestion}
                             canRetry={!props.isStreaming && Boolean(findPrecedingUserText(idx()))}
                             onRetry={() => {
                               const prevText = findPrecedingUserText(idx());

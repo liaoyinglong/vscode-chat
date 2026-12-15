@@ -89,6 +89,18 @@ export interface StructuredStepsData {
   steps: ParsedStepItem[];
 }
 
+export interface ParsedQuestionItem {
+  question: string;
+  options: string[];
+  isMultiSelect?: boolean;
+}
+
+export interface StructuredQuestionsData {
+  kind: 'questions';
+  questions: ParsedQuestionItem[];
+  output?: string;
+}
+
 export interface ParsedCodemodeCall {
   name: string;
   status?: string;
@@ -118,6 +130,7 @@ export type StructuredToolData =
   | StructuredCommandData
   | StructuredFileOpData
   | StructuredStepsData
+  | StructuredQuestionsData
   | StructuredCodemodeData
   | StructuredMcpData;
 
@@ -283,6 +296,31 @@ function fallbackAgyFastSummary(kind: AgyFastToolKind, input: Record<string, unk
   }
 }
 
+function parseQuestionsInput(input: Record<string, unknown> | null): ParsedQuestionItem[] | null {
+  if (!Array.isArray(input?.questions) || input.questions.length === 0) {
+    return null;
+  }
+  const questions: ParsedQuestionItem[] = input.questions
+    .map((q): ParsedQuestionItem | null => {
+      const rec = asRecord(q);
+      const question = asString(rec?.question);
+      if (!question) {
+        return null;
+      }
+      const options = Array.isArray(rec?.options)
+        ? rec.options.map((opt) => asString(opt)).filter((v): v is string => Boolean(v))
+        : [];
+      const isMultiSelect = Boolean(rec?.is_multi_select ?? rec?.isMultiSelect);
+      return {
+        question,
+        options,
+        ...(isMultiSelect ? { isMultiSelect: true } : {}),
+      };
+    })
+    .filter((v): v is ParsedQuestionItem => v !== null);
+  return questions.length > 0 ? questions : null;
+}
+
 export function formatToolCallTitle(item: ToolCallItem): FormattedToolTitle {
   const rawTitle = item.title || item.toolCallId;
   const rawInput = asRecord(item.rawInput);
@@ -320,6 +358,16 @@ export function formatToolCallTitle(item: ToolCallItem): FormattedToolTitle {
         title: active ? `${active.title} (${doneCount}/${steps.length})` : `${doneCount}/${steps.length} done`,
       };
     }
+  }
+  const questions = parseQuestionsInput(input);
+  if (questions) {
+    return {
+      badge: 'Question',
+      title:
+        questions.length === 1
+          ? questions[0].question
+          : `${questions.length} questions · ${questions[0].question}`,
+    };
   }
   if (stripped === 'codemode' || typeof input?.code === 'string') {
     const outRec = asRecord(item.rawOutput);
@@ -416,6 +464,14 @@ export function parseStructuredToolData(item: ToolCallItem): StructuredToolData 
         steps,
       };
     }
+  }
+  const questions = parseQuestionsInput(input);
+  if (questions) {
+    return {
+      kind: 'questions',
+      questions,
+      output: extractRawOutputText(item.rawOutput),
+    };
   }
 
   const command =
@@ -752,6 +808,25 @@ export function parseStructuredAgyFastData(item: ToolCallItem): StructuredAgyFas
     rawOutputText,
     reads,
   };
+}
+
+export function formatQuestionAnswers(
+  questions: ParsedQuestionItem[],
+  selections: string[][]
+): string {
+  if (questions.length === 1) {
+    return (selections[0] ?? []).join(', ');
+  }
+  return questions
+    .map((q, idx) => {
+      const chosen = selections[idx] ?? [];
+      if (chosen.length === 0) {
+        return null;
+      }
+      return `${idx + 1}. ${q.question}: ${chosen.join(', ')}`;
+    })
+    .filter((line): line is string => line !== null)
+    .join('\n');
 }
 
 export function isCurrentWorkspaceCwd(cwd?: string, workspaceName?: string | null): boolean {
