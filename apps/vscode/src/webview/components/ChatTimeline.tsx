@@ -571,6 +571,7 @@ const styles = stylex.create({
 });
 
 const KEEPALIVE_PROMPT_RE = /^reply ok \((\d+)\/(\d+) (\d{2}:\d{2}:\d{2})\)$/;
+const KEEPALIVE_REPLY_RE = /^ok(?:\s*\(\d+\/\d+\s+\d{2}:\d{2}:\d{2}\))?\.?$/i;
 
 interface KeepalivePingEntry {
   id: string;
@@ -609,7 +610,7 @@ function isSimpleKeepaliveReply(turn: ChatTurn | undefined): turn is ChatTurn {
     return false;
   }
   const trimmed = turn.text.trim();
-  return Boolean(turn.isStreaming) || trimmed === '' || /^ok\.?$/i.test(trimmed);
+  return Boolean(turn.isStreaming) || trimmed === '' || KEEPALIVE_REPLY_RE.test(trimmed);
 }
 
 function groupTimelineItems(turns: ChatTurn[]): TimelineItem[] {
