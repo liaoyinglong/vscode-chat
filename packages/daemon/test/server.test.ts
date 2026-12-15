@@ -325,4 +325,76 @@ describe('DaemonServer HTTP & WS', () => {
       lastTurnError: null,
     });
   });
+
+  it('includes resumed open sessions in /api/dashboard even before a new prompt', async () => {
+    const homeDir = makeTempDir();
+    const workspaceDir = makeTempDir();
+    const server = new DaemonServer({
+      host: '127.0.0.1',
+      port: 0,
+      token: 'ws-open-test',
+      homeDir,
+    });
+    const info = await server.start();
+    const base = `http://${info.host}:${info.port}`;
+
+    try {
+      const ws = new WebSocket(`ws://${info.host}:${info.port}/ws?token=${info.token}`);
+      await new Promise<void>((resolve, reject) => {
+        ws.once('open', () => resolve());
+        ws.once('error', reject);
+      });
+
+      const initAck = new Promise<{ ok: boolean }>((resolve) => {
+        ws.on('message', (raw) => {
+          const msg = JSON.parse(raw.toString()) as { type: string; id?: string; ok: boolean };
+          if (msg.type === 'res' && msg.id === 'init-1') {
+            resolve(msg);
+          }
+        });
+      });
+
+      ws.send(
+        JSON.stringify({
+          type: 'req',
+          id: 'init-1',
+          method: 'git/branch',
+          params: { cwd: workspaceDir },
+        })
+      );
+
+      expect((await initAck).ok).toBe(true);
+
+      ws.send(
+        JSON.stringify({
+          type: 'subscribe',
+          clientPanelId: 'panel-1',
+          cwd: workspaceDir,
+          agentId: 'agy',
+          sessionId: 'resumed-sess-1',
+        })
+      );
+
+      // Give WS message handler one event-loop turn to record the subscription.
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      const apiRes = await fetch(`${base}/api/dashboard`);
+      expect(apiRes.status).toBe(200);
+      const payload = (await apiRes.json()) as {
+        sessions: Array<{ sessionId: string; isOpen: boolean; hasActivity: boolean; replyState: string }>;
+      };
+      expect(payload.sessions).toHaveLength(1);
+      expect(payload.sessions[0]).toMatchObject({
+        sessionId: 'resumed-sess-1',
+        isOpen: true,
+        hasActivity: false,
+        replyState: 'idle',
+      });
+
+      ws.close();
+      await new Promise<void>((resolve) => ws.once('close', () => resolve()));
+    } finally {
+      await server.close();
+    }
+  });
 });

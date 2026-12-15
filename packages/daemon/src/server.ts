@@ -579,9 +579,59 @@ export class DaemonServer {
     const activeSessionKeys = new Set<string>();
     const sessions = [];
     const workspaces = this.workspaceManager.list();
+    const openByWorkspace = new Map<string, Map<string, { agentId: AgentId; sessionId: string }>>();
+    for (const panels of this.clientSubs.values()) {
+      for (const sub of panels.values()) {
+        if (!sub.sessionId) {
+          continue;
+        }
+        let wsOpen = openByWorkspace.get(sub.workspaceKey);
+        if (!wsOpen) {
+          wsOpen = new Map();
+          openByWorkspace.set(sub.workspaceKey, wsOpen);
+        }
+        const key = `${sub.agentId}:${sub.sessionId}`;
+        if (!wsOpen.has(key)) {
+          wsOpen.set(key, { agentId: sub.agentId, sessionId: sub.sessionId });
+        }
+      }
+    }
+
     for (const ws of workspaces) {
       const wsPaused = ws.keepalive.isPaused();
-      for (const s of ws.keepalive.listSessions()) {
+      const wsOpen = openByWorkspace.get(ws.workspaceKey) ?? new Map();
+      const keepaliveSessions = ws.keepalive.listSessions();
+      const merged = keepaliveSessions.map((s) => ({
+        ...s,
+        isOpen: wsOpen.has(`${s.agentId}:${s.sessionId}`),
+      }));
+      const seenKeys = new Set(keepaliveSessions.map((s) => `${s.agentId}:${s.sessionId}`));
+      const defaultMaxCount = ws.keepalive.getMaxCount();
+      for (const [key, open] of wsOpen.entries()) {
+        if (seenKeys.has(key)) {
+          continue;
+        }
+        const rt = ws.getRuntime(open.agentId);
+        const liveSession = rt.store.getSessions().find((item) => item.id === open.sessionId);
+        merged.push({
+          agentId: open.agentId,
+          sessionId: open.sessionId,
+          title: liveSession?.title ?? ws.getSessionTitle(open.agentId, open.sessionId) ?? 'Thread',
+          hasActivity: false,
+          count: 0,
+          maxCount: defaultMaxCount,
+          capped: false,
+          paused: wsPaused || ws.keepalive.isSessionPaused(open.agentId, open.sessionId),
+          idleSince: null,
+          lastPingAt: null,
+          nextPingAt: null,
+          sending: false,
+          lastError: null,
+          isOpen: true,
+        });
+      }
+
+      for (const s of merged) {
         const compositeKey = `${ws.workspaceKey}:${s.agentId}:${s.sessionId}`;
         activeSessionKeys.add(compositeKey);
         const usage = todayUsageMap.get(compositeKey) ?? {
@@ -621,6 +671,7 @@ export class DaemonServer {
           effortId: cfg?.effortId ?? null,
           effortLabel: cfg?.effortLabel ?? null,
           contextUsage,
+          isOpen: s.isOpen,
           hasActivity: s.hasActivity,
           count: s.count,
           maxCount: s.maxCount,

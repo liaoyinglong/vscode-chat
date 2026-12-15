@@ -2794,6 +2794,7 @@ export function renderDashboardHtml(): string {
     if (s.capped) return { cls: 'capped', text: 'Capped', rank: 3, tip: '' };
     if (!s.keepaliveEnabled || s.paused) return { cls: '', text: 'Paused', rank: 5, tip: '' };
     if (s.hasActivity) return { cls: 'active', text: 'Active', rank: 2, tip: '' };
+    if (s.isOpen) return { cls: 'active', text: 'Active', rank: 2, tip: 'Open · keepalive starts after next prompt' };
     return { cls: '', text: 'Idle', rank: 6, tip: '' };
   };
 
