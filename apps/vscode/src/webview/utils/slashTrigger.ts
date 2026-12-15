@@ -143,3 +143,54 @@ export function filterAndRankSlashItems(
 
   return scored.slice(0, limit).map((entry) => entry.item);
 }
+
+/**
+ * Matches an inline code token (e.g. `/fstack-build`, `/skill:fstack-build`, `$fstack-build`)
+ * against supported slash commands and skills. Returns the item and its composer insert text.
+ */
+export function matchSlashCodeToken(
+  codeText: string,
+  items: SlashCommandItem[]
+): { item: SlashCommandItem; insertText: string } | null {
+  const trimmed = codeText.trim();
+  if (!trimmed || /\s/.test(trimmed)) {
+    return null;
+  }
+
+  const trigger = trimmed[0];
+  if (trigger !== '/' && trigger !== '$') {
+    return null;
+  }
+
+  const rest = trimmed.slice(1);
+  if (!rest || /[/\\]/.test(rest)) {
+    return null;
+  }
+
+  const isExplicitSkill = trigger === '/' && /^skill:/i.test(rest);
+  const rawName = isExplicitSkill ? rest.slice('skill:'.length) : rest;
+  const normalizedTarget = rawName.toLowerCase();
+  if (!normalizedTarget) {
+    return null;
+  }
+
+  const allowCommands = trigger === '/' && !isExplicitSkill;
+  const allItems = [...BUILTIN_SLASH_COMMANDS, ...items];
+
+  const matched = allItems.find((item) => {
+    if (!allowCommands && item.kind !== 'skill') {
+      return false;
+    }
+    const cleanName = item.name.replace(/^\/+/, '').replace(/^skill:/i, '').toLowerCase();
+    return cleanName === normalizedTarget;
+  });
+
+  if (!matched) {
+    return null;
+  }
+
+  const insertText =
+    matched.insertText ??
+    (matched.kind === 'skill' ? `/skill:${matched.name}` : `/${matched.name}`);
+  return { item: matched, insertText };
+}

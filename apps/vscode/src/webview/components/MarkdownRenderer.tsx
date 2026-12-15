@@ -4,6 +4,8 @@ import { marked, type Token, type Tokens } from 'marked';
 import { createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { parseFileReference } from '@vscode-chat/shared/fileLink';
+import type { SlashCommandItem } from '@vscode-chat/shared/protocol';
+import { matchSlashCodeToken } from '../utils/slashTrigger';
 import { postToExtension } from '../vscodeApi';
 import { CloseIcon } from './Icons';
 
@@ -454,7 +456,15 @@ function CodeBlock(props: { lang?: string; text: string }) {
   );
 }
 
-function renderInlineTokens(tokens: Token[] | undefined): JSX.Element {
+interface InlineRenderContext {
+  slashItems?: SlashCommandItem[];
+  onInsertSlash?: (insertText: string) => void;
+}
+
+function renderInlineTokens(
+  tokens: Token[] | undefined,
+  ctx?: InlineRenderContext
+): JSX.Element {
   if (!tokens || tokens.length === 0) {
     return null;
   }
@@ -464,21 +474,37 @@ function renderInlineTokens(tokens: Token[] | undefined): JSX.Element {
         <Switch fallback={<>{'raw' in token ? token.raw : ''}</>}>
           <Match when={token.type === 'text'}>
             {'tokens' in token && token.tokens
-              ? renderInlineTokens(token.tokens)
+              ? renderInlineTokens(token.tokens, ctx)
               : (token as Tokens.Text).text}
           </Match>
           <Match when={token.type === 'strong'}>
-            <strong>{renderInlineTokens((token as Tokens.Strong).tokens)}</strong>
+            <strong>{renderInlineTokens((token as Tokens.Strong).tokens, ctx)}</strong>
           </Match>
           <Match when={token.type === 'em'}>
-            <em>{renderInlineTokens((token as Tokens.Em).tokens)}</em>
+            <em>{renderInlineTokens((token as Tokens.Em).tokens, ctx)}</em>
           </Match>
           <Match when={token.type === 'del'}>
-            <del>{renderInlineTokens((token as Tokens.Del).tokens)}</del>
+            <del>{renderInlineTokens((token as Tokens.Del).tokens, ctx)}</del>
           </Match>
           <Match when={token.type === 'codespan'}>
             {(() => {
               const codeText = (token as Tokens.Codespan).text;
+              const slashMatch =
+                ctx?.onInsertSlash && ctx?.slashItems
+                  ? matchSlashCodeToken(codeText, ctx.slashItems)
+                  : null;
+              if (slashMatch) {
+                return (
+                  <button
+                    type="button"
+                    {...stylex.props(styles.inlineCodeBtn)}
+                    title={`Insert ${slashMatch.insertText} into composer`}
+                    onClick={() => ctx?.onInsertSlash?.(slashMatch.insertText)}
+                  >
+                    {codeText}
+                  </button>
+                );
+              }
               const target = parseFileReference(codeText);
               if (target) {
                 return (
@@ -532,7 +558,7 @@ function renderInlineTokens(tokens: Token[] | undefined): JSX.Element {
                       });
                     }}
                   >
-                    {renderInlineTokens(linkToken.tokens)}
+                    {renderInlineTokens(linkToken.tokens, ctx)}
                   </a>
                 );
               }
@@ -543,7 +569,7 @@ function renderInlineTokens(tokens: Token[] | undefined): JSX.Element {
                   rel="noreferrer"
                   {...stylex.props(styles.link)}
                 >
-                  {renderInlineTokens(linkToken.tokens)}
+                  {renderInlineTokens(linkToken.tokens, ctx)}
                 </a>
               );
             })()}
@@ -554,7 +580,7 @@ function renderInlineTokens(tokens: Token[] | undefined): JSX.Element {
   );
 }
 
-function renderBlockToken(token: Token): JSX.Element {
+function renderBlockToken(token: Token, ctx?: InlineRenderContext): JSX.Element {
   switch (token.type) {
     case 'space':
       return null;
@@ -564,21 +590,21 @@ function renderBlockToken(token: Token): JSX.Element {
         h.depth === 1 ? styles.h1 : h.depth === 2 ? styles.h2 : styles.h3;
       return (
         <div {...stylex.props(styles.heading, sizeStyle)}>
-          {renderInlineTokens(h.tokens)}
+          {renderInlineTokens(h.tokens, ctx)}
         </div>
       );
     }
     case 'paragraph':
       return (
         <p {...stylex.props(styles.paragraph)}>
-          {renderInlineTokens((token as Tokens.Paragraph).tokens)}
+          {renderInlineTokens((token as Tokens.Paragraph).tokens, ctx)}
         </p>
       );
     case 'text':
       return (
         <p {...stylex.props(styles.paragraph)}>
           {'tokens' in token && token.tokens
-            ? renderInlineTokens(token.tokens)
+            ? renderInlineTokens(token.tokens, ctx)
             : (token as Tokens.Text).text}
         </p>
       );
@@ -593,7 +619,7 @@ function renderBlockToken(token: Token): JSX.Element {
       const bq = token as Tokens.Blockquote;
       return (
         <blockquote {...stylex.props(styles.blockquote)}>
-          <For each={bq.tokens}>{(child) => renderBlockToken(child)}</For>
+          <For each={bq.tokens}>{(child) => renderBlockToken(child, ctx)}</For>
         </blockquote>
       );
     }
@@ -603,7 +629,7 @@ function renderBlockToken(token: Token): JSX.Element {
         <For each={list.items}>
           {(item) => (
             <li>
-              <For each={item.tokens}>{(child) => renderBlockToken(child)}</For>
+              <For each={item.tokens}>{(child) => renderBlockToken(child, ctx)}</For>
             </li>
           )}
         </For>
@@ -626,7 +652,7 @@ function renderBlockToken(token: Token): JSX.Element {
                 <For each={table.header}>
                   {(cell) => (
                     <th {...stylex.props(styles.th)}>
-                      {renderInlineTokens(cell.tokens)}
+                      {renderInlineTokens(cell.tokens, ctx)}
                     </th>
                   )}
                 </For>
@@ -639,7 +665,7 @@ function renderBlockToken(token: Token): JSX.Element {
                     <For each={row}>
                       {(cell) => (
                         <td {...stylex.props(styles.td)}>
-                          {renderInlineTokens(cell.tokens)}
+                          {renderInlineTokens(cell.tokens, ctx)}
                         </td>
                       )}
                     </For>
@@ -656,14 +682,25 @@ function renderBlockToken(token: Token): JSX.Element {
   }
 }
 
-export function MarkdownRenderer(props: { text: string }) {
+export function MarkdownRenderer(props: {
+  text: string;
+  slashItems?: SlashCommandItem[];
+  onInsertSlash?: (insertText: string) => void;
+}) {
   const tokens = createMemo(() =>
     marked.lexer(props.text, { gfm: true, breaks: true })
   );
 
   return (
     <div {...stylex.props(styles.root)}>
-      <For each={tokens()}>{(token) => renderBlockToken(token)}</For>
+      <For each={tokens()}>
+        {(token) =>
+          renderBlockToken(token, {
+            slashItems: props.slashItems,
+            onInsertSlash: props.onInsertSlash,
+          })
+        }
+      </For>
     </div>
   );
 }

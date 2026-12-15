@@ -962,7 +962,7 @@ export function Composer(props: {
   queuedPrompts: QueuedPromptItem[];
   pendingQuote?: { seq: number; text: string; prompt?: string } | null;
   onPendingQuoteHandled?: () => void;
-  pendingDraft?: { seq: number; text: string } | null;
+  pendingDraft?: { seq: number; text: string; mode?: 'replace' | 'insert' } | null;
   onPendingDraftHandled?: () => void;
   focusRequest?: number;
   onFocusRequestHandled?: () => void;
@@ -1155,7 +1155,12 @@ export function Composer(props: {
       return;
     }
     lastHandledDraftSeq = incoming.seq;
-    setText(incoming.text);
+    let nextText = incoming.text;
+    if (incoming.mode === 'insert') {
+      const base = text().trimEnd();
+      nextText = base ? `${base} ${incoming.text} ` : `${incoming.text} `;
+    }
+    setText(nextText);
     props.onPendingDraftHandled?.();
     queueMicrotask(() => {
       if (!textareaRef) {
@@ -1163,7 +1168,7 @@ export function Composer(props: {
       }
       resize();
       textareaRef.focus();
-      const end = incoming.text.length;
+      const end = nextText.length;
       textareaRef.setSelectionRange(end, end);
       textareaRef.scrollTop = textareaRef.scrollHeight;
     });

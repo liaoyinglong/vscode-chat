@@ -6,6 +6,7 @@ import {
   type CacheDropInfo,
   type PersistedTurnSkillRef,
   type SectionDisplayMode,
+  type SlashCommandItem,
 } from '@vscode-chat/shared/protocol';
 import type { ChatTurn } from '../types';
 import { ChangedFilesBar } from './ChangedFilesBar';
@@ -1015,6 +1016,8 @@ function parseUserMessageSegments(
 function AssistantTurnView(props: {
   turn: ChatTurn;
   workspaceRoot?: string | null;
+  slashItems?: SlashCommandItem[];
+  onInsertSlash?: (insertText: string) => void;
   toolCallsDefaultState: SectionDisplayMode;
   thoughtDefaultState: SectionDisplayMode;
   canRetry?: boolean;
@@ -1099,7 +1102,11 @@ function AssistantTurnView(props: {
       </Show>
 
       <Show when={props.turn.text.length > 0}>
-        <MarkdownRenderer text={props.turn.text} />
+        <MarkdownRenderer
+          text={props.turn.text}
+          slashItems={props.slashItems}
+          onInsertSlash={props.onInsertSlash}
+        />
       </Show>
 
       <Show when={props.turn.toolCalls && props.turn.toolCalls.length > 0}>
@@ -1161,6 +1168,8 @@ export function ChatTimeline(props: {
   turns: ChatTurn[];
   isStreaming?: boolean;
   workspaceRoot?: string | null;
+  slashItems?: SlashCommandItem[];
+  onInsertSlash?: (insertText: string) => void;
   toolCallsDefaultState: SectionDisplayMode;
   thoughtDefaultState: SectionDisplayMode;
   onQuote: (text: string, prompt?: string) => void;
@@ -1390,6 +1399,8 @@ export function ChatTimeline(props: {
                           <AssistantTurnView
                             turn={turn}
                             workspaceRoot={props.workspaceRoot}
+                            slashItems={props.slashItems}
+                            onInsertSlash={props.onInsertSlash}
                             toolCallsDefaultState={props.toolCallsDefaultState}
                             thoughtDefaultState={props.thoughtDefaultState}
                             canRetry={!props.isStreaming && Boolean(findPrecedingUserText(idx()))}

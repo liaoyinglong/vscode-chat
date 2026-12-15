@@ -3,6 +3,7 @@ import {
   BUILTIN_SLASH_COMMANDS,
   detectSlashTrigger,
   filterAndRankSlashItems,
+  matchSlashCodeToken,
 } from '../src/webview/utils/slashTrigger.ts';
 
 describe('detectSlashTrigger', () => {
@@ -77,5 +78,45 @@ describe('filterAndRankSlashItems', () => {
     const results = filterAndRankSlashItems(sampleItems, match);
     expect(results[0]?.name).toBe('review-code');
     expect(results.every((i) => i.kind === 'skill')).toBe(true);
+  });
+});
+
+describe('matchSlashCodeToken', () => {
+  const sampleItems = [
+    {
+      name: 'fstack-build',
+      description: 'Build plan',
+      kind: 'skill' as const,
+      insertText: '/skill:fstack-build',
+    },
+    {
+      name: 'commit',
+      description: 'Create git commit',
+      kind: 'command' as const,
+      insertText: '/commit',
+    },
+  ];
+
+  it('matches supported skills and commands with / prefix and explicit /skill: prefix', () => {
+    expect(matchSlashCodeToken('/fstack-build', sampleItems)?.insertText).toBe('/skill:fstack-build');
+    expect(matchSlashCodeToken(' /skill:fstack-build ', sampleItems)?.insertText).toBe(
+      '/skill:fstack-build'
+    );
+    expect(matchSlashCodeToken('/commit', sampleItems)?.insertText).toBe('/commit');
+    expect(matchSlashCodeToken('/new', sampleItems)?.insertText).toBe('/new');
+  });
+
+  it('matches $ prefix for skills only', () => {
+    expect(matchSlashCodeToken('$fstack-build', sampleItems)?.insertText).toBe('/skill:fstack-build');
+    expect(matchSlashCodeToken('$commit', sampleItems)).toBeNull();
+    expect(matchSlashCodeToken('$new', sampleItems)).toBeNull();
+  });
+
+  it('rejects unsupported tokens, file paths, plain names, and whitespace', () => {
+    expect(matchSlashCodeToken('/unknown-cmd', sampleItems)).toBeNull();
+    expect(matchSlashCodeToken('/skill:commit', sampleItems)).toBeNull();
+    expect(matchSlashCodeToken('/src/a.ts', sampleItems)).toBeNull();
+    expect(matchSlashCodeToken('fstack-build', sampleItems)).toBeNull();
+    expect(matchSlashCodeToken('/fstack-build arg', sampleItems)).toBeNull();
   });
 });

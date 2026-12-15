@@ -197,7 +197,11 @@ export function App() {
     text: string;
     prompt?: string;
   } | null>(null);
-  const [pendingDraft, setPendingDraft] = createSignal<{ seq: number; text: string } | null>(null);
+  const [pendingDraft, setPendingDraft] = createSignal<{
+    seq: number;
+    text: string;
+    mode?: 'replace' | 'insert';
+  } | null>(null);
   const [focusRequest, setFocusRequest] = createSignal(0);
   let quoteSeq = 0;
   let draftSeq = 0;
@@ -239,7 +243,15 @@ export function App() {
     if (!trimmed) {
       return;
     }
-    setPendingDraft({ seq: ++draftSeq, text: trimmed });
+    setPendingDraft({ seq: ++draftSeq, text: trimmed, mode: 'replace' });
+  };
+
+  const insertSlashToken = (token: string) => {
+    const trimmed = token.trim();
+    if (!trimmed) {
+      return;
+    }
+    setPendingDraft({ seq: ++draftSeq, text: trimmed, mode: 'insert' });
   };
 
   onMount(() => {
@@ -418,6 +430,8 @@ export function App() {
           turns={activeTurns()}
           isStreaming={isTurnStreaming()}
           workspaceRoot={chatState.workspaceRoot}
+          slashItems={chatState.slashItems}
+          onInsertSlash={insertSlashToken}
           toolCallsDefaultState={chatState.settings.toolCallsDefaultState}
           thoughtDefaultState={chatState.settings.thoughtDefaultState}
           onQuote={insertQuote}
