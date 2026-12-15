@@ -34,11 +34,17 @@ function resolveModuleDir(): string {
 
 function resolveDashboardDir(): string {
   const moduleDir = resolveModuleDir();
-  const builtNextToServer = path.join(moduleDir, 'dashboard');
-  if (fs.existsSync(path.join(builtNextToServer, 'index.html'))) {
-    return builtNextToServer;
+  const candidates = [
+    path.join(moduleDir, '..', '..', 'webui', 'dist'),
+    path.join(moduleDir, 'dashboard'),
+    path.join(moduleDir, '..', 'dist', 'dashboard'),
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, 'index.html'))) {
+      return dir;
+    }
   }
-  return path.join(moduleDir, '..', 'dist', 'dashboard');
+  return candidates[0];
 }
 
 export interface HonoBindings {

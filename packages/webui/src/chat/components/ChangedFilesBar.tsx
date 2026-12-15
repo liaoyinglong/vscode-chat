@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { createMemo, createSignal, For, Show } from 'solid-js';
+import { useChatHost } from '../hostContext';
 import type { ToolCallItem } from '../types';
-import { postToExtension } from '../vscodeApi';
 import { ChevronDownIcon } from './Icons';
 
 interface AggregatedFileDiff {
@@ -221,6 +221,7 @@ function countLineDelta(oldText: string, newText: string): { added: number; remo
 }
 
 export function ChangedFilesBar(props: { toolCalls: ToolCallItem[] }) {
+  const host = useChatHost();
   const files = createMemo<AggregatedFileDiff[]>(() => {
     const byPath = new Map<string, { oldText: string; newText: string; editCount: number }>();
     for (const tc of props.toolCalls) {
@@ -306,13 +307,10 @@ export function ChangedFilesBar(props: { toolCalls: ToolCallItem[] }) {
                     title={`Open Diff: ${file.path}`}
                     {...stylex.props(styles.rowMain)}
                     onClick={() =>
-                      postToExtension({
-                        type: 'webview/openDiff',
-                        payload: {
-                          path: file.path,
-                          oldText: file.oldText,
-                          newText: file.newText,
-                        },
+                      host.openDiff?.({
+                        path: file.path,
+                        oldText: file.oldText,
+                        newText: file.newText,
                       })
                     }
                   >
@@ -331,9 +329,8 @@ export function ChangedFilesBar(props: { toolCalls: ToolCallItem[] }) {
                       title={`Open file: ${file.path}`}
                       {...stylex.props(styles.openBtn)}
                       onClick={() =>
-                        postToExtension({
-                          type: 'webview/openFile',
-                          payload: { path: file.path },
+                        host.openFile?.({
+                          path: file.path,
                         })
                       }
                     >

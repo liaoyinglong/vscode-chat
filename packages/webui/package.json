@@ -1,0 +1,34 @@
+{
+  "name": "@vscode-chat/webui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/chat/index.ts",
+  "exports": {
+    "./chat": "./src/chat/index.ts",
+    "./chat/*": "./src/chat/*"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "watch": "vite build --watch",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@solidjs/router": "^0.15.4",
+    "@stylexjs/stylex": "^0.19.2",
+    "@vscode-chat/daemon": "workspace:*",
+    "@vscode-chat/shared": "workspace:*",
+    "beautiful-mermaid": "^1.1.3",
+    "hono": "^5.0.2",
+    "marked": "^18.4.1",
+    "solid-js": "^1.9.20",
+    "uqr": "^0.1.3"
+  },
+  "devDependencies": {
+    "@stylexjs/unplugin": "^0.19.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vite-plugin-solid": "^2.11.17"
+  }
+}

@@ -1,8 +1,8 @@
 import * as stylex from '@stylexjs/stylex';
 import { createEffect, createSignal, For, Show } from 'solid-js';
+import { useChatHost } from '../hostContext';
 import type { ToolCallItem } from '../types';
 import { formatToolCallTitle } from '../utils/toolCallFormat';
-import { postToExtension } from '../vscodeApi';
 import { ChevronDownIcon } from './Icons';
 
 const styles = stylex.create({
@@ -196,6 +196,7 @@ export function ToolCallCard(props: {
   showDivider?: boolean;
   onOpenDetails?: () => void;
 }) {
+  const host = useChatHost();
   const statusStyle = () => {
     switch (props.item.status) {
       case 'completed':
@@ -243,14 +244,11 @@ export function ToolCallCard(props: {
                 {...stylex.props(styles.actionBtn)}
                 onClick={(e) => {
                   e.stopPropagation();
-                  postToExtension({
-                    type: 'webview/openDiff',
-                    payload: {
-                      path: diff().path,
-                      oldText: diff().oldText,
-                      newText: diff().newText,
-                      title: `${props.item.title}`,
-                    },
+                  host.openDiff?.({
+                    path: diff().path,
+                    oldText: diff().oldText,
+                    newText: diff().newText,
+                    title: `${props.item.title}`,
                   });
                 }}
               >

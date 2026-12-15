@@ -5,14 +5,22 @@
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./httpApp": {
+      "types": "./dist/httpApp.d.ts",
+      "default": "./dist/httpApp.js"
+    }
+  },
   "bin": {
     "duneagent": "./dist/cli.js"
   },
   "scripts": {
-    "build:dashboard": "vite build --config vite.config.dashboard.mts",
-    "build": "tsc -p tsconfig.json && pnpm run build:dashboard",
-    "watch:dashboard": "vite build --config vite.config.dashboard.mts --watch",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p dashboard/tsconfig.json",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run test"
   },
   "dependencies": {
@@ -26,13 +34,6 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@solidjs/router": "^0.15.4",
-    "@stylexjs/stylex": "^0.19.2",
-    "@stylexjs/unplugin": "^0.19.2",
-    "@types/ws": "^8.18.2",
-    "solid-js": "^1.9.20",
-    "uqr": "^0.1.3",
-    "vite": "^8.4.2",
-    "vite-plugin-solid": "^2.11.17"
+    "@types/ws": "^8.18.2"
   }
 }

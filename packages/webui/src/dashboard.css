@@ -14,6 +14,24 @@
   --font-sans: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --chat-font-size: 14px;
+  --vscode-font-family: var(--font-sans);
+  --vscode-editor-font-family: var(--font-mono);
+  --vscode-foreground: var(--text);
+  --vscode-descriptionForeground: var(--muted);
+  --vscode-editor-background: var(--surface);
+  --vscode-editorWidget-background: var(--surface);
+  --vscode-textCodeBlock-background: color-mix(in srgb, var(--text) 5%, transparent);
+  --vscode-textBlockQuote-border: var(--line-strong);
+  --vscode-textLink-foreground: var(--accent);
+  --vscode-button-background: var(--accent);
+  --vscode-button-foreground: #FFFFFF;
+  --vscode-testing-iconPassed: #10B981;
+  --vscode-editorWarning-foreground: var(--warn);
+  --vscode-errorForeground: var(--danger);
+  --vscode-input-background: var(--bg);
+  --vscode-input-border: var(--line);
+  --vscode-focusBorder: var(--accent);
 }
 
 @media (prefers-color-scheme: dark) {

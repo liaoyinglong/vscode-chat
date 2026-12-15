@@ -1,9 +1,16 @@
 import * as stylex from '@stylexjs/stylex';
 import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js';
-import { ChatTimeline } from './components/ChatTimeline';
-import { Composer } from './components/Composer';
-import { HistoryIcon, OpenTabIcon, PlusIcon, SettingsIcon } from './components/Icons';
-import { SessionDrawer } from './components/SessionDrawer';
+import {
+  ChatHostProvider,
+  ChatTimeline,
+  Composer,
+  HistoryIcon,
+  OpenTabIcon,
+  PlusIcon,
+  SessionDrawer,
+  SettingsIcon,
+  type ChatHostBridge,
+} from '@vscode-chat/webui/chat';
 import {
   chatState,
   enqueueUserPrompt,
@@ -327,7 +334,46 @@ export function App() {
     />
   );
 
+  const vscodeHost: ChatHostBridge = {
+    workspaceName: () => chatState.workspaceName,
+    openFile: (payload) => {
+      postToExtension({
+        type: 'webview/openFile',
+        payload: {
+          path: payload.path,
+          line: payload.line ?? undefined,
+          endLine: payload.endLine ?? undefined,
+        },
+      });
+    },
+    openDiff: (payload) => {
+      postToExtension({
+        type: 'webview/openDiff',
+        payload,
+      });
+    },
+    searchFiles: (query) => {
+      postToExtension({
+        type: 'webview/searchFiles',
+        payload: { query },
+      });
+    },
+    resolveDroppedFiles: (uris) => {
+      postToExtension({
+        type: 'webview/resolveDroppedFiles',
+        payload: { uris },
+      });
+    },
+    onDroppedFilesResolved: (handler) =>
+      onExtensionMessage((message) => {
+        if (message.type === 'host/droppedFilesResolved') {
+          handler(message.payload.files);
+        }
+      }),
+  };
+
   return (
+    <ChatHostProvider host={vscodeHost}>
     <div
       {...stylex.props(styles.shell)}
       style={{ '--chat-font-size': `${chatState.settings.fontSize}px` }}
@@ -442,5 +488,6 @@ export function App() {
         {renderComposer(false)}
       </Show>
     </div>
+    </ChatHostProvider>
   );
 }

@@ -9,7 +9,7 @@ import {
   parseStructuredToolData,
   resolveToolFilePath,
   stripDuplicateQuestionMarkdown,
-} from '../src/webview/utils/toolCallFormat.ts';
+} from '../../../packages/webui/src/chat/utils/toolCallFormat.ts';
 
 describe('extractRawOutputText', () => {
   it('extracts text from strings, known object keys, and content arrays', () => {

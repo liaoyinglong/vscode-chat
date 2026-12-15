@@ -60,9 +60,10 @@ function main() {
   const linkPath = path.join(binDir, binName);
 
   if (!skipBuild) {
-    console.log('Building @vscode-chat/shared and @vscode-chat/daemon...');
+    console.log('Building @vscode-chat/shared, @vscode-chat/daemon, and @vscode-chat/webui...');
     runOrExit('pnpm', ['run', 'build:shared']);
     runOrExit('pnpm', ['run', 'build:daemon']);
+    runOrExit('pnpm', ['run', 'build:webui']);
   }
 
   if (!fs.existsSync(cliPath)) {

@@ -6,7 +6,8 @@ import { Portal } from 'solid-js/web';
 import { parseFileReference } from '@vscode-chat/shared/fileLink';
 import type { SlashCommandItem } from '@vscode-chat/shared/protocol';
 import { matchSlashCodeToken } from '../utils/slashTrigger';
-import { postToExtension } from '../vscodeApi';
+import { useChatHost } from '../hostContext';
+import type { OpenFilePayload } from '../types';
 import { CloseIcon } from './Icons';
 
 const styles = stylex.create({
@@ -459,6 +460,7 @@ function CodeBlock(props: { lang?: string; text: string }) {
 interface InlineRenderContext {
   slashItems?: SlashCommandItem[];
   onInsertSlash?: (insertText: string) => void;
+  onOpenFile?: (payload: OpenFilePayload) => void;
 }
 
 function renderInlineTokens(
@@ -512,13 +514,10 @@ function renderInlineTokens(
                     type="button"
                     {...stylex.props(styles.inlineCodeBtn)}
                     onClick={() =>
-                      postToExtension({
-                        type: 'webview/openFile',
-                        payload: {
-                          path: target.path,
-                          line: target.line,
-                          endLine: target.endLine,
-                        },
+                      ctx?.onOpenFile?.({
+                        path: target.path,
+                        line: target.line,
+                        endLine: target.endLine,
                       })
                     }
                   >
@@ -548,13 +547,10 @@ function renderInlineTokens(
                     {...stylex.props(styles.link)}
                     onClick={(e) => {
                       e.preventDefault();
-                      postToExtension({
-                        type: 'webview/openFile',
-                        payload: {
-                          path: localTarget?.path ?? trimmedHref,
-                          line: localTarget?.line,
-                          endLine: localTarget?.endLine,
-                        },
+                      ctx?.onOpenFile?.({
+                        path: localTarget?.path ?? trimmedHref,
+                        line: localTarget?.line,
+                        endLine: localTarget?.endLine,
                       });
                     }}
                   >
@@ -687,6 +683,7 @@ export function MarkdownRenderer(props: {
   slashItems?: SlashCommandItem[];
   onInsertSlash?: (insertText: string) => void;
 }) {
+  const host = useChatHost();
   const tokens = createMemo(() =>
     marked.lexer(props.text, { gfm: true, breaks: true })
   );
@@ -698,6 +695,7 @@ export function MarkdownRenderer(props: {
           renderBlockToken(token, {
             slashItems: props.slashItems,
             onInsertSlash: props.onInsertSlash,
+            onOpenFile: host.openFile,
           })
         }
       </For>

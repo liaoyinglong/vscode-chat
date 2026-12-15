@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
-import { chatState } from '../state/chatStore';
+import { useChatHost } from '../hostContext';
 import type { ToolCallItem } from '../types';
 import {
   formatToolCallTitle,
@@ -16,7 +16,6 @@ import {
   type StructuredStepsData,
   type StructuredToolData,
 } from '../utils/toolCallFormat';
-import { postToExtension } from '../vscodeApi';
 import { CheckIcon, CloseIcon, CopyIcon } from './Icons';
 
 const styles = stylex.create({
@@ -495,8 +494,9 @@ function CopySectionButton(props: { text: string; label: string }) {
 }
 
 function StructuredCommandView(props: { data: StructuredCommandData }) {
+  const host = useChatHost();
   const showCwd = () =>
-    Boolean(props.data.cwd) && !isCurrentWorkspaceCwd(props.data.cwd, chatState.workspaceName);
+    Boolean(props.data.cwd) && !isCurrentWorkspaceCwd(props.data.cwd, host.workspaceName?.() ?? null);
 
   return (
     <>
@@ -557,6 +557,7 @@ function StructuredCommandView(props: { data: StructuredCommandData }) {
 }
 
 function StructuredFileOpView(props: { data: StructuredFileOpData }) {
+  const host = useChatHost();
   const lineSuffix = () => {
     if (props.data.startLine !== undefined && props.data.endLine !== undefined) {
       return `:${props.data.startLine}-${props.data.endLine}`;
@@ -578,9 +579,9 @@ function StructuredFileOpView(props: { data: StructuredFileOpData }) {
             type="button"
             {...stylex.props(styles.locationLink)}
             onClick={() =>
-              postToExtension({
-                type: 'webview/openFile',
-                payload: { path: props.data.path, line: props.data.startLine },
+              host.openFile?.({
+                path: props.data.path,
+                line: props.data.startLine,
               })
             }
           >
@@ -820,8 +821,9 @@ function StructuredCodemodeView(props: { data: StructuredCodemodeData }) {
 }
 
 function StructuredMcpView(props: { data: StructuredMcpData }) {
+  const host = useChatHost();
   const showCwd = () =>
-    Boolean(props.data.cwd) && !isCurrentWorkspaceCwd(props.data.cwd, chatState.workspaceName);
+    Boolean(props.data.cwd) && !isCurrentWorkspaceCwd(props.data.cwd, host.workspaceName?.() ?? null);
 
   const argsText = () => {
     if (props.data.rawArgumentsText) {
@@ -908,16 +910,17 @@ function StructuredToolView(props: { data: StructuredToolData }) {
 }
 
 function StructuredAgyFastView(props: { data: StructuredAgyFastData }) {
+  const host = useChatHost();
   const openFile = (filePath: string, line?: number) => {
     const resolved = resolveToolFilePath(filePath, props.data.cwd);
-    postToExtension({
-      type: 'webview/openFile',
-      payload: { path: resolved, line },
+    host.openFile?.({
+      path: resolved,
+      line,
     });
   };
 
   const showCwd = () =>
-    Boolean(props.data.cwd) && !isCurrentWorkspaceCwd(props.data.cwd, chatState.workspaceName);
+    Boolean(props.data.cwd) && !isCurrentWorkspaceCwd(props.data.cwd, host.workspaceName?.() ?? null);
 
   return (
     <>
@@ -1100,6 +1103,7 @@ export function ToolCallDetailModal(props: {
   onChangeIndex: (nextIndex: number) => void;
   onClose: () => void;
 }) {
+  const host = useChatHost();
   const [viewMode, setViewMode] = createSignal<'structured' | 'raw'>('structured');
   const current = () => props.items[props.index] ?? props.items[0];
   const hasMultiple = () => props.items.length > 1;
@@ -1211,14 +1215,11 @@ export function ToolCallDetailModal(props: {
                         type="button"
                         {...stylex.props(styles.actionBtn)}
                         onClick={() =>
-                          postToExtension({
-                            type: 'webview/openDiff',
-                            payload: {
-                              path: diff().path,
-                              oldText: diff().oldText,
-                              newText: diff().newText,
-                              title: `${item().title}`,
-                            },
+                          host.openDiff?.({
+                            path: diff().path,
+                            oldText: diff().oldText,
+                            newText: diff().newText,
+                            title: `${item().title}`,
                           })
                         }
                       >
@@ -1263,9 +1264,9 @@ export function ToolCallDetailModal(props: {
                                   type="button"
                                   {...stylex.props(styles.locationLink)}
                                   onClick={() =>
-                                    postToExtension({
-                                      type: 'webview/openFile',
-                                      payload: { path: loc.path, line: loc.line },
+                                    host.openFile?.({
+                                      path: loc.path,
+                                      line: loc.line,
                                     })
                                   }
                                 >

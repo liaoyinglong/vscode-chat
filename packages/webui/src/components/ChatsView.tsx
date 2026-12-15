@@ -12,7 +12,11 @@ import type {
 } from '../types';
 import { wsClient, type WsEventEnvelope } from '../wsClient';
 import { fmtAgo } from '../utils';
-import { ChatMarkdown } from './ChatMarkdown';
+import {
+  ChatHostProvider,
+  ChatTimeline,
+  type ChatTurn as SharedChatTurn,
+} from '../chat';
 
 interface PendingAttachment {
   id: string;
@@ -962,17 +966,38 @@ export function ChatsView(props: ChatsViewProps) {
     if (ev.type === 'acp/toolCall') {
       const callId = typeof p.toolCallId === 'string' ? p.toolCallId : String(p.id ?? Date.now());
       const callTitle = typeof p.title === 'string' ? p.title : typeof p.kind === 'string' ? p.kind : 'tool';
+      const kind = typeof p.kind === 'string' ? p.kind : undefined;
       const status = typeof p.status === 'string' ? p.status : undefined;
+      const rawInput = 'rawInput' in p ? p.rawInput : undefined;
+      const rawOutput = 'rawOutput' in p ? p.rawOutput : undefined;
+      const locations = Array.isArray(p.locations)
+        ? (p.locations as Array<{ path: string; line?: number | null }>)
+        : undefined;
+      const diff =
+        p.diff && typeof p.diff === 'object'
+          ? (p.diff as { path: string; oldText?: string | null; newText: string })
+          : undefined;
       setStreaming(true);
       setTurns((prev) => {
         const next = ensureAssistantTurn(prev).slice();
         const last = next[next.length - 1];
         const calls: ChatToolCall[] = (last.toolCalls ?? []).slice();
         const idx = calls.findIndex((c) => c.id === callId);
+        const merged: ChatToolCall = {
+          ...(idx >= 0 ? calls[idx] : { id: callId, title: callTitle }),
+          id: callId,
+          title: callTitle,
+          ...(kind !== undefined ? { kind } : {}),
+          ...(status !== undefined ? { status } : {}),
+          ...(rawInput !== undefined ? { rawInput } : {}),
+          ...(rawOutput !== undefined ? { rawOutput } : {}),
+          ...(locations !== undefined ? { locations } : {}),
+          ...(diff !== undefined ? { diff } : {}),
+        };
         if (idx >= 0) {
-          calls[idx] = { ...calls[idx], title: callTitle, status };
+          calls[idx] = merged;
         } else {
-          calls.push({ id: callId, title: callTitle, status });
+          calls.push(merged);
         }
         next[next.length - 1] = { ...last, toolCalls: calls };
         return next;
@@ -1413,26 +1438,26 @@ export function ChatsView(props: ChatsViewProps) {
           </Show>
         </div>
 
-        <div ref={timelineRef} {...stylex.props(styles.timeline)}>
-          <Show
-            when={activeSessionId()}
-            fallback={
-              <div {...stylex.props(styles.emptyWrap)}>
-                <div {...stylex.props(styles.emptyIcon)}>
-                  <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H6.5L3 14v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" />
-                  </svg>
-                </div>
-                <div {...stylex.props(styles.emptyTitle)}>Start a conversation</div>
-                <div {...stylex.props(styles.emptyDesc)}>
-                  Select an existing session or start a new chat in {activeWorkspaceName() || 'your workspace'}.
-                </div>
-              </div>
-            }
-          >
-            <For
-              each={turns()}
-              fallback={
+        <Show
+          when={activeSessionId() && turns().length > 0}
+          fallback={
+            <div ref={timelineRef} {...stylex.props(styles.timeline)}>
+              <Show
+                when={activeSessionId()}
+                fallback={
+                  <div {...stylex.props(styles.emptyWrap)}>
+                    <div {...stylex.props(styles.emptyIcon)}>
+                      <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H6.5L3 14v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" />
+                      </svg>
+                    </div>
+                    <div {...stylex.props(styles.emptyTitle)}>Start a conversation</div>
+                    <div {...stylex.props(styles.emptyDesc)}>
+                      Select an existing session or start a new chat in {activeWorkspaceName() || 'your workspace'}.
+                    </div>
+                  </div>
+                }
+              >
                 <div {...stylex.props(styles.emptyWrap)}>
                   <div {...stylex.props(styles.emptyDesc)}>
                     {loading()
@@ -1442,54 +1467,58 @@ export function ChatsView(props: ChatsViewProps) {
                         : 'Connecting to daemon…'}
                   </div>
                 </div>
-              }
-            >
-              {(turn) => (
-                <Show
-                  when={turn.role === 'user'}
-                  fallback={
-                    <div {...stylex.props(styles.turnAssistant)}>
-                      <Show when={turn.thought}>
-                        <details {...stylex.props(styles.thoughtDetails)}>
-                          <summary {...stylex.props(styles.thoughtSummary)}>Thought</summary>
-                          <div {...stylex.props(styles.thoughtBody)}>{turn.thought}</div>
-                        </details>
-                      </Show>
-                      <Show when={(turn.toolCalls ?? []).length > 0}>
-                        <ToolCallsGroup calls={turn.toolCalls ?? []} />
-                      </Show>
-                      <Show when={turn.text}>
-                        <ChatMarkdown text={turn.text} />
-                      </Show>
-                      <Show when={turn.error}>
-                        <div {...stylex.props(styles.turnErr)} role="alert">
-                          {turn.error}
-                        </div>
-                      </Show>
-                    </div>
-                  }
-                >
-                  <div {...stylex.props(styles.turnUserWrap)}>
-                    <div {...stylex.props(styles.turnUser)}>{turn.text}</div>
-                    <Show when={(turn.skillRefs ?? []).length > 0}>
-                      <div {...stylex.props(styles.skillRow)}>
-                        <For each={turn.skillRefs ?? []}>
-                          {(ref) => <span {...stylex.props(styles.skillChip)}>/{ref.name}</span>}
-                        </For>
-                      </div>
-                    </Show>
-                  </div>
-                </Show>
+              </Show>
+            </div>
+          }
+        >
+          <ChatHostProvider host={{ workspaceName: () => activeWorkspaceName() || null }}>
+            <ChatTimeline
+              turns={turns().map(
+                (t): SharedChatTurn => ({
+                  id: t.id,
+                  role: t.role,
+                  text: t.text,
+                  thought: t.thought,
+                  skillRefs: t.skillRefs,
+                  error: t.error,
+                  isStreaming: t.isStreaming,
+                  createdAt: t.timestamp,
+                  toolCalls: t.toolCalls?.map((tc) => ({
+                    toolCallId: tc.id,
+                    title: tc.title,
+                    kind: tc.kind,
+                    status: tc.status,
+                    rawInput: tc.rawInput,
+                    rawOutput: tc.rawOutput ?? tc.output,
+                    locations: tc.locations,
+                    diff: tc.diff,
+                  })),
+                })
               )}
-            </For>
-            <Show when={streaming()}>
-              <div {...stylex.props(styles.typingRow)}>
-                <span {...stylex.props(styles.typingDot)} />
-                <span>Generating…</span>
-              </div>
-            </Show>
-          </Show>
-        </div>
+              isStreaming={streaming()}
+              workspaceRoot={selectedCwd() || null}
+              slashItems={slashCommands().map((s) => ({
+                ...s,
+                kind: s.kind ?? 'command',
+                description: s.description ?? '',
+              }))}
+              toolCallsDefaultState="collapsed"
+              thoughtDefaultState="collapsed"
+              onQuote={(quoteText) => {
+                setDraft((prev) => (prev ? `${prev}\n> ${quoteText}` : `> ${quoteText}\n`));
+              }}
+              onEditPrompt={(nextDraft) => {
+                setDraft(nextDraft);
+              }}
+              onRetryPrompt={(promptText) => {
+                setDraft(promptText);
+              }}
+              onAnswerQuestion={(answerText) => {
+                setDraft(answerText);
+              }}
+            />
+          </ChatHostProvider>
+        </Show>
 
         <Show when={activeSessionId()}>
           <div {...stylex.props(styles.composerOuter)}>

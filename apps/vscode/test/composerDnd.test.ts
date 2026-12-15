@@ -9,7 +9,7 @@ import {
   syncImageChips,
   syncMentionChips,
   type DataTransferLike,
-} from '../src/webview/utils/composerDnd.js';
+} from '../../../packages/webui/src/chat/utils/composerDnd.ts';
 
 function makeDt(
   entries: Record<string, string>,

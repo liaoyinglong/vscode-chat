@@ -12,6 +12,7 @@ import type {
   UsageQuotaState,
   WorkspaceFileItem,
 } from '@vscode-chat/shared/protocol';
+import { useChatHost } from '../hostContext';
 import type { QueuedPromptItem } from '../types';
 import {
   extractDroppedUris,
@@ -32,7 +33,6 @@ import {
   filterAndRankSlashItems,
   type SlashTriggerMatch,
 } from '../utils/slashTrigger';
-import { onExtensionMessage, postToExtension } from '../vscodeApi';
 import {
   AgyIcon,
   ArrowUpIcon,
@@ -1004,6 +1004,7 @@ export function Composer(props: {
   onClearReviewComments: () => void;
   onRevealReviewComment: (id: string) => void;
 }) {
+  const host = useChatHost();
   const [text, setText] = createSignal('');
   const [mentions, setMentions] = createSignal<string[]>([]);
   const [images, setImages] = createSignal<PastedImageItem[]>([]);
@@ -1256,10 +1257,7 @@ export function Composer(props: {
     setMentionMatch(match);
     if (match) {
       setSelectedIndex(0);
-      postToExtension({
-        type: 'webview/searchFiles',
-        payload: { query: match.query },
-      });
+      host.searchFiles?.(match.query);
     }
   };
 
@@ -1403,10 +1401,7 @@ export function Composer(props: {
     }
 
     if (uris.length > 0) {
-      postToExtension({
-        type: 'webview/resolveDroppedFiles',
-        payload: { uris },
-      });
+      host.resolveDroppedFiles?.(uris);
       return;
     }
 
@@ -1421,12 +1416,12 @@ export function Composer(props: {
     }
   };
 
-  const stopDroppedListener = onExtensionMessage((message) => {
-    if (message.type === 'host/droppedFilesResolved') {
-      insertMentions(message.payload.files);
-    }
+  const stopDroppedListener = host.onDroppedFilesResolved?.((files) => {
+    insertMentions(files);
   });
-  onCleanup(stopDroppedListener);
+  if (stopDroppedListener) {
+    onCleanup(stopDroppedListener);
+  }
 
   const attachImageFiles = async (files: File[]) => {
     const imageFiles = files.filter((f) => f.type.startsWith('image/'));

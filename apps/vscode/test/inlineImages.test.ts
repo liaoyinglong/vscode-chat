@@ -3,7 +3,7 @@ import {
   insertImageTokenAtCursor,
   nextImageTokenLabel,
   removeImageTokenFromText,
-} from '../src/webview/utils/inlineImages.ts';
+} from '../../../packages/webui/src/chat/utils/inlineImages.ts';
 
 describe('nextImageTokenLabel', () => {
   it('returns the lowest unused [#imageN] placeholder', () => {

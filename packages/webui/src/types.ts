@@ -178,6 +178,10 @@ export interface ChatToolCall {
   kind?: string;
   status?: string;
   output?: string;
+  rawInput?: unknown;
+  rawOutput?: unknown;
+  locations?: Array<{ path: string; line?: number | null }>;
+  diff?: { path: string; oldText?: string | null; newText: string };
 }
 
 export interface ChatTurn {

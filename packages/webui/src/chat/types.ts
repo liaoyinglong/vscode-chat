@@ -1,0 +1,122 @@
+import type {
+  AcpConnectionState,
+  AgentDescriptor,
+  AgentId,
+  CacheDropInfo,
+  ChatUiSettings,
+  ContextUsageState,
+  ImageAttachment,
+  KeepaliveSessionStatus,
+  PersistedTurnSkillRef,
+  ReviewCommentItem,
+  SessionConfigState,
+  SlashCommandItem,
+  UsageQuotaState,
+  WebviewPlacement,
+  WorkspaceFileItem,
+} from '@vscode-chat/shared/protocol';
+
+export interface ToolCallItem {
+  toolCallId: string;
+  title: string;
+  kind?: string;
+  status?: string;
+  rawInput?: unknown;
+  rawOutput?: unknown;
+  locations?: Array<{ path: string; line?: number | null }>;
+  diff?: { path: string; oldText?: string | null; newText: string };
+}
+
+export interface ChatTurnImage {
+  id: string;
+  token: string;
+  mimeType: string;
+  dataUrl: string;
+  name?: string;
+}
+
+export interface ChatTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  images?: ChatTurnImage[];
+  skillRefs?: PersistedTurnSkillRef[];
+  thought?: string;
+  toolCalls?: ToolCallItem[];
+  isStreaming?: boolean;
+  stopReason?: string;
+  error?: string;
+  cacheDrop?: CacheDropInfo;
+  createdAt: number;
+  completedAt?: number;
+}
+
+export interface ChatSessionState {
+  id: string;
+  title: string;
+  turns: ChatTurn[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface QueuedPromptItem {
+  id: string;
+  sessionId: string;
+  text: string;
+  mentions?: string[];
+  reviewCommentIds?: string[];
+  images?: Array<ImageAttachment & { dataUrl: string }>;
+  createdAt: number;
+}
+
+export interface ChatRootState {
+  placement: WebviewPlacement;
+  workspaceName: string | null;
+  workspaceRoot: string | null;
+  agentId: AgentId;
+  availableAgents: AgentDescriptor[];
+  connectionState: AcpConnectionState;
+  connectionError?: string;
+  activeSessionId: string | null;
+  loadingSessionId: string | null;
+  sessions: Record<string, ChatSessionState>;
+  sessionOrder: string[];
+  reviewComments: ReviewCommentItem[];
+  queuedPrompts: QueuedPromptItem[];
+  workspaceFiles: WorkspaceFileItem[];
+  slashItems: SlashCommandItem[];
+  gitBranch: string | null;
+  quota: UsageQuotaState | null;
+  sessionConfig: SessionConfigState | null;
+  contextUsage: ContextUsageState | null;
+  keepaliveStatus: KeepaliveSessionStatus | null;
+  settings: ChatUiSettings;
+}
+
+export interface OpenFilePayload {
+  path: string;
+  line?: number | null;
+  endLine?: number | null;
+}
+
+export interface OpenDiffPayload {
+  path: string;
+  oldText?: string | null;
+  newText: string;
+  title?: string;
+}
+
+export interface ChatHostBridge {
+  /** Current workspace name used to hide redundant cwd labels in tool details. */
+  workspaceName?: () => string | null;
+  /** Open a workspace or local file reference (optional in browser SPA). */
+  openFile?: (payload: OpenFilePayload) => void;
+  /** Open a file diff view (optional in browser SPA). */
+  openDiff?: (payload: OpenDiffPayload) => void;
+  /** Search workspace files for @ mentions. */
+  searchFiles?: (query: string) => void;
+  /** Resolve dropped file URIs into workspace-relative mention paths. */
+  resolveDroppedFiles?: (uris: string[]) => void;
+  /** Subscribe to resolved dropped file mention paths. */
+  onDroppedFilesResolved?: (handler: (files: string[]) => void) => () => void;
+}

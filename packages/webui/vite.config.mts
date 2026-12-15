@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
-  root: path.resolve(__dirname, 'dashboard'),
+  root: __dirname,
   base: '/dashboard/',
   plugins: [
     stylex.vite({
@@ -16,11 +16,11 @@ export default defineConfig({
     solidPlugin(),
   ],
   build: {
-    outDir: path.resolve(__dirname, 'dist/dashboard'),
+    outDir: path.resolve(__dirname, 'dist'),
     emptyOutDir: true,
     sourcemap: true,
     rollupOptions: {
-      input: path.resolve(__dirname, 'dashboard/index.html'),
+      input: path.resolve(__dirname, 'index.html'),
       output: {
         entryFileNames: 'dashboard.js',
         chunkFileNames: 'chunks/[name].js',
@@ -36,6 +36,10 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': 'http://127.0.0.1:53827',
+      '/ws': {
+        target: 'ws://127.0.0.1:53827',
+        ws: true,
+      },
     },
   },
 });
