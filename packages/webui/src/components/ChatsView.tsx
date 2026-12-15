@@ -31,8 +31,9 @@ const styles = stylex.create({
     '@media (max-width: 760px)': {
       gridTemplateColumns: '1fr',
       backgroundColor: 'transparent',
-      height: 'calc(100dvh - 114px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))',
-      minHeight: 380,
+      height:
+        'calc(var(--vv-height, 100dvh) - 49px - var(--mobile-nav-offset, calc(65px + env(safe-area-inset-bottom, 0px))) - env(safe-area-inset-top, 0px))',
+      minHeight: 0,
     },
   },
   sidebar: {
@@ -279,6 +280,7 @@ const styles = stylex.create({
     backgroundColor: 'var(--surface)',
     '@media (max-width: 760px)': {
       backgroundColor: 'var(--bg)',
+      paddingBottom: 'env(safe-area-inset-bottom, 0px)',
     },
   },
   mainHeader: {
@@ -420,6 +422,7 @@ export interface ChatsViewProps {
   onRefreshWorkspaces: () => Promise<void>;
   onRouteSync: (workspace?: string, agentId?: AgentId, sessionId?: string) => void;
   onNotify: (msg: string, isError?: boolean) => void;
+  onMobileThreadChange?: (open: boolean) => void;
 }
 
 export function ChatsView(props: ChatsViewProps) {
@@ -446,6 +449,12 @@ export function ChatsView(props: ChatsViewProps) {
   const [loading, setLoading] = createSignal(false);
   const [wsConnected, setWsConnected] = createSignal(false);
   const [mobileShowChat, setMobileShowChat] = createSignal(Boolean(props.initialSessionId));
+  createEffect(() => {
+    props.onMobileThreadChange?.(mobileShowChat());
+  });
+  onCleanup(() => {
+    props.onMobileThreadChange?.(false);
+  });
   const [showAddPath, setShowAddPath] = createSignal(false);
   const [quickPath, setQuickPath] = createSignal('');
 

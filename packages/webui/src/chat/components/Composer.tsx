@@ -40,6 +40,7 @@ import {
   ChevronDownIcon,
   CloseIcon,
   PiIcon,
+  PlusIcon,
   SearchIcon,
   StopSquareIcon,
 } from './Icons';
@@ -521,8 +522,42 @@ const styles = stylex.create({
     minWidth: 0,
     flex: 1,
   },
+  hiddenFileInput: {
+    display: 'none',
+  },
+  attachBtn: {
+    display: 'none',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '26px',
+    height: '26px',
+    padding: 0,
+    borderRadius: '7px',
+    borderWidth: 0,
+    borderStyle: 'none',
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 9%, transparent)',
+    },
+    color: {
+      default: 'var(--vscode-descriptionForeground, #71717a)',
+      ':hover': 'var(--vscode-foreground, #e4e4e7)',
+    },
+    cursor: 'pointer',
+    flexShrink: 0,
+    transition: 'background-color 120ms ease, color 120ms ease',
+    '@media (max-width: 760px)': {
+      display: 'inline-flex',
+    },
+    '@media (pointer: coarse)': {
+      display: 'inline-flex',
+    },
+  },
   pickerWrap: {
-    position: 'relative',
+    position: {
+      default: 'relative',
+      '@media (max-width: 760px)': 'static',
+    },
     display: 'inline-flex',
     alignItems: 'center',
     minWidth: 0,
@@ -615,8 +650,22 @@ const styles = stylex.create({
     position: 'absolute',
     bottom: 'calc(100% + 8px)',
     left: 0,
-    width: 'min(460px, calc(100vw - 28px))',
-    height: '290px',
+    right: {
+      default: 'auto',
+      '@media (max-width: 760px)': 0,
+    },
+    width: {
+      default: 'min(460px, calc(100vw - 28px))',
+      '@media (max-width: 760px)': 'auto',
+    },
+    height: {
+      default: '290px',
+      '@media (max-width: 760px)': 'auto',
+    },
+    maxHeight: {
+      default: 'none',
+      '@media (max-width: 760px)': 'min(420px, calc(var(--vv-height, 100dvh) - 160px))',
+    },
     borderRadius: '12px',
     borderWidth: '1px',
     borderStyle: 'solid',
@@ -625,19 +674,41 @@ const styles = stylex.create({
     boxShadow: '0 12px 32px rgba(0, 0, 0, 0.24)',
     zIndex: 40,
     display: 'flex',
+    flexDirection: {
+      default: 'row',
+      '@media (max-width: 760px)': 'column',
+    },
     overflow: 'hidden',
   },
   agentRail: {
-    width: '42px',
+    width: {
+      default: '42px',
+      '@media (max-width: 760px)': 'auto',
+    },
     flexShrink: 0,
     display: 'flex',
-    flexDirection: 'column',
+    flexDirection: {
+      default: 'column',
+      '@media (max-width: 760px)': 'row',
+    },
     alignItems: 'center',
-    padding: '8px 4px',
+    padding: {
+      default: '8px 4px',
+      '@media (max-width: 760px)': '6px 8px',
+    },
     gap: '6px',
-    borderRightWidth: '1px',
+    borderRightWidth: {
+      default: '1px',
+      '@media (max-width: 760px)': 0,
+    },
     borderRightStyle: 'solid',
     borderRightColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent)',
+    borderBottomWidth: {
+      default: 0,
+      '@media (max-width: 760px)': '1px',
+    },
+    borderBottomStyle: 'solid',
+    borderBottomColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent)',
     backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 3%, transparent)',
   },
   agentRailBtn: {
@@ -668,11 +739,21 @@ const styles = stylex.create({
   modelColumn: {
     flex: 1,
     minWidth: 0,
+    minHeight: 0,
     display: 'flex',
     flexDirection: 'column',
-    borderRightWidth: '1px',
+    borderRightWidth: {
+      default: '1px',
+      '@media (max-width: 760px)': 0,
+    },
     borderRightStyle: 'solid',
     borderRightColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent)',
+    borderBottomWidth: {
+      default: 0,
+      '@media (max-width: 760px)': '1px',
+    },
+    borderBottomStyle: 'solid',
+    borderBottomColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent)',
   },
   searchBox: {
     display: 'flex',
@@ -697,13 +778,21 @@ const styles = stylex.create({
   modelList: {
     flex: 1,
     overflowY: 'auto',
+    overscrollBehavior: 'contain',
+    maxHeight: {
+      default: 'none',
+      '@media (max-width: 760px)': '220px',
+    },
     padding: '5px',
     display: 'flex',
     flexDirection: 'column',
     gap: '2px',
   },
   effortColumn: {
-    width: '132px',
+    width: {
+      default: '132px',
+      '@media (max-width: 760px)': 'auto',
+    },
     flexShrink: 0,
     display: 'flex',
     flexDirection: 'column',
@@ -712,8 +801,14 @@ const styles = stylex.create({
     fontSize: '11px',
     fontWeight: 600,
     color: 'var(--vscode-descriptionForeground, #71717a)',
-    padding: '9px 10px',
-    borderBottomWidth: '1px',
+    padding: {
+      default: '9px 10px',
+      '@media (max-width: 760px)': '6px 10px 2px 10px',
+    },
+    borderBottomWidth: {
+      default: '1px',
+      '@media (max-width: 760px)': 0,
+    },
     borderBottomStyle: 'solid',
     borderBottomColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent)',
     whiteSpace: 'nowrap',
@@ -721,10 +816,28 @@ const styles = stylex.create({
   effortList: {
     flex: 1,
     overflowY: 'auto',
+    overscrollBehavior: 'contain',
     padding: '5px',
     display: 'flex',
-    flexDirection: 'column',
-    gap: '2px',
+    flexDirection: {
+      default: 'column',
+      '@media (max-width: 760px)': 'row',
+    },
+    flexWrap: {
+      default: 'nowrap',
+      '@media (max-width: 760px)': 'wrap',
+    },
+    gap: {
+      default: '2px',
+      '@media (max-width: 760px)': '4px',
+    },
+  },
+  effortItem: {
+    width: {
+      default: '100%',
+      '@media (max-width: 760px)': 'auto',
+    },
+    gap: '6px',
   },
   menuItemLeft: {
     display: 'inline-flex',
@@ -1025,6 +1138,8 @@ export function Composer(props: {
   let pickerGroupRef: HTMLDivElement | undefined;
   let searchInputRef: HTMLInputElement | undefined;
   let slashPopupRef: HTMLDivElement | undefined;
+  let fileInputRef: HTMLInputElement | undefined;
+  let focusScrollTimer: number | undefined;
 
   onMount(() => {
     const onPointerDown = (e: PointerEvent) => {
@@ -1850,8 +1965,24 @@ export function Composer(props: {
               value={text()}
               placeholder="Ask anything... / commands & skills, @ files, paste images"
               {...stylex.props(styles.textarea)}
-              onFocus={() => setFocused(true)}
-              onBlur={() => setFocused(false)}
+              onFocus={() => {
+                setFocused(true);
+                if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 760px), (pointer: coarse)').matches) {
+                  if (focusScrollTimer !== undefined) {
+                    window.clearTimeout(focusScrollTimer);
+                  }
+                  focusScrollTimer = window.setTimeout(() => {
+                    textareaRef?.scrollIntoView({ block: 'nearest' });
+                  }, 120);
+                }
+              }}
+              onBlur={() => {
+                setFocused(false);
+                if (focusScrollTimer !== undefined) {
+                  window.clearTimeout(focusScrollTimer);
+                  focusScrollTimer = undefined;
+                }
+              }}
               onScroll={() => syncBackdropMetrics()}
               onPaste={(e) => {
                 const items = Array.from(e.clipboardData?.items ?? []);
@@ -1949,6 +2080,29 @@ export function Composer(props: {
 
           <div {...stylex.props(styles.footer)}>
             <div ref={pickerGroupRef} {...stylex.props(styles.footerLeft)}>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                {...stylex.props(styles.hiddenFileInput)}
+                onChange={(e) => {
+                  const files = Array.from(e.currentTarget.files ?? []);
+                  e.currentTarget.value = '';
+                  if (files.length > 0) {
+                    void attachImageFiles(files);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                aria-label="Attach image"
+                title="Attach image"
+                {...stylex.props(styles.attachBtn)}
+                onClick={() => fileInputRef?.click()}
+              >
+                <PlusIcon size={15} />
+              </button>
               <div {...stylex.props(styles.pickerWrap)}>
                 <button
                   type="button"
@@ -2090,6 +2244,7 @@ export function Composer(props: {
                                   aria-checked={isSelected()}
                                   {...stylex.props(
                                     styles.menuItem,
+                                    styles.effortItem,
                                     isSelected() && styles.menuItemSelected
                                   )}
                                   onClick={() => {

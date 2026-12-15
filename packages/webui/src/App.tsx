@@ -394,6 +394,16 @@ function AppShell() {
   const [toastState, setToastState] = createSignal<{ text: string; isError: boolean } | null>(null);
   const [auth, setAuth] = createSignal<AuthState | null>(null);
   const [workspaces, setWorkspaces] = createSignal<KnownWorkspaceItem[]>([]);
+  const [keyboardOpen, setKeyboardOpen] = createSignal(false);
+  const [chatThreadOpen, setChatThreadOpen] = createSignal(false);
+  const hideMobileNav = () => keyboardOpen() || (currentPage() === 'chats' && chatThreadOpen());
+
+  createEffect(() => {
+    document.documentElement.style.setProperty(
+      '--mobile-nav-offset',
+      hideMobileNav() ? '0px' : 'calc(65px + env(safe-area-inset-bottom, 0px))'
+    );
+  });
 
   const loadAuth = async () => {
     try {
@@ -615,11 +625,39 @@ function AppShell() {
     };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);
+    let vvTimer: number | undefined;
+    const syncViewport = () => {
+      const vv = window.visualViewport;
+      if (!vv) {
+        return;
+      }
+      const layoutHeight = window.innerHeight || document.documentElement.clientHeight;
+      const open = layoutHeight - vv.height > 120;
+      document.documentElement.style.setProperty('--vv-height', `${Math.round(vv.height)}px`);
+      setKeyboardOpen(open);
+    };
+    const scheduleSyncViewport = () => {
+      if (vvTimer !== undefined) {
+        window.clearTimeout(vvTimer);
+      }
+      vvTimer = window.setTimeout(syncViewport, 80);
+    };
+    syncViewport();
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', syncViewport);
+    vv?.addEventListener('scroll', syncViewport);
+    window.addEventListener('focusin', scheduleSyncViewport);
+    window.addEventListener('focusout', scheduleSyncViewport);
     onCleanup(() => {
       window.clearInterval(pollTimer);
       window.clearInterval(tickTimer);
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibility);
+      vv?.removeEventListener('resize', syncViewport);
+      vv?.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('focusin', scheduleSyncViewport);
+      window.removeEventListener('focusout', scheduleSyncViewport);
+      if (vvTimer !== undefined) window.clearTimeout(vvTimer);
       if (toastTimer !== undefined) window.clearTimeout(toastTimer);
     });
   });
@@ -753,6 +791,7 @@ function AppShell() {
               )
             }
             onNotify={toast}
+            onMobileThreadChange={setChatThreadOpen}
           />
         </Show>
 
@@ -841,27 +880,29 @@ function AppShell() {
         </Show>
       </main>
 
-      <nav {...stylex.props(styles.mobileNav)} aria-label="Primary mobile navigation">
-        <A
-          href="/"
-          end
-          {...stylex.props(styles.mobileNavBtn, currentPage() === 'dashboard' && styles.mobileNavBtnActive)}
-        >
-          Dashboard
-        </A>
-        <A
-          href="/chats"
-          {...stylex.props(styles.mobileNavBtn, currentPage() === 'chats' && styles.mobileNavBtnActive)}
-        >
-          Chats
-        </A>
-        <A
-          href="/pairing"
-          {...stylex.props(styles.mobileNavBtn, currentPage() === 'pairing' && styles.mobileNavBtnActive)}
-        >
-          Pairing
-        </A>
-      </nav>
+      <Show when={!hideMobileNav()}>
+        <nav {...stylex.props(styles.mobileNav)} aria-label="Primary mobile navigation">
+          <A
+            href="/"
+            end
+            {...stylex.props(styles.mobileNavBtn, currentPage() === 'dashboard' && styles.mobileNavBtnActive)}
+          >
+            Dashboard
+          </A>
+          <A
+            href="/chats"
+            {...stylex.props(styles.mobileNavBtn, currentPage() === 'chats' && styles.mobileNavBtnActive)}
+          >
+            Chats
+          </A>
+          <A
+            href="/pairing"
+            {...stylex.props(styles.mobileNavBtn, currentPage() === 'pairing' && styles.mobileNavBtnActive)}
+          >
+            Pairing
+          </A>
+        </nav>
+      </Show>
 
       <SessionDrawer
         session={selectedSession()}
