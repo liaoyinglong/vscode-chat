@@ -23,22 +23,14 @@ import type { SessionConfigState as SharedSessionConfigState } from '@vscode-cha
 const styles = stylex.create({
   root: {
     display: 'grid',
-    gridTemplateColumns: '272px minmax(0, 1fr)',
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: 'var(--line)',
-    borderRadius: 14,
+    gridTemplateColumns: '264px minmax(0, 1fr)',
     backgroundColor: 'var(--surface)',
     overflow: 'hidden',
-    height: 'calc(100dvh - 112px)',
+    height: 'calc(100dvh - 49px)',
     minHeight: 460,
     '@media (max-width: 760px)': {
       gridTemplateColumns: '1fr',
-      borderWidth: 0,
-      borderRadius: 0,
       backgroundColor: 'transparent',
-      marginInline: -16,
-      marginTop: -24,
       height: 'calc(100dvh - 114px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))',
       minHeight: 380,
     },
@@ -47,8 +39,8 @@ const styles = stylex.create({
     borderRightWidth: 1,
     borderRightStyle: 'solid',
     borderRightColor: 'var(--line)',
-    backgroundColor: 'color-mix(in srgb, var(--bg) 60%, var(--surface))',
-    padding: 12,
+    backgroundColor: 'var(--bg)',
+    padding: '12px 10px',
     display: 'flex',
     flexDirection: 'column',
     gap: 10,
@@ -70,28 +62,54 @@ const styles = stylex.create({
     alignItems: 'center',
     gap: 6,
   },
-  select: {
+  selectWrap: {
+    position: 'relative',
     flex: 1,
     minWidth: 0,
-    height: 34,
-    paddingInline: 10,
+    display: 'flex',
+    alignItems: 'center',
+  },
+  select: {
+    width: '100%',
+    minWidth: 0,
+    height: 32,
+    paddingLeft: 10,
+    paddingRight: 28,
     borderRadius: 8,
     borderWidth: 1,
     borderStyle: 'solid',
     borderColor: 'var(--line)',
     backgroundColor: 'var(--surface)',
     color: 'var(--text)',
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: 500,
     outline: 'none',
-    transition: 'border-color 140ms ease',
-    ':focus': {
+    appearance: 'none',
+    WebkitAppearance: 'none',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    cursor: 'pointer',
+    transition: 'border-color 140ms ease, background-color 140ms ease',
+    ':hover': {
       borderColor: 'var(--line-strong)',
     },
+    ':focus': {
+      borderColor: 'var(--accent)',
+    },
+  },
+  selectChevron: {
+    position: 'absolute',
+    right: 9,
+    top: '50%',
+    transform: 'translateY(-50%)',
+    pointerEvents: 'none',
+    color: 'var(--muted)',
+    display: 'inline-flex',
   },
   smallIconBtn: {
-    width: 34,
-    height: 34,
+    width: 32,
+    height: 32,
     borderRadius: 8,
     borderWidth: 1,
     borderStyle: 'solid',
@@ -103,9 +121,14 @@ const styles = stylex.create({
     justifyContent: 'center',
     cursor: 'pointer',
     flexShrink: 0,
-    transition: 'transform 140ms var(--ease-out), background-color 140ms ease, color 140ms ease',
+    transition: 'transform 140ms var(--ease-out), background-color 140ms ease, color 140ms ease, border-color 140ms ease',
+    ':hover': {
+      backgroundColor: 'var(--hover)',
+      color: 'var(--text)',
+      borderColor: 'var(--line-strong)',
+    },
     ':active': {
-      transform: 'scale(0.95)',
+      transform: 'scale(0.94)',
       backgroundColor: 'var(--active)',
     },
   },
@@ -156,37 +179,47 @@ const styles = stylex.create({
   },
   newBtn: {
     width: '100%',
-    height: 34,
+    height: 32,
     borderRadius: 8,
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: 'color-mix(in srgb, var(--accent) 45%, transparent)',
-    backgroundColor: 'var(--accent)',
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: 550,
+    borderColor: 'var(--line)',
+    backgroundColor: 'var(--surface)',
+    color: 'var(--text)',
+    fontSize: 12.5,
+    fontWeight: 500,
     cursor: 'pointer',
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    transition: 'transform 140ms var(--ease-out), opacity 140ms ease',
+    boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04)',
+    transition: 'transform 140ms var(--ease-out), background-color 140ms ease, border-color 140ms ease, opacity 140ms ease',
+    ':hover': {
+      backgroundColor: 'var(--hover)',
+      borderColor: 'var(--line-strong)',
+    },
     ':active': {
       transform: 'scale(0.97)',
+      backgroundColor: 'var(--active)',
     },
     ':disabled': {
-      opacity: 0.5,
+      opacity: 0.45,
       cursor: 'default',
     },
   },
   sectionLabel: {
     fontSize: 11,
     fontWeight: 600,
-    letterSpacing: '0.03em',
+    letterSpacing: '0.04em',
     textTransform: 'uppercase',
     color: 'var(--faint)',
-    paddingInline: 6,
+    paddingInline: 8,
+    paddingTop: 8,
     marginTop: 2,
+    borderTopWidth: 1,
+    borderTopStyle: 'solid',
+    borderTopColor: 'var(--line)',
   },
   sessionList: {
     display: 'flex',
@@ -200,22 +233,28 @@ const styles = stylex.create({
   },
   sessionItem: {
     textAlign: 'left',
-    padding: '9px 10px',
+    padding: '8px 10px',
     borderRadius: 8,
     borderWidth: 0,
     backgroundColor: 'transparent',
     cursor: 'pointer',
     display: 'flex',
     flexDirection: 'column',
-    gap: 3,
+    gap: 2,
     transition: 'transform 130ms var(--ease-out), background-color 140ms ease',
+    ':hover': {
+      backgroundColor: 'var(--hover)',
+    },
     ':active': {
-      transform: 'scale(0.98)',
+      transform: 'scale(0.985)',
       backgroundColor: 'var(--active)',
     },
   },
   sessionItemActive: {
     backgroundColor: 'var(--active)',
+    ':hover': {
+      backgroundColor: 'var(--active)',
+    },
   },
   sessionTitle: {
     fontSize: 13,
@@ -243,8 +282,8 @@ const styles = stylex.create({
     },
   },
   mainHeader: {
-    padding: '10px 16px',
-    minHeight: 48,
+    padding: '10px 24px',
+    minHeight: 50,
     borderBottomWidth: 1,
     borderBottomStyle: 'solid',
     borderBottomColor: 'var(--line)',
@@ -254,6 +293,9 @@ const styles = stylex.create({
     gap: 10,
     flexShrink: 0,
     backgroundColor: 'var(--surface)',
+    '@media (max-width: 760px)': {
+      padding: '10px 16px',
+    },
   },
   headerLeft: {
     display: 'flex',
@@ -819,24 +861,31 @@ export function ChatsView(props: ChatsViewProps) {
     <div {...stylex.props(styles.root)}>
       <aside {...stylex.props(styles.sidebar, mobileShowChat() && styles.mobileHidden)}>
         <div {...stylex.props(styles.wsRow)}>
-          <select
-            {...stylex.props(styles.select)}
-            aria-label="Workspace"
-            value={selectedCwd()}
-            onChange={(ev) => {
-              const nextCwd = ev.currentTarget.value;
-              setSelectedCwd(nextCwd);
-              setActiveSessionId(null);
-              setTurns([]);
-              props.onRouteSync(nextCwd, agentId(), undefined);
-              void initWorkspace(nextCwd, agentId());
-            }}
-          >
-            <Show when={props.workspaces.length === 0}>
-              <option value="">No workspaces yet</option>
-            </Show>
-            <For each={props.workspaces}>{(ws) => <option value={ws.cwd}>{ws.name}</option>}</For>
-          </select>
+          <div {...stylex.props(styles.selectWrap)}>
+            <select
+              {...stylex.props(styles.select)}
+              aria-label="Workspace"
+              value={selectedCwd()}
+              onChange={(ev) => {
+                const nextCwd = ev.currentTarget.value;
+                setSelectedCwd(nextCwd);
+                setActiveSessionId(null);
+                setTurns([]);
+                props.onRouteSync(nextCwd, agentId(), undefined);
+                void initWorkspace(nextCwd, agentId());
+              }}
+            >
+              <Show when={props.workspaces.length === 0}>
+                <option value="">No workspaces yet</option>
+              </Show>
+              <For each={props.workspaces}>{(ws) => <option value={ws.cwd}>{ws.name}</option>}</For>
+            </select>
+            <span {...stylex.props(styles.selectChevron)} aria-hidden="true">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4.5 6.2 8 9.8l3.5-3.6" />
+              </svg>
+            </span>
+          </div>
           <button
             {...stylex.props(styles.smallIconBtn)}
             type="button"
@@ -1057,6 +1106,7 @@ export function ChatsView(props: ChatsViewProps) {
               contextUsage={null}
               quota={null}
               keepaliveStatus={null}
+              showTelemetry={false}
               reviewComments={[]}
               queuedPrompts={[]}
               pendingQuote={pendingQuote()}

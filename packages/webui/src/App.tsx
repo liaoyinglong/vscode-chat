@@ -51,6 +51,13 @@ const styles = stylex.create({
     justifyContent: 'space-between',
     gap: 12,
   },
+  topbarWide: {
+    maxWidth: 'none',
+    paddingInline: 20,
+    '@media (max-width: 760px)': {
+      paddingInline: 14,
+    },
+  },
   brand: {
     display: 'flex',
     alignItems: 'center',
@@ -150,9 +157,13 @@ const styles = stylex.create({
     backgroundColor: 'transparent',
     color: 'var(--muted)',
     cursor: 'pointer',
+    transition: 'transform 140ms var(--ease-out), background-color 140ms ease, color 140ms ease',
     ':hover': {
       backgroundColor: 'var(--hover)',
       color: 'var(--text)',
+    },
+    ':active': {
+      transform: 'scale(0.94)',
     },
   },
   shell: {
@@ -163,6 +174,12 @@ const styles = stylex.create({
     display: 'flex',
     flexDirection: 'column',
     gap: 32,
+  },
+  shellChats: {
+    maxWidth: 'none',
+    paddingBlock: 0,
+    paddingInline: 0,
+    gap: 0,
   },
   banner: {
     display: 'flex',
@@ -281,6 +298,14 @@ const styles = stylex.create({
     cursor: 'pointer',
     whiteSpace: 'nowrap',
     textDecoration: 'none',
+    transition: 'transform 140ms var(--ease-out), background-color 140ms ease, color 140ms ease',
+    ':hover': {
+      backgroundColor: 'var(--hover)',
+      color: 'var(--text)',
+    },
+    ':active': {
+      transform: 'scale(0.97)',
+    },
   },
   navBtnActive: {
     backgroundColor: 'var(--active)',
@@ -617,7 +642,7 @@ function AppShell() {
       }
     >
       <div {...stylex.props(styles.topbarWrap)}>
-        <header {...stylex.props(styles.topbar)}>
+        <header {...stylex.props(styles.topbar, currentPage() === 'chats' && styles.topbarWide)}>
           <div {...stylex.props(styles.brand)}>
             <h1 {...stylex.props(styles.wordmark)}>Dune</h1>
             <nav {...stylex.props(styles.desktopNav)} aria-label="Primary">
@@ -709,7 +734,7 @@ function AppShell() {
         </header>
       </div>
 
-      <main {...stylex.props(styles.shell, styles.shellMobilePad)}>
+      <main {...stylex.props(styles.shell, currentPage() === 'chats' ? styles.shellChats : styles.shellMobilePad)}>
         <Show when={currentPage() === 'chats'}>
           <ChatsView
             workspaces={workspaces()}

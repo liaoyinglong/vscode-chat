@@ -1,6 +1,7 @@
 :root {
   --bg: #FBFBFC;
   --surface: #FFFFFF;
+  --surface-sunken: #F3F4F6;
   --line: #E8E8EC;
   --line-strong: #D5D6DC;
   --text: #1B1C1F;
@@ -38,6 +39,7 @@
   :root {
     --bg: #0E0F11;
     --surface: #16171A;
+    --surface-sunken: #1C1D21;
     --line: #232428;
     --line-strong: #32343B;
     --text: #E6E6E9;
@@ -92,13 +94,18 @@
     }
   }
 
-  @media (hover: hover) and (pointer: fine) {
-    button:not(:disabled):hover {
-      filter: brightness(0.97);
-    }
-  }
-
   h1, h2, h3, p {
     margin: 0;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-turn-role] [data-turn-meta] {
+    opacity: 0;
+    transition: opacity 150ms var(--ease-out);
+  }
+  [data-turn-role]:hover [data-turn-meta],
+  [data-turn-role]:focus-within [data-turn-meta] {
+    opacity: 1;
   }
 }

@@ -96,12 +96,12 @@ const styles = stylex.create({
   },
   userBubble: {
     maxWidth: '86%',
-    padding: '10px 14px',
+    padding: '9px 14px',
     borderRadius: '16px 16px 4px 16px',
-    backgroundColor: 'var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.1))',
+    backgroundColor: 'var(--surface-sunken, color-mix(in srgb, var(--vscode-foreground, #888) 7%, transparent))',
     borderWidth: '1px',
     borderStyle: 'solid',
-    borderColor: 'var(--vscode-panel-border, rgba(128, 128, 128, 0.18))',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 8%, transparent)',
     display: 'flex',
     flexDirection: 'column',
     gap: '8px',
@@ -455,7 +455,10 @@ const styles = stylex.create({
     },
     fontSize: '11px',
     cursor: 'pointer',
-    transition: 'background-color 120ms ease, color 120ms ease',
+    transition: 'transform 130ms var(--ease-out), background-color 140ms ease, color 140ms ease',
+    ':active': {
+      transform: 'scale(0.95)',
+    },
   },
   copyBtnCopied: {
     color: 'var(--vscode-testing-iconPassed, #10b981)',
@@ -887,7 +890,7 @@ function TurnMetaBar(props: {
     props.durationMs !== undefined ? formatTurnDuration(props.durationMs) : '';
 
   return (
-    <div {...stylex.props(styles.turnMeta, props.alignRight && styles.turnMetaRight)}>
+    <div {...stylex.props(styles.turnMeta, props.alignRight && styles.turnMetaRight)} data-turn-meta="">
       <Show when={formattedTime()}>
         <time
           {...stylex.props(styles.turnTime)}

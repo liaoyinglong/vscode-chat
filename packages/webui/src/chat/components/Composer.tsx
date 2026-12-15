@@ -183,15 +183,15 @@ const styles = stylex.create({
     borderRadius: '14px',
     borderWidth: '1px',
     borderStyle: 'solid',
-    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 14%, transparent)',
+    borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent)',
     backgroundColor: 'var(--vscode-input-background, var(--vscode-editorWidget-background, rgba(128, 128, 128, 0.06)))',
-    boxShadow: '0 2px 12px rgba(0, 0, 0, 0.05)',
+    boxShadow: '0 1px 4px rgba(0, 0, 0, 0.04)',
     boxSizing: 'border-box',
-    transition: 'border-color 140ms ease, box-shadow 140ms ease',
+    transition: 'border-color 150ms ease, box-shadow 150ms ease',
   },
   cardFocused: {
-    borderColor: 'var(--vscode-focusBorder, #3b82f6)',
-    boxShadow: '0 4px 16px rgba(0, 0, 0, 0.08)',
+    borderColor: 'color-mix(in srgb, var(--vscode-focusBorder, #3b82f6) 75%, transparent)',
+    boxShadow: '0 0 0 3px color-mix(in srgb, var(--vscode-focusBorder, #3b82f6) 10%, transparent), 0 2px 8px rgba(0, 0, 0, 0.04)',
   },
   cardDragging: {
     borderColor: 'var(--vscode-focusBorder, #3b82f6)',
@@ -958,6 +958,7 @@ export function Composer(props: {
   contextUsage: ContextUsageState | null;
   quota: UsageQuotaState | null;
   keepaliveStatus: KeepaliveSessionStatus | null;
+  showTelemetry?: boolean;
   reviewComments: ReviewCommentItem[];
   queuedPrompts: QueuedPromptItem[];
   pendingQuote?: { seq: number; text: string; prompt?: string } | null;
@@ -2169,12 +2170,14 @@ export function Composer(props: {
           </div>
         </div>
 
-        <TelemetryBar
-          contextUsage={props.contextUsage}
-          quota={props.quota}
-          keepaliveStatus={props.keepaliveStatus}
-          onToggleKeepalivePause={props.onToggleKeepalivePause}
-        />
+        <Show when={props.showTelemetry !== false}>
+          <TelemetryBar
+            contextUsage={props.contextUsage}
+            quota={props.quota}
+            keepaliveStatus={props.keepaliveStatus}
+            onToggleKeepalivePause={props.onToggleKeepalivePause}
+          />
+        </Show>
       </div>
 
       <Show when={previewIndex() !== null && images().length > 0}>

@@ -27,9 +27,9 @@ const styles = stylex.create({
     fontWeight: 600,
     lineHeight: 1.3,
   },
-  h1: { fontSize: '1.28em' },
-  h2: { fontSize: '1.16em' },
-  h3: { fontSize: '1.06em' },
+  h1: { fontSize: '1.2em' },
+  h2: { fontSize: '1.12em' },
+  h3: { fontSize: '1.04em' },
   list: {
     margin: 0,
     paddingLeft: '20px',
@@ -62,7 +62,7 @@ const styles = stylex.create({
   },
   inlineCodeBtn: {
     fontFamily: 'var(--vscode-editor-font-family, monospace)',
-    fontSize: '0.9em',
+    fontSize: '0.88em',
     padding: '1px 5px',
     borderRadius: '4px',
     borderWidth: 0,
@@ -70,7 +70,11 @@ const styles = stylex.create({
     cursor: 'pointer',
     color: 'var(--vscode-textLink-foreground, #60a5fa)',
     backgroundColor: 'var(--vscode-textCodeBlock-background, rgba(128,128,128,0.16))',
-    textDecoration: 'underline',
+    textDecoration: {
+      default: 'none',
+      ':hover': 'underline',
+    },
+    transition: 'background-color 120ms ease',
   },
   codeBlock: {
     borderRadius: '6px',
