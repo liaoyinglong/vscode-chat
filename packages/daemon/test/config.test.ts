@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   DEFAULT_DAEMON_CONFIG,
+  listLanAddresses,
   loadDaemonConfig,
   loadWorkspaceState,
   normalizeDaemonConfig,
@@ -81,5 +82,34 @@ describe('daemon config', () => {
       sessionSummaries: {},
       lastUsedConfig: {},
     });
+  });
+
+  it('filters link-local IPv4 addresses and prioritizes LAN ranges', () => {
+    const entry = (address: string, overrides: Partial<os.NetworkInterfaceInfoIPv4> = {}): os.NetworkInterfaceInfo =>
+      ({
+        address,
+        netmask: '255.255.255.0',
+        family: 'IPv4',
+        mac: '00:00:00:00:00:00',
+        internal: false,
+        cidr: `${address}/24`,
+        ...overrides,
+      }) as os.NetworkInterfaceInfo;
+
+    const result = listLanAddresses({
+      lo: [entry('127.0.0.1', { internal: true })],
+      Tailscale: [entry('169.254.83.107'), entry('100.64.0.10')],
+      WSL: [entry('172.24.16.1')],
+      Corp: [entry('10.0.0.5')],
+      Ethernet: [entry('192.168.15.178'), entry('192.168.15.178')],
+      IPv6: [{ ...entry('fe80::1'), family: 'IPv6' } as unknown as os.NetworkInterfaceInfo],
+    });
+
+    expect(result).toEqual([
+      '192.168.15.178',
+      '10.0.0.5',
+      '172.24.16.1',
+      '100.64.0.10',
+    ]);
   });
 });

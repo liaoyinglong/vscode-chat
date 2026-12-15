@@ -175,15 +175,33 @@ export function generatePairingTokenRecord(label?: string): PairingTokenRecord {
   };
 }
 
-export function listLanAddresses(): string[] {
-  const interfaces = os.networkInterfaces();
+function isLinkLocalIpv4(address: string): boolean {
+  return address.startsWith('169.254.');
+}
+
+function getLanAddressPriority(address: string): number {
+  if (address.startsWith('192.168.')) {
+    return 0;
+  }
+  if (address.startsWith('10.')) {
+    return 1;
+  }
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(address)) {
+    return 2;
+  }
+  return 3;
+}
+
+export function listLanAddresses(
+  interfaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = os.networkInterfaces()
+): string[] {
   const addresses: string[] = [];
   for (const entries of Object.values(interfaces)) {
     if (!entries) {
       continue;
     }
     for (const entry of entries) {
-      if (entry.family !== 'IPv4' || entry.internal) {
+      if (entry.family !== 'IPv4' || entry.internal || isLinkLocalIpv4(entry.address)) {
         continue;
       }
       if (!addresses.includes(entry.address)) {
@@ -191,7 +209,7 @@ export function listLanAddresses(): string[] {
       }
     }
   }
-  return addresses;
+  return addresses.sort((a, b) => getLanAddressPriority(a) - getLanAddressPriority(b));
 }
 
 function atomicWriteJson(filePath: string, data: unknown): void {
