@@ -101,7 +101,8 @@ export class DaemonClient {
     });
     this.state = state;
 
-    const url = `ws://${state.host}:${state.port}/ws?token=${encodeURIComponent(state.token)}`;
+    const clientHost = state.host === '0.0.0.0' ? '127.0.0.1' : state.host === '::' ? '::1' : state.host;
+    const url = `ws://${clientHost}:${state.port}/ws?token=${encodeURIComponent(state.token)}`;
     const ws = new WebSocket(url);
 
     await new Promise<void>((resolve, reject) => {

@@ -226,6 +226,12 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
+function toClientHost(host: string): string {
+  if (host === '0.0.0.0') return '127.0.0.1';
+  if (host === '::') return '::1';
+  return host;
+}
+
 export async function probeDaemonHealth(
   state: Pick<DaemonStateFile, 'host' | 'port' | 'pid'>,
   timeoutMs = 1500
@@ -233,7 +239,7 @@ export async function probeDaemonHealth(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`http://${state.host}:${state.port}/health`, {
+    const res = await fetch(`http://${toClientHost(state.host)}:${state.port}/health`, {
       signal: controller.signal,
     });
     if (!res.ok) {
@@ -288,7 +294,7 @@ export async function requestDaemonShutdown(
   homeDir?: string
 ): Promise<boolean> {
   try {
-    await fetch(`http://${state.host}:${state.port}/api/shutdown`, {
+    await fetch(`http://${toClientHost(state.host)}:${state.port}/api/shutdown`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${state.token}` },
       signal: AbortSignal.timeout(2000),

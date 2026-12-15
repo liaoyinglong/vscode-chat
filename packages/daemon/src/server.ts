@@ -82,7 +82,7 @@ export class DaemonServer {
   private closed = false;
 
   constructor(options: DaemonServerOptions = {}) {
-    this.host = options.host ?? '127.0.0.1';
+    this.host = options.host ?? '0.0.0.0';
     this.requestedPort = options.port ?? DEFAULT_DAEMON_PORT;
     this.token = options.token ?? crypto.randomBytes(24).toString('hex');
     this.homeDir = options.homeDir;

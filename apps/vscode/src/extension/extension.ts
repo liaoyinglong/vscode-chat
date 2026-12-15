@@ -1229,7 +1229,8 @@ export function activate(context: vscode.ExtensionContext): void {
           void vscode.window.showErrorMessage('Dune: Daemon is not running.');
           return;
         }
-        const url = `http://${state.host}:${state.port}/dashboard`;
+        const clientHost = state.host === '0.0.0.0' ? '127.0.0.1' : state.host === '::' ? '::1' : state.host;
+        const url = `http://${clientHost}:${state.port}/dashboard`;
         await vscode.env.openExternal(vscode.Uri.parse(url));
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
