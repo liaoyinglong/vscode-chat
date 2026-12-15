@@ -262,6 +262,7 @@ export interface KeepaliveSessionStatus {
 export interface HostInitPayload {
   placement: WebviewPlacement;
   workspaceName: string | null;
+  workspaceRoot?: string | null;
   agentId: AgentId;
   availableAgents: AgentDescriptor[];
   connectionState: AcpConnectionState;

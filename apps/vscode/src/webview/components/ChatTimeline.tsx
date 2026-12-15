@@ -1,5 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { rewriteFileLinksToRelative } from '@vscode-chat/shared/fileLink';
 import {
   splitReferencedSkillsSuffix,
   type CacheDropInfo,
@@ -1013,6 +1014,7 @@ function parseUserMessageSegments(
 
 function AssistantTurnView(props: {
   turn: ChatTurn;
+  workspaceRoot?: string | null;
   toolCallsDefaultState: SectionDisplayMode;
   thoughtDefaultState: SectionDisplayMode;
   canRetry?: boolean;
@@ -1123,7 +1125,10 @@ function AssistantTurnView(props: {
         <TurnMetaBar
           createdAt={props.turn.completedAt ?? props.turn.createdAt}
           durationMs={completedDurationMs()}
-          copyText={props.turn.text || props.turn.error || ''}
+          copyText={rewriteFileLinksToRelative(
+            props.turn.text || props.turn.error || '',
+            props.workspaceRoot
+          )}
           onRetry={props.canRetry ? props.onRetry : undefined}
         />
       </Show>
@@ -1155,6 +1160,7 @@ const QUICK_QUOTE_ACTIONS: QuickQuoteAction[] = [
 export function ChatTimeline(props: {
   turns: ChatTurn[];
   isStreaming?: boolean;
+  workspaceRoot?: string | null;
   toolCallsDefaultState: SectionDisplayMode;
   thoughtDefaultState: SectionDisplayMode;
   onQuote: (text: string, prompt?: string) => void;
@@ -1383,6 +1389,7 @@ export function ChatTimeline(props: {
                         <>
                           <AssistantTurnView
                             turn={turn}
+                            workspaceRoot={props.workspaceRoot}
                             toolCallsDefaultState={props.toolCallsDefaultState}
                             thoughtDefaultState={props.thoughtDefaultState}
                             canRetry={!props.isStreaming && Boolean(findPrecedingUserText(idx()))}

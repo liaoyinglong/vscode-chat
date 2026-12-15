@@ -73,3 +73,69 @@ export function parseFileReference(raw: string): ParsedFileReference | null {
     endLine: endLine !== undefined && Number.isFinite(endLine) ? endLine : undefined,
   };
 }
+
+const CODE_OR_FILE_LINK_PATTERN =
+  /(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`|\]\(\s*(file:\/\/(?:\([^)\s]*\)|[^)\s])+)\s*\))/gi;
+
+function toRelativeFileUrlPath(rawHref: string, workspaceRoot: string): string | null {
+  if (!/^file:\/\//i.test(rawHref)) {
+    return null;
+  }
+  const hashIdx = rawHref.indexOf('#');
+  const baseHref = hashIdx >= 0 ? rawHref.slice(0, hashIdx) : rawHref;
+  const fragment = hashIdx >= 0 ? rawHref.slice(hashIdx) : '';
+
+  const decodedPath = normalizeFileUriPath(baseHref).replace(/\\/g, '/');
+  const normRoot = workspaceRoot.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!normRoot) {
+    return null;
+  }
+
+  // Normalize Windows drive URIs like file:///C:/repo/src/a.ts -> C:/repo/src/a.ts
+  const candidate = /^\/[a-zA-Z]:\//.test(decodedPath)
+    ? decodedPath.slice(1)
+    : decodedPath;
+
+  const isWindowsDrive = /^[a-zA-Z]:\//.test(normRoot) && /^[a-zA-Z]:\//.test(candidate);
+  const rootCmp = isWindowsDrive ? normRoot.toLowerCase() : normRoot;
+  const candCmp = isWindowsDrive ? candidate.toLowerCase() : candidate;
+
+  if (candCmp === rootCmp) {
+    return `.${fragment}`;
+  }
+  const prefix = `${rootCmp}/`;
+  if (!candCmp.startsWith(prefix)) {
+    return null;
+  }
+  const rel = candidate.slice(prefix.length);
+  const encodedRel = rel
+    .split('/')
+    .map((seg) => seg.replace(/ /g, '%20').replace(/\(/g, '%28').replace(/\)/g, '%29'))
+    .join('/');
+  return `./${encodedRel}${fragment}`;
+}
+
+/**
+ * Rewrites Markdown `file://` link targets inside `workspaceRoot` to relative
+ * paths (e.g. `./src/a.ts#L10`) so copied Markdown renders in VS Code preview.
+ * Leaves fenced code blocks, inline code spans, and out-of-workspace links untouched.
+ */
+export function rewriteFileLinksToRelative(
+  markdown: string,
+  workspaceRoot: string | null | undefined
+): string {
+  const root = workspaceRoot?.trim();
+  if (!root || !markdown.includes('file://')) {
+    return markdown;
+  }
+  return markdown.replace(
+    CODE_OR_FILE_LINK_PATTERN,
+    (match, _full, href: string | undefined) => {
+      if (!href) {
+        return match;
+      }
+      const rel = toRelativeFileUrlPath(href, root);
+      return rel ? `](${rel})` : match;
+    }
+  );
+}

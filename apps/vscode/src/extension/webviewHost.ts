@@ -162,13 +162,16 @@ export function attachWebviewBridge(
       options.onWebviewActivated?.(post);
     }
     if (message.type === 'webview/ready') {
-      const workspaceName = vscode.workspace.workspaceFolders?.[0]?.name ?? null;
+      const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
+      const workspaceName = workspaceFolder?.name ?? null;
+      const workspaceRoot = workspaceFolder?.uri.fsPath ?? null;
       const initState = options.getInitState(post);
       post({
         type: 'host/init',
         payload: {
           placement: options.placement,
           workspaceName,
+          workspaceRoot,
           agentId: initState.agentId,
           availableAgents: initState.availableAgents,
           connectionState: initState.connectionState,

@@ -72,6 +72,7 @@ export interface QueuedPromptItem {
 export interface ChatRootState {
   placement: WebviewPlacement;
   workspaceName: string | null;
+  workspaceRoot: string | null;
   agentId: AgentId;
   availableAgents: AgentDescriptor[];
   connectionState: AcpConnectionState;

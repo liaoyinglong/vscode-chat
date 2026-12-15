@@ -17,6 +17,7 @@ import { postToExtension } from '../vscodeApi';
 const [state, setState] = createStore<ChatRootState>({
   placement: 'sidebar',
   workspaceName: null,
+  workspaceRoot: null,
   agentId: 'agy',
   availableAgents: [
     { id: 'agy', name: 'Antigravity', shortName: 'agy' },
@@ -199,6 +200,7 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
         case 'host/init': {
           draft.placement = message.payload.placement;
           draft.workspaceName = message.payload.workspaceName;
+          draft.workspaceRoot = message.payload.workspaceRoot ?? null;
           draft.agentId = message.payload.agentId ?? 'agy';
           if (message.payload.availableAgents?.length) {
             draft.availableAgents = message.payload.availableAgents;

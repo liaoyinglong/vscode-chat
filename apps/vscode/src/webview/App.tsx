@@ -417,6 +417,7 @@ export function App() {
         <ChatTimeline
           turns={activeTurns()}
           isStreaming={isTurnStreaming()}
+          workspaceRoot={chatState.workspaceRoot}
           toolCallsDefaultState={chatState.settings.toolCallsDefaultState}
           thoughtDefaultState={chatState.settings.thoughtDefaultState}
           onQuote={insertQuote}
