@@ -183,6 +183,8 @@ describe('DuneSqliteStore', () => {
         inputTokens: 100,
         outputTokens: 25,
         cacheReadTokens: 400,
+        costUsd: 1.25,
+        costSource: 'reported',
       });
       store1.addDailyUsage({
         date: '2026-12-14',
@@ -193,6 +195,8 @@ describe('DuneSqliteStore', () => {
         inputTokens: 50,
         outputTokens: 10,
         cacheReadTokens: 200,
+        costUsd: 0.75,
+        costSource: 'estimated',
       });
       store1.addDailyUsage({
         date: '2026-12-14',
@@ -221,6 +225,8 @@ describe('DuneSqliteStore', () => {
         inputTokens: 180,
         outputTokens: 40,
         cacheReadTokens: 600,
+        costUsd: 2,
+        costSource: 'estimated',
       });
       const sessionRows = store2.getDailyUsageBySession('2026-12-14');
       expect(sessionRows).toHaveLength(2);
@@ -292,6 +298,8 @@ describe('DuneSqliteStore', () => {
         inputTokens: 100,
         outputTokens: 20,
         cacheReadTokens: 300,
+        costUsd: 1.5,
+        costSource: 'reported',
       });
       store.addDailyUsage({
         date: '2026-12-16',
@@ -302,6 +310,8 @@ describe('DuneSqliteStore', () => {
         inputTokens: 50,
         outputTokens: 10,
         cacheReadTokens: 200,
+        costUsd: 0.5,
+        costSource: 'reported',
       });
       expect(store.getUsageSummaryByRange('2026-12-14', '2026-12-16')).toEqual({
         startDate: '2026-12-14',
@@ -309,6 +319,8 @@ describe('DuneSqliteStore', () => {
         inputTokens: 150,
         outputTokens: 30,
         cacheReadTokens: 500,
+        costUsd: 2,
+        costSource: 'reported',
       });
       const rows = store.getUsageBySessionByRange('2026-12-14', '2026-12-16');
       expect(rows).toHaveLength(1);

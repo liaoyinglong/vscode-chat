@@ -45,6 +45,8 @@ export interface DailyUsageTotals {
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
+  costUsd: number | null;
+  costSource: 'reported' | 'estimated' | null;
 }
 
 export interface UsageRangeTotals {
@@ -53,6 +55,8 @@ export interface UsageRangeTotals {
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
+  costUsd: number | null;
+  costSource: 'reported' | 'estimated' | null;
 }
 
 export interface DailySessionUsageRow extends DailyUsageTotals {
@@ -255,6 +259,8 @@ export class DuneSqliteStore {
         input_tokens INTEGER NOT NULL DEFAULT 0,
         output_tokens INTEGER NOT NULL DEFAULT 0,
         cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+        cost_usd REAL,
+        cost_estimated INTEGER NOT NULL DEFAULT 0,
         updated_at INTEGER NOT NULL,
         PRIMARY KEY (date, workspace_key, agent_id, session_id)
       );
@@ -271,15 +277,21 @@ export class DuneSqliteStore {
         PRIMARY KEY (workspace_key, agent_id, session_id)
       );
     `);
-    this.ensureDailyUsageTitleColumn();
+    this.ensureDailyUsageColumns();
   }
 
-  private ensureDailyUsageTitleColumn(): void {
+  private ensureDailyUsageColumns(): void {
     const columns = this.db
       .prepare('PRAGMA table_info(daily_usage)')
       .all() as Array<{ name: string }>;
     if (!columns.some((col) => col.name === 'title')) {
       this.db.exec('ALTER TABLE daily_usage ADD COLUMN title TEXT');
+    }
+    if (!columns.some((col) => col.name === 'cost_usd')) {
+      this.db.exec('ALTER TABLE daily_usage ADD COLUMN cost_usd REAL');
+    }
+    if (!columns.some((col) => col.name === 'cost_estimated')) {
+      this.db.exec('ALTER TABLE daily_usage ADD COLUMN cost_estimated INTEGER NOT NULL DEFAULT 0');
     }
   }
 
@@ -451,6 +463,8 @@ export class DuneSqliteStore {
     inputTokens: number;
     outputTokens: number;
     cacheReadTokens: number;
+    costUsd?: number | null;
+    costSource?: 'reported' | 'estimated' | null;
   }): void {
     if (this.closed) {
       return;
@@ -458,7 +472,12 @@ export class DuneSqliteStore {
     const input = Math.max(0, Math.round(params.inputTokens));
     const output = Math.max(0, Math.round(params.outputTokens));
     const cacheRead = Math.max(0, Math.round(params.cacheReadTokens));
-    if (input === 0 && output === 0 && cacheRead === 0) {
+    const costUsd =
+      typeof params.costUsd === 'number' && Number.isFinite(params.costUsd) && params.costUsd > 0
+        ? params.costUsd
+        : null;
+    const costEstimated = costUsd !== null && params.costSource === 'estimated' ? 1 : 0;
+    if (input === 0 && output === 0 && cacheRead === 0 && costUsd === null) {
       return;
     }
     const date = params.date ?? formatLocalDateKey();
@@ -469,15 +488,21 @@ export class DuneSqliteStore {
         `
         INSERT INTO daily_usage (
           date, workspace_key, agent_id, session_id, title,
-          input_tokens, output_tokens, cache_read_tokens, updated_at
+          input_tokens, output_tokens, cache_read_tokens,
+          cost_usd, cost_estimated, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(date, workspace_key, agent_id, session_id)
         DO UPDATE SET
           title = COALESCE(NULLIF(excluded.title, ''), daily_usage.title),
           input_tokens = input_tokens + excluded.input_tokens,
           output_tokens = output_tokens + excluded.output_tokens,
           cache_read_tokens = cache_read_tokens + excluded.cache_read_tokens,
+          cost_usd = CASE
+            WHEN excluded.cost_usd IS NULL THEN daily_usage.cost_usd
+            ELSE COALESCE(daily_usage.cost_usd, 0) + excluded.cost_usd
+          END,
+          cost_estimated = MAX(daily_usage.cost_estimated, excluded.cost_estimated),
           updated_at = excluded.updated_at
         `
       )
@@ -490,6 +515,8 @@ export class DuneSqliteStore {
         input,
         output,
         cacheRead,
+        costUsd,
+        costEstimated,
         now
       );
   }
@@ -521,7 +548,14 @@ export class DuneSqliteStore {
 
   public getDailyUsageSummary(date = formatLocalDateKey()): DailyUsageTotals {
     if (this.closed) {
-      return { date, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
+      return {
+        date,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        costUsd: null,
+        costSource: null,
+      };
     }
     const row = this.db
       .prepare(
@@ -529,17 +563,30 @@ export class DuneSqliteStore {
         SELECT
           COALESCE(SUM(input_tokens), 0) AS inputTokens,
           COALESCE(SUM(output_tokens), 0) AS outputTokens,
-          COALESCE(SUM(cache_read_tokens), 0) AS cacheReadTokens
+          COALESCE(SUM(cache_read_tokens), 0) AS cacheReadTokens,
+          SUM(cost_usd) AS costUsd,
+          MAX(cost_estimated) AS costEstimated
         FROM daily_usage
         WHERE date = ?
         `
       )
-      .get(date) as { inputTokens: number; outputTokens: number; cacheReadTokens: number } | undefined;
+      .get(date) as
+      | {
+          inputTokens: number;
+          outputTokens: number;
+          cacheReadTokens: number;
+          costUsd: number | null;
+          costEstimated: number | null;
+        }
+      | undefined;
+    const costUsd = typeof row?.costUsd === 'number' && Number.isFinite(row.costUsd) ? row.costUsd : null;
     return {
       date,
       inputTokens: Number(row?.inputTokens ?? 0),
       outputTokens: Number(row?.outputTokens ?? 0),
       cacheReadTokens: Number(row?.cacheReadTokens ?? 0),
+      costUsd,
+      costSource: costUsd === null ? null : row?.costEstimated ? 'estimated' : 'reported',
     };
   }
 
@@ -559,6 +606,8 @@ export class DuneSqliteStore {
           input_tokens AS inputTokens,
           output_tokens AS outputTokens,
           cache_read_tokens AS cacheReadTokens,
+          cost_usd AS costUsd,
+          cost_estimated AS costEstimated,
           updated_at AS updatedAt
         FROM daily_usage
         WHERE date = ?
@@ -574,24 +623,39 @@ export class DuneSqliteStore {
       inputTokens: number;
       outputTokens: number;
       cacheReadTokens: number;
+      costUsd: number | null;
+      costEstimated: number | null;
       updatedAt: number;
     }>;
-    return rows.map((row) => ({
-      date: row.date,
-      workspaceKey: row.workspaceKey,
-      agentId: row.agentId === 'pi' ? 'pi' : 'agy',
-      sessionId: row.sessionId,
-      title: row.title ?? null,
-      inputTokens: Number(row.inputTokens ?? 0),
-      outputTokens: Number(row.outputTokens ?? 0),
-      cacheReadTokens: Number(row.cacheReadTokens ?? 0),
-      updatedAt: Number(row.updatedAt ?? 0),
-    }));
+    return rows.map((row) => {
+      const costUsd = typeof row.costUsd === 'number' && Number.isFinite(row.costUsd) ? row.costUsd : null;
+      return {
+        date: row.date,
+        workspaceKey: row.workspaceKey,
+        agentId: row.agentId === 'pi' ? 'pi' : 'agy',
+        sessionId: row.sessionId,
+        title: row.title ?? null,
+        inputTokens: Number(row.inputTokens ?? 0),
+        outputTokens: Number(row.outputTokens ?? 0),
+        cacheReadTokens: Number(row.cacheReadTokens ?? 0),
+        costUsd,
+        costSource: costUsd === null ? null : row.costEstimated ? 'estimated' : 'reported',
+        updatedAt: Number(row.updatedAt ?? 0),
+      };
+    });
   }
 
   public getUsageSummaryByRange(startDate: string, endDate: string): UsageRangeTotals {
     if (this.closed) {
-      return { startDate, endDate, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
+      return {
+        startDate,
+        endDate,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        costUsd: null,
+        costSource: null,
+      };
     }
     const row = this.db
       .prepare(
@@ -599,18 +663,31 @@ export class DuneSqliteStore {
         SELECT
           COALESCE(SUM(input_tokens), 0) AS inputTokens,
           COALESCE(SUM(output_tokens), 0) AS outputTokens,
-          COALESCE(SUM(cache_read_tokens), 0) AS cacheReadTokens
+          COALESCE(SUM(cache_read_tokens), 0) AS cacheReadTokens,
+          SUM(cost_usd) AS costUsd,
+          MAX(cost_estimated) AS costEstimated
         FROM daily_usage
         WHERE date >= ? AND date <= ?
         `
       )
-      .get(startDate, endDate) as { inputTokens: number; outputTokens: number; cacheReadTokens: number } | undefined;
+      .get(startDate, endDate) as
+      | {
+          inputTokens: number;
+          outputTokens: number;
+          cacheReadTokens: number;
+          costUsd: number | null;
+          costEstimated: number | null;
+        }
+      | undefined;
+    const costUsd = typeof row?.costUsd === 'number' && Number.isFinite(row.costUsd) ? row.costUsd : null;
     return {
       startDate,
       endDate,
       inputTokens: Number(row?.inputTokens ?? 0),
       outputTokens: Number(row?.outputTokens ?? 0),
       cacheReadTokens: Number(row?.cacheReadTokens ?? 0),
+      costUsd,
+      costSource: costUsd === null ? null : row?.costEstimated ? 'estimated' : 'reported',
     };
   }
 
@@ -642,6 +719,8 @@ export class DuneSqliteStore {
           COALESCE(SUM(input_tokens), 0) AS inputTokens,
           COALESCE(SUM(output_tokens), 0) AS outputTokens,
           COALESCE(SUM(cache_read_tokens), 0) AS cacheReadTokens,
+          SUM(cost_usd) AS costUsd,
+          MAX(cost_estimated) AS costEstimated,
           MAX(updated_at) AS updatedAt
         FROM daily_usage
         WHERE date >= ? AND date <= ?
@@ -657,20 +736,27 @@ export class DuneSqliteStore {
       inputTokens: number;
       outputTokens: number;
       cacheReadTokens: number;
+      costUsd: number | null;
+      costEstimated: number | null;
       updatedAt: number;
     }>;
-    return rows.map((row) => ({
-      startDate,
-      endDate,
-      workspaceKey: row.workspaceKey,
-      agentId: row.agentId === 'pi' ? 'pi' : 'agy',
-      sessionId: row.sessionId,
-      title: row.title ?? null,
-      inputTokens: Number(row.inputTokens ?? 0),
-      outputTokens: Number(row.outputTokens ?? 0),
-      cacheReadTokens: Number(row.cacheReadTokens ?? 0),
-      updatedAt: Number(row.updatedAt ?? 0),
-    }));
+    return rows.map((row) => {
+      const costUsd = typeof row.costUsd === 'number' && Number.isFinite(row.costUsd) ? row.costUsd : null;
+      return {
+        startDate,
+        endDate,
+        workspaceKey: row.workspaceKey,
+        agentId: row.agentId === 'pi' ? 'pi' : 'agy',
+        sessionId: row.sessionId,
+        title: row.title ?? null,
+        inputTokens: Number(row.inputTokens ?? 0),
+        outputTokens: Number(row.outputTokens ?? 0),
+        cacheReadTokens: Number(row.cacheReadTokens ?? 0),
+        costUsd,
+        costSource: costUsd === null ? null : row.costEstimated ? 'estimated' : 'reported',
+        updatedAt: Number(row.updatedAt ?? 0),
+      };
+    });
   }
 
   public getDailyUsageSeriesByRange(startDate: string, endDate: string): DailyUsageTotals[] {
@@ -686,7 +772,14 @@ export class DuneSqliteStore {
       cursor.setDate(cursor.getDate() + 1);
     }
     if (this.closed || dates.length === 0) {
-      return dates.map((date) => ({ date, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 }));
+      return dates.map((date) => ({
+        date,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        costUsd: null,
+        costSource: null,
+      }));
     }
     const rows = this.db
       .prepare(
@@ -695,7 +788,9 @@ export class DuneSqliteStore {
           date,
           COALESCE(SUM(input_tokens), 0) AS inputTokens,
           COALESCE(SUM(output_tokens), 0) AS outputTokens,
-          COALESCE(SUM(cache_read_tokens), 0) AS cacheReadTokens
+          COALESCE(SUM(cache_read_tokens), 0) AS cacheReadTokens,
+          SUM(cost_usd) AS costUsd,
+          MAX(cost_estimated) AS costEstimated
         FROM daily_usage
         WHERE date >= ? AND date <= ?
         GROUP BY date
@@ -707,15 +802,20 @@ export class DuneSqliteStore {
       inputTokens: number;
       outputTokens: number;
       cacheReadTokens: number;
+      costUsd: number | null;
+      costEstimated: number | null;
     }>;
     const byDate = new Map(rows.map((r) => [r.date, r]));
     return dates.map((date) => {
       const row = byDate.get(date);
+      const costUsd = typeof row?.costUsd === 'number' && Number.isFinite(row.costUsd) ? row.costUsd : null;
       return {
         date,
         inputTokens: Number(row?.inputTokens ?? 0),
         outputTokens: Number(row?.outputTokens ?? 0),
         cacheReadTokens: Number(row?.cacheReadTokens ?? 0),
+        costUsd,
+        costSource: costUsd === null ? null : row?.costEstimated ? 'estimated' : 'reported',
       };
     });
   }
@@ -729,7 +829,14 @@ export class DuneSqliteStore {
       dates.push(formatLocalDateKey(d.getTime()));
     }
     if (this.closed || dates.length === 0) {
-      return dates.map((date) => ({ date, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 }));
+      return dates.map((date) => ({
+        date,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        costUsd: null,
+        costSource: null,
+      }));
     }
     const startDate = dates[0];
     const endDate = dates[dates.length - 1];
@@ -740,7 +847,9 @@ export class DuneSqliteStore {
           date,
           COALESCE(SUM(input_tokens), 0) AS inputTokens,
           COALESCE(SUM(output_tokens), 0) AS outputTokens,
-          COALESCE(SUM(cache_read_tokens), 0) AS cacheReadTokens
+          COALESCE(SUM(cache_read_tokens), 0) AS cacheReadTokens,
+          SUM(cost_usd) AS costUsd,
+          MAX(cost_estimated) AS costEstimated
         FROM daily_usage
         WHERE date >= ? AND date <= ?
         GROUP BY date
@@ -752,15 +861,20 @@ export class DuneSqliteStore {
       inputTokens: number;
       outputTokens: number;
       cacheReadTokens: number;
+      costUsd: number | null;
+      costEstimated: number | null;
     }>;
     const byDate = new Map(rows.map((r) => [r.date, r]));
     return dates.map((date) => {
       const row = byDate.get(date);
+      const costUsd = typeof row?.costUsd === 'number' && Number.isFinite(row.costUsd) ? row.costUsd : null;
       return {
         date,
         inputTokens: Number(row?.inputTokens ?? 0),
         outputTokens: Number(row?.outputTokens ?? 0),
         cacheReadTokens: Number(row?.cacheReadTokens ?? 0),
+        costUsd,
+        costSource: costUsd === null ? null : row?.costEstimated ? 'estimated' : 'reported',
       };
     });
   }

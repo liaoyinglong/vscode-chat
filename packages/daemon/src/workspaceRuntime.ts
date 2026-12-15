@@ -20,6 +20,7 @@ import {
   type WorkspacePersistedState,
 } from './config.js';
 import { KeepaliveManager, type OpenSessionDescriptor } from './keepalive.js';
+import type { ModelPricingService } from './modelPricingService.js';
 import { PiBackend } from './piBackend.js';
 import { type SessionReplyState, SessionStore } from './sessionStore.js';
 import { mergeSlashItems, scanLocalSkills } from './skillScanner.js';
@@ -83,6 +84,7 @@ export interface WorkspaceRuntimeOptions {
   homeDir?: string;
   sqliteStore: DuneSqliteStore;
   getConfig: () => DaemonConfig;
+  modelPricing?: Pick<ModelPricingService, 'estimateCost'>;
   log?: (msg: string) => void;
   onEvent?: WorkspaceEventListener;
 }
@@ -93,13 +95,14 @@ export class WorkspaceRuntime {
   private readonly homeDir?: string;
   private readonly sqliteStore: DuneSqliteStore;
   private readonly getConfig: () => DaemonConfig;
+  private readonly modelPricing?: Pick<ModelPricingService, 'estimateCost'>;
   private readonly log: (msg: string) => void;
   private readonly onEvent?: WorkspaceEventListener;
   private readonly persistedState: WorkspacePersistedState;
   private readonly runtimes: Record<AgentId, AgentRuntime>;
   private readonly lastSeenUsage = new Map<
     string,
-    { inputTokens: number; outputTokens: number; cacheReadTokens: number }
+    { inputTokens: number; outputTokens: number; cacheReadTokens: number; costUsd: number | null }
   >();
   public readonly keepalive: KeepaliveManager;
 
@@ -109,6 +112,7 @@ export class WorkspaceRuntime {
     this.homeDir = options.homeDir;
     this.sqliteStore = options.sqliteStore;
     this.getConfig = options.getConfig;
+    this.modelPricing = options.modelPricing;
     this.log = options.log ?? (() => {});
     this.onEvent = options.onEvent;
     this.persistedState = loadWorkspaceState(this.cwd, this.homeDir);
@@ -495,12 +499,17 @@ export class WorkspaceRuntime {
     const currentIn = Math.max(0, usage.inputTokens ?? 0);
     const currentOut = Math.max(0, usage.outputTokens ?? 0);
     const currentCacheRead = Math.max(0, usage.cacheReadTokens ?? 0);
+    const currentCostUsd =
+      typeof usage.costUsd === 'number' && Number.isFinite(usage.costUsd) && usage.costUsd > 0
+        ? usage.costUsd
+        : null;
 
     const prev = this.lastSeenUsage.get(key);
     this.lastSeenUsage.set(key, {
       inputTokens: currentIn,
       outputTokens: currentOut,
       cacheReadTokens: currentCacheRead,
+      costUsd: currentCostUsd ?? prev?.costUsd ?? null,
     });
 
     const deltaIn = prev ? (currentIn >= prev.inputTokens ? currentIn - prev.inputTokens : currentIn) : currentIn;
@@ -515,7 +524,33 @@ export class WorkspaceRuntime {
         : currentCacheRead
       : currentCacheRead;
 
-    if (deltaIn === 0 && deltaOut === 0 && deltaCacheRead === 0) {
+    let costUsd: number | null = null;
+    let costSource: 'reported' | 'estimated' | null = null;
+    if (currentCostUsd !== null) {
+      const deltaCost =
+        prev?.costUsd != null
+          ? currentCostUsd >= prev.costUsd
+            ? currentCostUsd - prev.costUsd
+            : currentCostUsd
+          : currentCostUsd;
+      if (deltaCost > 0) {
+        costUsd = deltaCost;
+        costSource = 'reported';
+      }
+    } else if (deltaIn > 0 || deltaOut > 0 || deltaCacheRead > 0) {
+      const cfg = this.getSessionConfig(agentId, sessionId);
+      const estimate = this.modelPricing?.estimateCost(cfg?.modelId ?? null, cfg?.modelName ?? null, {
+        inputTokens: deltaIn,
+        outputTokens: deltaOut,
+        cacheReadTokens: deltaCacheRead,
+      });
+      if (estimate && estimate.costUsd > 0) {
+        costUsd = estimate.costUsd;
+        costSource = 'estimated';
+      }
+    }
+
+    if (deltaIn === 0 && deltaOut === 0 && deltaCacheRead === 0 && costUsd === null) {
       return;
     }
 
@@ -528,6 +563,8 @@ export class WorkspaceRuntime {
         inputTokens: deltaIn,
         outputTokens: deltaOut,
         cacheReadTokens: deltaCacheRead,
+        costUsd,
+        costSource,
       });
     } catch (err) {
       this.log(
@@ -566,6 +603,7 @@ export class WorkspaceRuntimeManager {
   private readonly homeDir?: string;
   private readonly sqliteStore: DuneSqliteStore;
   private readonly getConfig: () => DaemonConfig;
+  private readonly modelPricing?: Pick<ModelPricingService, 'estimateCost'>;
   private readonly log: (msg: string) => void;
   private readonly onEvent?: WorkspaceEventListener;
   private globalKeepalivePaused = false;
@@ -573,11 +611,13 @@ export class WorkspaceRuntimeManager {
   constructor(options: {
     homeDir?: string;
     getConfig: () => DaemonConfig;
+    modelPricing?: Pick<ModelPricingService, 'estimateCost'>;
     log?: (msg: string) => void;
     onEvent?: WorkspaceEventListener;
   }) {
     this.homeDir = options.homeDir;
     this.getConfig = options.getConfig;
+    this.modelPricing = options.modelPricing;
     this.log = options.log ?? (() => {});
     this.onEvent = options.onEvent;
     this.sqliteStore = new DuneSqliteStore({
@@ -597,6 +637,7 @@ export class WorkspaceRuntimeManager {
       homeDir: this.homeDir,
       sqliteStore: this.sqliteStore,
       getConfig: this.getConfig,
+      modelPricing: this.modelPricing,
       log: this.log,
       onEvent: this.onEvent,
     });

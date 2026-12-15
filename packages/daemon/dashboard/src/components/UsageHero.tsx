@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { For, Show, createMemo, createSignal } from 'solid-js';
 import type { DashboardPayload, UsageRange } from '../types';
-import { RANGE_META, fmtCompact, fmtExact, fmtShortDate, todayLocalKey } from '../utils';
+import { RANGE_META, fmtCompact, fmtExact, fmtShortDate, fmtUsd, todayLocalKey } from '../utils';
 
 interface UsageHeroProps {
   data: DashboardPayload | null;
@@ -141,7 +141,7 @@ export function UsageHero(props: UsageHeroProps) {
 
   const usage = createMemo(() => {
     const d = props.data;
-    if (!d) return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
+    if (!d) return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, costUsd: null, costSource: null };
     return d.periodUsage ?? d.todayUsage;
   });
 
@@ -158,6 +158,9 @@ export function UsageHero(props: UsageHeroProps) {
     if (hitPct !== null) parts.push(`${hitPct}% cached`);
     parts.push(`${fmtCompact(u.inputTokens)} in`);
     parts.push(`${fmtCompact(u.outputTokens)} out`);
+    if (typeof u.costUsd === 'number' && Number.isFinite(u.costUsd) && u.costUsd > 0) {
+      parts.push(fmtUsd(u.costUsd, u.costSource ?? null));
+    }
     return parts.join(' · ');
   });
 
@@ -257,15 +260,23 @@ export function UsageHero(props: UsageHeroProps) {
                     isFuture() && styles.sparkBarFuture
                   )}
                   style={{ height: `${pct()}%` }}
-                  aria-label={`${fmtShortDate(point.date)} · ${fmtCompact(ptTotal())}`}
+                  aria-label={`${fmtShortDate(point.date)} · ${fmtCompact(ptTotal())}${
+                    typeof point.costUsd === 'number' && point.costUsd > 0
+                      ? ` · ${fmtUsd(point.costUsd, point.costSource ?? null)}`
+                      : ''
+                  }`}
                   onMouseEnter={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect();
                     const parentRect = e.currentTarget.parentElement?.getBoundingClientRect();
                     const leftPx = parentRect
                       ? rect.left - parentRect.left + rect.width / 2
                       : idx() * 6;
+                    const costSuffix =
+                      typeof point.costUsd === 'number' && point.costUsd > 0
+                        ? ` · ${fmtUsd(point.costUsd, point.costSource ?? null)}`
+                        : '';
                     setHoverTip({
-                      text: `${fmtShortDate(point.date)} · ${fmtCompact(ptTotal())}`,
+                      text: `${fmtShortDate(point.date)} · ${fmtCompact(ptTotal())}${costSuffix}`,
                       leftPx,
                     });
                   }}

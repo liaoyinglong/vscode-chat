@@ -102,6 +102,7 @@ export class DaemonServer {
     this.workspaceManager = new WorkspaceRuntimeManager({
       homeDir: this.homeDir,
       getConfig: () => this.config,
+      modelPricing: this.modelPricing,
       log: this.log,
       onEvent: ({ workspaceKey, agentId, event }) => {
         this.broadcastToWorkspace(workspaceKey, agentId, event);
@@ -365,6 +366,8 @@ export class DaemonServer {
             inputTokens: todayUsage.inputTokens,
             outputTokens: todayUsage.outputTokens,
             cacheReadTokens: todayUsage.cacheReadTokens,
+            costUsd: todayUsage.costUsd,
+            costSource: todayUsage.costSource,
           }
         : this.workspaceManager.getUsageSummaryByRange(resolved.startDate, resolved.endDate);
     const periodSeries =

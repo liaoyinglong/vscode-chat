@@ -10,6 +10,8 @@ export interface TokenUsage {
 
 export interface DailyUsagePoint extends TokenUsage {
   date: string;
+  costUsd?: number | null;
+  costSource?: 'reported' | 'estimated' | null;
 }
 
 export interface ContextUsage {
@@ -106,7 +108,12 @@ export interface DashboardPayload {
   range: UsageRange;
   todayUsage: DailyUsagePoint;
   usageHistory: DailyUsagePoint[];
-  periodUsage: TokenUsage & { startDate: string; endDate: string };
+  periodUsage: TokenUsage & {
+    startDate: string;
+    endDate: string;
+    costUsd?: number | null;
+    costSource?: 'reported' | 'estimated' | null;
+  };
   periodSeries: DailyUsagePoint[];
   previousPeriodTotal: number;
   previousPeriodLabel: string;
