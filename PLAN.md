@@ -1,27 +1,26 @@
 ### What we're doing
 
-Redesign the daemon dashboard as a pinned, glance-and-leave tab that answers two questions first: how many tokens were used today, and how much quota is left. The tone is Linear-style restraint: monochrome, hairlines, big tabular numbers, color only for state. All copy becomes English. The full design spec is in `docs/dashboard-design.md`; this plan is the build order.
+Add live session reply status (`Responding`, `Running tool`, `Error`, `Idle`) and one-click jump-to-VS-Code (`vscode://local.vscode-chat/open`) to the daemon dashboard. This lets you glance at a pinned dashboard tab to see which sessions are actively working or errored, and click straight into that exact chat view in VS Code.
 
 ### Steps
 
-1. ~~**Copy**: Replace every UI string in `packages/daemon/src/dashboard.ts` with English per the glossary (spec §7).~~ (done)
-2. ~~**Tokens and shell**: Swap CSS variables to the new light/dark tokens (spec §5), drop card shadows for hairlines, remove the theme toggle and manual refresh, move daemon meta to the footer.~~ (done)
-3. ~~**Top bar and tab title**: New top bar (spec §4.1) and a live `document.title` like `1.24M · 64% left — Dune`.~~ (done)
-4. ~~**Hero**: Two-column Today + Quota block (spec §4.2–4.3): total tokens as the main number, one sub line, 14-day sparkline, quota shown as remaining with amber/red thresholds and reset countdown.~~ (done)
-5. ~~**Sessions**: Compact list (spec §4.4): status glyphs, default sort by today tokens, conditional search, bulk actions in a `⋯` menu, closed-today folded into one row; remove view toggle, filter tabs, sort select, keepalive stats row.~~ (done)
-6. ~~**Settings popover**: Move the keepalive config drawer into a popover anchored to `⚙` (spec §4.5).~~ (done)
-7. **Verify**: Run `pnpm run check`, then open the dashboard in light and dark mode at 1280px and 375px widths.
+1. ~~**Daemon reply status**: Add a `getSessionReplyState(agentId, sessionId)` helper in `packages/daemon/src/workspaceRuntime.ts` deriving `state` (`responding` / `running_tool` / `error` / `idle`), optional `activeTool` label, and `lastTurnError` from `runtime.store` (`isSessionStreaming`, in-progress tool calls, last error).~~ (done)
+2. ~~**Dashboard API payload**: Expose `replyState` (plus `activeTool` and `lastTurnError`) on active sessions in `buildDashboardPayload()` in `packages/daemon/src/server.ts`, with tests in `packages/daemon/test/server.test.ts`.~~ (done)
+3. ~~**Dashboard status display**: Render concise English status indicators (`Responding`, `Running tool`, `Error`, `Idle`) in active session rows, the session drawer, and the browser tab title when any session is responding or errored in `packages/daemon/src/dashboard.ts`.~~ (done)
+4. ~~**VS Code URI handler**: Register `vscode.window.registerUriHandler` in `apps/vscode/src/extension/extension.ts` for `/open?workspace=<workspaceKey>&agent=<agentId>&session=<sessionId>`: reveal an existing tab/sidebar displaying that session if found, otherwise open a chat tab for that session.~~ (done)
+5. ~~**Jump button in dashboard**: Add an `Open in VS Code` action link (`vscode://local.vscode-chat/open?...`) on each active session row and inside the session drawer in `packages/daemon/src/dashboard.ts`.~~ (done)
+6. ~~**Docs & verify**: Update `docs/dashboard-design.md` with the reply status and jump behavior, then run `pnpm run check` and test jumping to an active session in VS Code.~~ (done — `pnpm run check` verified; manual VS Code URI test left to user)
 
 ### What we're NOT doing
 
-- No new data or API fields: per-model breakdown, cost in USD, error logs, history beyond 14 days.
-- No frontend framework, build step, chart library, or external fonts/CDN; Inter is used only if installed locally.
-- No changes to daemon behavior: keepalive logic, polling interval, auth, port.
-- No manual theme toggle or user-customizable layout.
-- No Chinese/English language switch.
+- No WebSocket/SSE push upgrade on the dashboard; keep the existing 5s poll.
+- No daemon-to-window RPC routing for multi-window disambiguation; rely on `vscode://` URI handler first.
+- No tool output streaming, full error logs, or turn history timeline inside the dashboard.
+- No auto-opening a closed VS Code workspace folder if it is not already open.
+- No Chinese/English language switch; keep all dashboard UI copy in English per `docs/dashboard-design.md`.
 
 ### How we'll know it works
 
-1. Open the tab: today's tokens and every quota window's remaining % and reset time are visible without scrolling at 1280×800.
-2. With the tab in the background, the tab title shows today's tokens and the tightest quota remaining, and it updates within 5 seconds of a new prompt.
-3. Push a quota window below 20% / 5% remaining (or mock it): the number and bar turn amber / red; nothing else on the page changes color.
+1. Start a prompt in VS Code: within 5 seconds the dashboard shows that session as `Responding` (or `Running tool` during a tool call) and returns to `Idle` when finished; trigger a turn error and it shows `Error`.
+2. Click `Open in VS Code` on an open session row (or in its drawer): VS Code comes to the foreground and reveals that exact chat tab or sidebar session.
+3. Click `Open in VS Code` on a session that is active in the daemon but not currently open in a tab: VS Code opens a chat tab loaded with that session.

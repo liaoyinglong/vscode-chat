@@ -1239,6 +1239,56 @@ export function activate(context: vscode.ExtensionContext): void {
       void vscode.window.showInformationMessage(
         paused ? 'VSCode Chat: Keep-Alive paused.' : 'VSCode Chat: Keep-Alive resumed.'
       );
+    }),
+    vscode.window.registerUriHandler({
+      handleUri(uri) {
+        if (uri.path !== '/open') {
+          return;
+        }
+        const params = new URLSearchParams(uri.query);
+        const sessionId = params.get('session')?.trim() ?? '';
+        const rawAgent = params.get('agent')?.trim();
+        const agentId: AgentId =
+          rawAgent === 'pi' || rawAgent === 'agy' ? rawAgent : daemonConfig.defaultAgent;
+        const targetWorkspace = params.get('workspace')?.trim() ?? '';
+
+        output.appendLine(
+          `[uri] handle /open agent=${agentId} session=${sessionId || '(none)'} workspace=${targetWorkspace || '(none)'}`
+        );
+
+        if (!sessionId) {
+          void vscode.commands.executeCommand('vscodeChat.focusAttention');
+          return;
+        }
+
+        const normalizeKey = (value: string) => value.replace(/\/+$/, '');
+        if (
+          targetWorkspace &&
+          normalizeKey(targetWorkspace) !== normalizeKey(workspaceCwd)
+        ) {
+          void vscode.window.showWarningMessage(
+            `Dune: Session belongs to workspace "${targetWorkspace}". Open that window to view it.`
+          );
+          return;
+        }
+
+        const existing = Array.from(webviewStates.values()).find(
+          (v) => v.agentId === agentId && v.activeSessionId === sessionId
+        );
+        if (existing) {
+          if (existing.reveal) {
+            existing.reveal();
+          } else if (existing.placement === 'sidebar') {
+            void vscode.commands.executeCommand('vscodeChat.sidebarView.focus');
+          }
+          return;
+        }
+
+        openChatTabPanel(sharedHostOptions, {
+          agentId,
+          sessionId,
+        });
+      },
     })
   );
 }

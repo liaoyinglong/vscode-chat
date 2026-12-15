@@ -97,7 +97,9 @@ Below 720px the two hero halves stack: Today first, then Quota.
 ### 4.4 Sessions
 
 - Header: `Sessions` + count, search input on the right only when there are more than 6 sessions.
-- Row 36px, columns: status glyph · title · `workspace · agent` (muted) · today tokens (right-aligned, tabular) · keepalive switch.
+- Row 36px, columns: status glyph · title (with inline reply badge when non-idle) · `workspace · agent` + `Open ↗` link (muted) · period tokens (right-aligned, tabular) · keepalive switch.
+- Reply state badge: `Responding` (pulsing accent dot), `Running tool` (pulsing accent dot; tooltip shows active tool name), `Error` (red dot; tooltip shows last turn error). Hidden when `Idle`. Browser tab title prefixes `● ` when any session is responding/running a tool, or `! ` when any session has a turn error.
+- `Open ↗` / drawer `Open in VS Code ↗`: deep link `vscode://local.vscode-chat/open?workspace=<workspaceKey>&agent=<agentId>&session=<sessionId>`. Reveals an existing matching tab/sidebar or opens a new tab for that session.
 - Status glyph: `●` keepalive active, `○` paused, `◐` capped, `!` error (red). Tooltip explains and shows next ping time.
 - Default sort: today tokens, descending. No sort select, no view toggle, no status filter tabs.
 - Bulk actions (`Turn all on` / `Turn all off`) → `⋯` menu on the section header.

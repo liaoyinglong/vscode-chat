@@ -2124,6 +2124,69 @@ export function renderDashboardHtml(): string {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .s-row-title-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  .reply-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    font-size: 11px;
+    line-height: 16px;
+    font-weight: 500;
+    color: var(--muted);
+    background: transparent;
+  }
+
+  .reply-badge .reply-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--faint);
+    flex-shrink: 0;
+  }
+
+  .reply-badge.responding {
+    color: var(--text);
+  }
+
+  .reply-badge.responding .reply-dot {
+    background: var(--accent);
+    animation: reply-pulse 1.4s ease-in-out infinite;
+  }
+
+  .reply-badge.error {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+  }
+
+  .reply-badge.error .reply-dot {
+    background: var(--danger);
+  }
+
+  @keyframes reply-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .reply-badge.responding .reply-dot {
+      animation: none;
+    }
   }
 
   .s-row-meta {
@@ -2131,6 +2194,51 @@ export function renderDashboardHtml(): string {
     line-height: 16px;
     color: var(--muted);
     white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .open-vscode-link {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 12px;
+    line-height: 16px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid var(--line);
+    transition: color 120ms ease-out, border-color 120ms ease-out, background 120ms ease-out;
+  }
+
+  .open-vscode-link:hover {
+    color: var(--text);
+    background: var(--hover);
+    border-color: var(--line-strong, var(--line));
+  }
+
+  .open-vscode-link:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  .drawer-open-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 14px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    color: var(--text);
+    text-decoration: none;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 16px;
+    transition: background 120ms ease-out;
+  }
+
+  .drawer-open-link:hover {
+    background: var(--hover);
   }
 
   .s-row-tok {
@@ -2670,6 +2778,15 @@ export function renderDashboardHtml(): string {
 
   const sessionCompositeKey = (s) => s.workspaceKey + ':' + s.agentId + ':' + s.sessionId;
 
+  const buildVscodeOpenUrl = (s) => {
+    const qs = new URLSearchParams({
+      workspace: s.workspaceKey || '',
+      agent: s.agentId || '',
+      session: s.sessionId || '',
+    });
+    return 'vscode://local.vscode-chat/open?' + qs.toString();
+  };
+
   const getSessionState = (s) => {
     if (s.lastError) return { cls: 'error', text: 'Error', rank: 0, tip: s.lastError };
     if (s.sending) return { cls: 'pinging', text: 'Pinging', rank: 1, tip: '' };
@@ -2678,6 +2795,20 @@ export function renderDashboardHtml(): string {
     if (!s.keepaliveEnabled || s.paused) return { cls: '', text: 'Paused', rank: 5, tip: '' };
     if (s.hasActivity) return { cls: 'active', text: 'Active', rank: 2, tip: '' };
     return { cls: '', text: 'Idle', rank: 6, tip: '' };
+  };
+
+  const getReplyStateMeta = (s) => {
+    const r = s && s.replyState;
+    if (r === 'running_tool') {
+      return { state: 'running_tool', cls: 'responding', text: 'Running tool', detail: s.activeTool || '' };
+    }
+    if (r === 'responding') {
+      return { state: 'responding', cls: 'responding', text: 'Responding', detail: '' };
+    }
+    if (r === 'error') {
+      return { state: 'error', cls: 'error', text: 'Error', detail: s.lastTurnError || '' };
+    }
+    return { state: 'idle', cls: '', text: 'Idle', detail: '' };
   };
 
   const updateTabTitle = () => {
@@ -2698,10 +2829,14 @@ export function renderDashboardHtml(): string {
         if (tightestLeft === null || left < tightestLeft) tightestLeft = left;
       }
     }
+    const sessions = Array.isArray(data.sessions) ? data.sessions : [];
+    const hasResponding = sessions.some((s) => s.replyState === 'responding' || s.replyState === 'running_tool');
+    const hasTurnError = !hasResponding && sessions.some((s) => s.replyState === 'error');
+    const prefix = hasResponding ? '● ' : (hasTurnError ? '! ' : '');
     const tokPart = fmtNum(totalAll).toUpperCase().replace(/K$/, 'K');
-    document.title = tightestLeft !== null
+    document.title = prefix + (tightestLeft !== null
       ? tokPart + ' · ' + tightestLeft + '% left — Dune'
-      : tokPart + ' — Dune';
+      : tokPart + ' — Dune');
   };
 
   const showError = (msg) => {
@@ -3055,6 +3190,7 @@ export function renderDashboardHtml(): string {
   const renderSessionRowHtml = (s) => {
     const key = sessionCompositeKey(s);
     const st = getSessionState(s);
+    const reply = getReplyStateMeta(s);
     const su = getItemUsage(s);
     const cacheTok = Number(su.cacheReadTokens || 0);
     const inTok = Number(su.inputTokens || 0);
@@ -3064,6 +3200,7 @@ export function renderDashboardHtml(): string {
     const hitPct = promptTok > 0 ? Math.round((cacheTok / promptTok) * 100) : null;
     const checked = s.keepaliveEnabled ? 'true' : 'false';
     const tipParts = [st.text];
+    if (reply.state !== 'idle') tipParts.push(reply.detail ? reply.text + ': ' + reply.detail : reply.text);
     if (st.tip) tipParts.push(st.tip);
     if (s.nextPingAt) tipParts.push('next ping in ' + fmtCountdown(s.nextPingAt));
     const tip = tipParts.join(' · ');
@@ -3089,10 +3226,18 @@ export function renderDashboardHtml(): string {
       metrics.push(durationHtml);
     }
 
+    const replyBadgeHtml = reply.state !== 'idle'
+      ? '<span class="reply-badge ' + reply.cls + '" title="' + esc(reply.detail || reply.text) + '"><span class="reply-dot"></span>' + esc(reply.text) + '</span>'
+      : '';
+
+    const openUrl = buildVscodeOpenUrl(s);
+
     return '<div class="s-row session-row ' + (state.selectedKey === key ? 'selected' : '') + '" data-row-key="' + esc(key) + '" title="' + esc(tip) + '">' +
       '<span class="s-glyph">' + renderGlyph(s, st) + '</span>' +
-      '<span class="s-row-title">' + esc(s.title || 'Untitled session') + '</span>' +
-      '<span class="s-row-meta">' + esc(basename(s.workspaceKey)) + ' · ' + esc(s.agentId) + '</span>' +
+      '<span class="s-row-title"><span class="s-row-title-text">' + esc(s.title || 'Untitled session') + '</span>' + replyBadgeHtml + '</span>' +
+      '<span class="s-row-meta"><span>' + esc(basename(s.workspaceKey)) + ' · ' + esc(s.agentId) + '</span>' +
+        '<a class="open-vscode-link" href="' + esc(openUrl) + '" aria-label="Open in VS Code" title="Open in VS Code">Open ↗</a>' +
+      '</span>' +
       '<span class="s-row-tok num ' + (totalTok === 0 ? 'empty' : '') + '">' + (totalTok > 0 ? esc(fmtCompact(totalTok)) : '—') + '</span>' +
       '<button type="button" role="switch" class="switch" aria-checked="' + checked + '"' +
         ' aria-label="Toggle keepalive"' +
@@ -3230,6 +3375,7 @@ export function renderDashboardHtml(): string {
       return;
     }
     const st = getSessionState(s);
+    const reply = getReplyStateMeta(s);
     const su = getItemUsage(s);
     const tot = su.inputTokens + su.outputTokens + su.cacheReadTokens;
     const promptTot = su.inputTokens + su.cacheReadTokens;
@@ -3238,12 +3384,18 @@ export function renderDashboardHtml(): string {
 
     document.getElementById('drawer-title').textContent = s.title || 'Untitled session';
 
-    let html = '';
+    let html = '<a class="drawer-open-link" href="' + esc(buildVscodeOpenUrl(s)) + '">Open in VS Code ↗</a>';
+    if (s.lastTurnError && s.lastTurnError !== s.lastError) {
+      html += '<div class="drawer-section"><div class="drawer-section-title">Last turn error</div><div class="err-box mono">' + esc(s.lastTurnError) + '</div></div>';
+    }
     if (s.lastError) {
       html += '<div class="drawer-section"><div class="drawer-section-title">Last error</div><div class="err-box mono">' + esc(s.lastError) + '</div></div>';
     }
 
+    const replyLabel = reply.detail ? reply.text + ' · ' + reply.detail : reply.text;
+
     html += '<div class="drawer-section"><div class="drawer-section-title">Session info</div><div class="kv-list">' +
+      '<div class="kv-row"><span class="kv-k">Reply</span><span class="kv-v"><span class="reply-badge ' + reply.cls + '" title="' + esc(replyLabel) + '"><span class="reply-dot"></span>' + esc(replyLabel) + '</span></span></div>' +
       '<div class="kv-row"><span class="kv-k">Status</span><span class="kv-v"><span class="state-pill ' + st.cls + '"><span class="dot"></span>' + esc(st.text) + '</span></span></div>' +
       '<div class="kv-row"><span class="kv-k">Agent</span><span class="kv-v">' + esc(s.agentId) + '</span></div>' +
       '<div class="kv-row"><span class="kv-k">Model</span><span class="kv-v">' + esc(s.modelName || s.modelId || '—') + '</span></div>' +
@@ -3503,6 +3655,10 @@ export function renderDashboardHtml(): string {
         sw.disabled = false;
         toast('Failed to update keepalive: ' + (err && err.message ? err.message : String(err)), true);
       }
+      return;
+    }
+
+    if (ev.target.closest('.open-vscode-link')) {
       return;
     }
 

@@ -14,6 +14,14 @@ export interface CachedSessionSummary {
   updatedAt: number;
 }
 
+export type SessionReplyStatus = 'idle' | 'responding' | 'running_tool' | 'error';
+
+export interface SessionReplyState {
+  state: SessionReplyStatus;
+  activeTool: string | null;
+  lastTurnError: string | null;
+}
+
 const MAX_SESSIONS = 50;
 
 /**
@@ -97,6 +105,32 @@ export class SessionStore {
     }
     const last = session.turns[session.turns.length - 1];
     return last.role === 'assistant' && Boolean(last.isStreaming);
+  }
+
+  public getSessionReplyState(sessionId: string): SessionReplyState {
+    const session = this.sessions.find((s) => s.id === sessionId);
+    if (!session || session.turns.length === 0) {
+      return { state: 'idle', activeTool: null, lastTurnError: null };
+    }
+    const last = session.turns[session.turns.length - 1];
+    if (last.role !== 'assistant') {
+      return { state: 'idle', activeTool: null, lastTurnError: null };
+    }
+    if (last.isStreaming) {
+      const toolCalls = last.toolCalls ?? [];
+      for (let i = toolCalls.length - 1; i >= 0; i -= 1) {
+        const tool = toolCalls[i];
+        if (tool.status === 'in_progress' || tool.status === 'pending') {
+          const label = tool.title?.trim() || tool.kind?.trim() || 'Tool';
+          return { state: 'running_tool', activeTool: label, lastTurnError: null };
+        }
+      }
+      return { state: 'responding', activeTool: null, lastTurnError: null };
+    }
+    if (last.error) {
+      return { state: 'error', activeTool: null, lastTurnError: last.error };
+    }
+    return { state: 'idle', activeTool: null, lastTurnError: null };
   }
 
   public syncFromAcp(acpSessions: AcpSessionSummary[]): void {

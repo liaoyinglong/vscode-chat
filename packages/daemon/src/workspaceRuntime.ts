@@ -21,7 +21,7 @@ import {
 } from './config.js';
 import { KeepaliveManager, type OpenSessionDescriptor } from './keepalive.js';
 import { PiBackend } from './piBackend.js';
-import { SessionStore } from './sessionStore.js';
+import { type SessionReplyState, SessionStore } from './sessionStore.js';
 import { mergeSlashItems, scanLocalSkills } from './skillScanner.js';
 import {
   type AttachmentInput,
@@ -405,6 +405,10 @@ export class WorkspaceRuntime {
 
   public getSessionUsage(agentId: AgentId, sessionId: string | null): ContextUsageState | null {
     return this.runtimes[agentId].backend.getSessionUsage(sessionId);
+  }
+
+  public getSessionReplyState(agentId: AgentId, sessionId: string): SessionReplyState {
+    return this.runtimes[agentId].store.getSessionReplyState(sessionId);
   }
 
   public getSessionTitle(agentId: AgentId, sessionId: string): string | null {

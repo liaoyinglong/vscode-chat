@@ -596,6 +596,7 @@ export class DaemonServer {
         };
         const cfg = ws.getSessionConfig(s.agentId, s.sessionId);
         const ctx = ws.getSessionUsage(s.agentId, s.sessionId);
+        const reply = ws.getSessionReplyState(s.agentId, s.sessionId);
         const contextUsage = ctx
           ? {
               usedTokens: ctx.usedTokens,
@@ -633,6 +634,9 @@ export class DaemonServer {
           nextPingAt: s.nextPingAt,
           sending: s.sending,
           lastError: s.lastError,
+          replyState: reply.state,
+          activeTool: reply.activeTool,
+          lastTurnError: reply.lastTurnError,
           todayUsage: usage,
           periodUsage: pUsage,
         });
