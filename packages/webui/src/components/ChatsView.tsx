@@ -11,7 +11,6 @@ import type {
   SlashCommandItem,
 } from '../types';
 import { wsClient, type WsEventEnvelope } from '../wsClient';
-import { fmtAgo } from '../utils';
 import {
   ChatHostProvider,
   ChatTimeline,
@@ -19,6 +18,86 @@ import {
   type ChatTurn as SharedChatTurn,
 } from '../chat';
 import type { SessionConfigState as SharedSessionConfigState } from '@vscode-chat/shared/protocol';
+
+function toEpochMs(value?: number | string): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+  return null;
+}
+
+function fmtShortAgo(value?: number | string): string {
+  const ts = toEpochMs(value);
+  if (ts === null) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'now';
+  const m = Math.floor(diffSec / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h`;
+  const d = Math.floor(h / 24);
+  if (d < 7) return `${d}d`;
+  const w = Math.floor(d / 7);
+  if (w < 5) return `${w}w`;
+  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function getTimeBucket(value?: number | string): 'Today' | 'Yesterday' | 'Previous 7 days' | 'Earlier' {
+  const ts = toEpochMs(value);
+  if (ts === null) return 'Earlier';
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const dayMs = 24 * 60 * 60 * 1000;
+  if (ts >= startOfToday) return 'Today';
+  if (ts >= startOfToday - dayMs) return 'Yesterday';
+  if (ts >= startOfToday - 7 * dayMs) return 'Previous 7 days';
+  return 'Earlier';
+}
+
+function getParentPath(cwd: string): string {
+  const parts = cwd.split('/').filter(Boolean);
+  if (parts.length <= 1) return cwd;
+  return parts.slice(Math.max(0, parts.length - 3), -1).join('/');
+}
+
+const pulseDotKeyframes = stylex.keyframes({
+  '0%, 100%': { opacity: 1, transform: 'scale(1)' },
+  '50%': { opacity: 0.4, transform: 'scale(0.85)' },
+});
+
+function getSessionListStatus(
+  session: ChatSessionSummary,
+  activeId: string | null,
+  activeStreaming: boolean
+): 'running' | 'error' | 'idle' {
+  if (activeId && session.id === activeId && activeStreaming) {
+    return 'running';
+  }
+  const turns = session.turns;
+  if (!turns || turns.length === 0) return 'idle';
+  const last = turns[turns.length - 1];
+  if (last.role !== 'assistant') return 'idle';
+  if (last.isStreaming) return 'running';
+  if (last.error) return 'error';
+  return 'idle';
+}
+
+function getFolderStatus(
+  list: ChatSessionSummary[] | undefined,
+  activeId: string | null,
+  activeStreaming: boolean
+): 'running' | 'error' | 'idle' {
+  if (!list || list.length === 0) return 'idle';
+  let hasError = false;
+  for (const s of list) {
+    const st = getSessionListStatus(s, activeId, activeStreaming);
+    if (st === 'running') return 'running';
+    if (st === 'error') hasError = true;
+  }
+  return hasError ? 'error' : 'idle';
+}
 
 const styles = stylex.create({
   root: {
@@ -41,17 +120,165 @@ const styles = stylex.create({
     borderRightStyle: 'solid',
     borderRightColor: 'var(--line)',
     backgroundColor: 'var(--bg)',
-    padding: '12px 10px',
+    padding: '10px 8px 8px',
     display: 'flex',
     flexDirection: 'column',
-    gap: 10,
+    gap: 8,
     minHeight: 0,
-    overflow: 'hidden',
+    position: 'relative',
+    zIndex: 10,
     '@media (max-width: 760px)': {
       borderRightWidth: 0,
-      backgroundColor: 'transparent',
-      padding: '12px 16px',
+      backgroundColor: 'var(--bg)',
+      padding: '12px 12px 8px',
     },
+  },
+  topBar: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 6,
+  },
+  searchWrapFlex: {
+    position: 'relative',
+    display: 'flex',
+    alignItems: 'center',
+    flex: 1,
+    minWidth: 0,
+  },
+  folderList: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 2,
+    flex: 1,
+    minHeight: 0,
+    overflowY: 'auto',
+    overscrollBehavior: 'contain',
+    paddingRight: 2,
+  },
+  folderGroup: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 1,
+    marginTop: 6,
+    ':first-child': {
+      marginTop: 0,
+    },
+  },
+  folderHeaderRow: {
+    position: 'relative',
+    display: 'flex',
+    alignItems: 'center',
+    borderRadius: 6,
+    transition: 'background-color 120ms ease',
+    ':hover': {
+      '@media (hover: hover) and (pointer: fine)': {
+        backgroundColor: 'var(--hover)',
+      },
+    },
+  },
+  folderHeaderBtn: {
+    flex: 1,
+    minWidth: 0,
+    height: 30,
+    paddingLeft: 6,
+    paddingRight: 6,
+    borderWidth: 0,
+    borderRadius: 6,
+    backgroundColor: 'transparent',
+    display: 'flex',
+    alignItems: 'center',
+    gap: 6,
+    cursor: 'pointer',
+    textAlign: 'left',
+    transition: 'transform 130ms var(--ease-out)',
+    ':active': {
+      transform: 'scale(0.99)',
+    },
+    '@media (max-width: 760px)': {
+      height: 38,
+      paddingLeft: 8,
+    },
+  },
+  folderChevron: {
+    color: 'var(--faint)',
+    display: 'inline-flex',
+    flexShrink: 0,
+    transition: 'transform 160ms var(--ease-out)',
+    '@media (prefers-reduced-motion: reduce)': {
+      transition: 'none',
+    },
+  },
+  folderChevronCollapsed: {
+    transform: 'rotate(-90deg)',
+  },
+  folderIcon: {
+    color: 'var(--muted)',
+    display: 'inline-flex',
+    flexShrink: 0,
+  },
+  folderIconActive: {
+    color: 'var(--text)',
+  },
+  folderName: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 12.5,
+    fontWeight: 600,
+    color: 'var(--text)',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    letterSpacing: '-0.01em',
+  },
+  folderCount: {
+    fontSize: 11,
+    color: 'var(--faint)',
+    fontVariantNumeric: 'tabular-nums',
+    flexShrink: 0,
+    paddingRight: 2,
+  },
+  folderNewBtn: {
+    width: 24,
+    height: 24,
+    marginRight: 3,
+    borderRadius: 5,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    color: 'var(--muted)',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    cursor: 'pointer',
+    flexShrink: 0,
+    transition: 'transform 130ms var(--ease-out), background-color 120ms ease, color 120ms ease',
+    ':hover': {
+      '@media (hover: hover) and (pointer: fine)': {
+        backgroundColor: 'var(--active)',
+        color: 'var(--text)',
+      },
+    },
+    ':active': {
+      transform: 'scale(0.92)',
+    },
+    '@media (max-width: 760px)': {
+      width: 30,
+      height: 30,
+      marginRight: 4,
+    },
+  },
+  folderBody: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 1,
+    paddingLeft: 18,
+  },
+  folderHint: {
+    fontSize: 11.5,
+    color: 'var(--faint)',
+    padding: '5px 8px 6px',
+  },
+  addPathBar: {
+    padding: '2px 0 4px',
   },
   mobileHidden: {
     '@media (max-width: 760px)': {
@@ -62,170 +289,370 @@ const styles = stylex.create({
     display: 'flex',
     alignItems: 'center',
     gap: 6,
-  },
-  selectWrap: {
     position: 'relative',
+  },
+  wsTrigger: {
+    flex: 1,
+    minWidth: 0,
+    height: 30,
+    paddingInline: 8,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: 'transparent',
+    backgroundColor: 'transparent',
+    color: 'var(--text)',
+    fontSize: 13,
+    fontWeight: 600,
+    letterSpacing: '-0.01em',
+    display: 'flex',
+    alignItems: 'center',
+    gap: 7,
+    cursor: 'pointer',
+    textAlign: 'left',
+    transition: 'transform 140ms var(--ease-out), background-color 140ms ease, border-color 140ms ease',
+    ':hover': {
+      '@media (hover: hover) and (pointer: fine)': {
+        backgroundColor: 'var(--hover)',
+      },
+    },
+    ':active': {
+      transform: 'scale(0.985)',
+      backgroundColor: 'var(--active)',
+    },
+    '@media (max-width: 760px)': {
+      height: 36,
+      backgroundColor: 'var(--surface)',
+      borderColor: 'var(--line)',
+    },
+  },
+  wsTriggerOpen: {
+    backgroundColor: 'var(--hover)',
+    borderColor: 'var(--line)',
+  },
+  wsTriggerIcon: {
+    color: 'var(--muted)',
+    display: 'inline-flex',
+    flexShrink: 0,
+  },
+  wsTriggerLabel: {
+    flex: 1,
+    minWidth: 0,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+  wsTriggerChevron: {
+    color: 'var(--faint)',
+    display: 'inline-flex',
+    flexShrink: 0,
+    transition: 'transform 160ms var(--ease-out)',
+  },
+  wsTriggerChevronOpen: {
+    transform: 'rotate(180deg)',
+  },
+  wsPopover: {
+    position: 'absolute',
+    top: 'calc(100% + 6px)',
+    left: 0,
+    width: 'min(340px, calc(100vw - 24px))',
+    backgroundColor: 'var(--surface)',
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: 'var(--line)',
+    borderRadius: 10,
+    boxShadow: '0 12px 32px rgba(0, 0, 0, 0.16)',
+    zIndex: 40,
+    padding: 5,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 2,
+    transformOrigin: 'top left',
+    opacity: 1,
+    transform: 'scale(1) translateY(0)',
+    transition: 'opacity 150ms var(--ease-out), transform 150ms var(--ease-out)',
+    '@starting-style': {
+      opacity: 0,
+      transform: 'scale(0.97) translateY(-4px)',
+    },
+  },
+  wsMenuList: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 1,
+    maxHeight: 280,
+    overflowY: 'auto',
+  },
+  wsMenuItem: {
+    width: '100%',
+    borderWidth: 0,
+    borderRadius: 7,
+    backgroundColor: 'transparent',
+    padding: '7px 8px',
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    cursor: 'pointer',
+    textAlign: 'left',
+    transition: 'background-color 120ms ease',
+    ':hover': {
+      '@media (hover: hover) and (pointer: fine)': {
+        backgroundColor: 'var(--hover)',
+      },
+    },
+    ':active': {
+      backgroundColor: 'var(--active)',
+    },
+  },
+  wsMenuItemActive: {
+    backgroundColor: 'color-mix(in srgb, var(--accent) 10%, transparent)',
+    ':hover': {
+      '@media (hover: hover) and (pointer: fine)': {
+        backgroundColor: 'color-mix(in srgb, var(--accent) 14%, transparent)',
+      },
+    },
+  },
+  wsMenuDot: {
+    width: 6,
+    height: 6,
+    borderRadius: '50%',
+    backgroundColor: 'var(--faint)',
+    flexShrink: 0,
+  },
+  wsMenuDotActive: {
+    backgroundColor: 'var(--vscode-testing-iconPassed)',
+  },
+  wsMenuMain: {
     flex: 1,
     minWidth: 0,
     display: 'flex',
-    alignItems: 'center',
+    flexDirection: 'column',
+    gap: 1,
   },
-  select: {
+  wsMenuName: {
+    fontSize: 12.5,
+    fontWeight: 500,
+    color: 'var(--text)',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+  wsMenuPath: {
+    fontSize: 11,
+    color: 'var(--faint)',
+    fontFamily: 'var(--font-mono)',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+  wsMenuCheck: {
+    color: 'var(--accent)',
+    display: 'inline-flex',
+    flexShrink: 0,
+  },
+  wsMenuDivider: {
+    height: 1,
+    backgroundColor: 'var(--line)',
+    margin: '4px 4px',
+  },
+  wsAddBtn: {
     width: '100%',
-    minWidth: 0,
-    height: 32,
-    paddingLeft: 10,
-    paddingRight: 28,
-    borderRadius: 8,
+    borderWidth: 0,
+    borderRadius: 7,
+    backgroundColor: 'transparent',
+    padding: '7px 8px',
+    display: 'flex',
+    alignItems: 'center',
+    gap: 7,
+    cursor: 'pointer',
+    fontSize: 12,
+    fontWeight: 500,
+    color: 'var(--muted)',
+    transition: 'background-color 120ms ease, color 120ms ease',
+    ':hover': {
+      '@media (hover: hover) and (pointer: fine)': {
+        backgroundColor: 'var(--hover)',
+        color: 'var(--text)',
+      },
+    },
+  },
+  composeBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 6,
     borderWidth: 1,
     borderStyle: 'solid',
     borderColor: 'var(--line)',
     backgroundColor: 'var(--surface)',
     color: 'var(--text)',
-    fontSize: 12.5,
-    fontWeight: 500,
-    outline: 'none',
-    appearance: 'none',
-    WebkitAppearance: 'none',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-    cursor: 'pointer',
-    transition: 'border-color 140ms ease, background-color 140ms ease',
-    ':hover': {
-      borderColor: 'var(--line-strong)',
-    },
-    ':focus': {
-      borderColor: 'var(--accent)',
-    },
-  },
-  selectChevron: {
-    position: 'absolute',
-    right: 9,
-    top: '50%',
-    transform: 'translateY(-50%)',
-    pointerEvents: 'none',
-    color: 'var(--muted)',
-    display: 'inline-flex',
-  },
-  smallIconBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: 'var(--line)',
-    backgroundColor: 'var(--surface)',
-    color: 'var(--muted)',
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
     cursor: 'pointer',
     flexShrink: 0,
-    transition: 'transform 140ms var(--ease-out), background-color 140ms ease, color 140ms ease, border-color 140ms ease',
+    transition:
+      'transform 140ms var(--ease-out), background-color 140ms ease, color 140ms ease, border-color 140ms ease',
     ':hover': {
-      backgroundColor: 'var(--hover)',
-      color: 'var(--text)',
-      borderColor: 'var(--line-strong)',
+      '@media (hover: hover) and (pointer: fine)': {
+        backgroundColor: 'var(--hover)',
+        borderColor: 'var(--line-strong)',
+      },
     },
     ':active': {
       transform: 'scale(0.94)',
       backgroundColor: 'var(--active)',
     },
+    ':disabled': {
+      opacity: 0.4,
+      cursor: 'default',
+      transform: 'none',
+    },
+    '@media (max-width: 760px)': {
+      width: 36,
+      height: 36,
+    },
+  },
+  addPathForm: {
+    padding: '4px 4px 2px',
   },
   addPathInput: {
     width: '100%',
-    height: 34,
-    paddingInline: 10,
-    borderRadius: 8,
+    height: 30,
+    paddingInline: 8,
+    borderRadius: 6,
     borderWidth: 1,
     borderStyle: 'solid',
     borderColor: 'var(--accent)',
-    backgroundColor: 'var(--surface)',
+    backgroundColor: 'var(--bg)',
     color: 'var(--text)',
     fontFamily: 'var(--font-mono)',
-    fontSize: 12,
+    fontSize: 11.5,
     outline: 'none',
   },
-  segControl: {
-    display: 'grid',
-    gridTemplateColumns: '1fr 1fr',
-    gap: 2,
-    padding: 3,
-    borderRadius: 8,
-    backgroundColor: 'var(--hover)',
+  searchWrap: {
+    position: 'relative',
+    display: 'flex',
+    alignItems: 'center',
+  },
+  searchIcon: {
+    position: 'absolute',
+    left: 9,
+    color: 'var(--faint)',
+    display: 'inline-flex',
+    pointerEvents: 'none',
+  },
+  searchInput: {
+    width: '100%',
+    height: 28,
+    paddingLeft: 28,
+    paddingRight: 24,
+    borderRadius: 6,
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: 'var(--line)',
+    borderColor: 'transparent',
+    backgroundColor: 'var(--hover)',
+    color: 'var(--text)',
+    fontSize: 12,
+    outline: 'none',
+    transition: 'border-color 140ms ease, background-color 140ms ease',
+    '::placeholder': {
+      color: 'var(--faint)',
+    },
+    ':focus': {
+      borderColor: 'var(--accent)',
+      backgroundColor: 'var(--surface)',
+    },
+    '@media (max-width: 760px)': {
+      height: 34,
+      fontSize: 13,
+    },
   },
-  segBtn: {
-    height: 26,
-    borderRadius: 6,
+  searchClear: {
+    position: 'absolute',
+    right: 6,
+    width: 18,
+    height: 18,
+    borderRadius: 4,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    color: 'var(--faint)',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    cursor: 'pointer',
+    ':hover': {
+      '@media (hover: hover) and (pointer: fine)': {
+        color: 'var(--text)',
+        backgroundColor: 'var(--active)',
+      },
+    },
+  },
+  agentBar: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingInline: 2,
+    paddingBottom: 6,
+    borderBottomWidth: 1,
+    borderBottomStyle: 'solid',
+    borderBottomColor: 'var(--line)',
+  },
+  agentTabs: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 2,
+  },
+  agentTab: {
+    height: 24,
+    paddingInline: 8,
+    borderRadius: 5,
     borderWidth: 0,
     backgroundColor: 'transparent',
     color: 'var(--muted)',
     fontSize: 11,
     fontWeight: 600,
-    letterSpacing: '0.02em',
+    letterSpacing: '0.03em',
     cursor: 'pointer',
-    transition: 'transform 140ms var(--ease-out), background-color 150ms ease, color 150ms ease',
-    ':active': {
-      transform: 'scale(0.97)',
-    },
-  },
-  segBtnActive: {
-    backgroundColor: 'var(--surface)',
-    color: 'var(--text)',
-    boxShadow: '0 1px 2px rgba(0, 0, 0, 0.08)',
-  },
-  newBtn: {
-    width: '100%',
-    height: 32,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderStyle: 'solid',
-    borderColor: 'var(--line)',
-    backgroundColor: 'var(--surface)',
-    color: 'var(--text)',
-    fontSize: 12.5,
-    fontWeight: 500,
-    cursor: 'pointer',
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    boxShadow: '0 1px 2px rgba(0, 0, 0, 0.04)',
-    transition: 'transform 140ms var(--ease-out), background-color 140ms ease, border-color 140ms ease, opacity 140ms ease',
+    transition: 'transform 130ms var(--ease-out), background-color 140ms ease, color 140ms ease',
     ':hover': {
-      backgroundColor: 'var(--hover)',
-      borderColor: 'var(--line-strong)',
+      '@media (hover: hover) and (pointer: fine)': {
+        color: 'var(--text)',
+        backgroundColor: 'var(--hover)',
+      },
     },
     ':active': {
-      transform: 'scale(0.97)',
-      backgroundColor: 'var(--active)',
-    },
-    ':disabled': {
-      opacity: 0.45,
-      cursor: 'default',
+      transform: 'scale(0.96)',
     },
   },
-  sectionLabel: {
+  agentTabActive: {
+    backgroundColor: 'var(--active)',
+    color: 'var(--text)',
+    ':hover': {
+      '@media (hover: hover) and (pointer: fine)': {
+        backgroundColor: 'var(--active)',
+      },
+    },
+  },
+  sessionCount: {
     fontSize: 11,
-    fontWeight: 600,
-    letterSpacing: '0.04em',
-    textTransform: 'uppercase',
     color: 'var(--faint)',
-    paddingInline: 8,
-    paddingTop: 8,
-    marginTop: 2,
-    borderTopWidth: 1,
-    borderTopStyle: 'solid',
-    borderTopColor: 'var(--line)',
+    fontVariantNumeric: 'tabular-nums',
+    paddingRight: 4,
+  },
+  groupLabel: {
+    fontSize: 11,
+    fontWeight: 500,
+    color: 'var(--faint)',
+    padding: '10px 8px 4px',
+  },
+  groupLabelFirst: {
+    paddingTop: 2,
   },
   sessionList: {
     display: 'flex',
     flexDirection: 'column',
-    gap: 2,
+    gap: 1,
     flex: 1,
     minHeight: 0,
     overflowY: 'auto',
@@ -233,43 +660,112 @@ const styles = stylex.create({
     paddingRight: 2,
   },
   sessionItem: {
+    width: '100%',
     textAlign: 'left',
-    padding: '8px 10px',
-    borderRadius: 8,
+    padding: '7px 8px',
+    borderRadius: 6,
     borderWidth: 0,
     backgroundColor: 'transparent',
     cursor: 'pointer',
     display: 'flex',
-    flexDirection: 'column',
-    gap: 2,
-    transition: 'transform 130ms var(--ease-out), background-color 140ms ease',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    transition: 'transform 120ms var(--ease-out), background-color 120ms ease',
     ':hover': {
-      backgroundColor: 'var(--hover)',
+      '@media (hover: hover) and (pointer: fine)': {
+        backgroundColor: 'var(--hover)',
+      },
     },
     ':active': {
-      transform: 'scale(0.985)',
+      transform: 'scale(0.99)',
       backgroundColor: 'var(--active)',
+    },
+    '@media (max-width: 760px)': {
+      padding: '10px 8px',
     },
   },
   sessionItemActive: {
     backgroundColor: 'var(--active)',
     ':hover': {
-      backgroundColor: 'var(--active)',
+      '@media (hover: hover) and (pointer: fine)': {
+        backgroundColor: 'var(--active)',
+      },
     },
   },
   sessionTitle: {
-    fontSize: 13,
-    fontWeight: 500,
+    flex: 1,
+    minWidth: 0,
+    fontSize: 12.5,
+    fontWeight: 450,
     color: 'var(--text)',
     overflow: 'hidden',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
-    lineHeight: 1.3,
+    lineHeight: 1.35,
+  },
+  sessionTitleActive: {
+    fontWeight: 600,
   },
   sessionMeta: {
     fontSize: 11,
     color: 'var(--faint)',
     fontVariantNumeric: 'tabular-nums',
+    flexShrink: 0,
+  },
+  sessionMetaRunning: {
+    color: 'var(--accent)',
+    fontWeight: 500,
+  },
+  statusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: '50%',
+    flexShrink: 0,
+  },
+  statusDotRunning: {
+    backgroundColor: 'var(--accent)',
+    animationName: pulseDotKeyframes,
+    animationDuration: '1.4s',
+    animationTimingFunction: 'ease-in-out',
+    animationIterationCount: 'infinite',
+    '@media (prefers-reduced-motion: reduce)': {
+      animationName: 'none',
+    },
+  },
+  statusDotError: {
+    backgroundColor: 'var(--danger)',
+  },
+  emptyActionBtn: {
+    marginTop: 6,
+    height: 32,
+    paddingInline: 14,
+    borderRadius: 7,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: 'var(--accent)',
+    backgroundColor: 'var(--accent)',
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: 500,
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 6,
+    cursor: 'pointer',
+    transition: 'transform 140ms var(--ease-out), background-color 140ms ease, opacity 140ms ease',
+    ':hover': {
+      '@media (hover: hover) and (pointer: fine)': {
+        backgroundColor: 'color-mix(in srgb, var(--accent) 88%, #000000)',
+      },
+    },
+    ':active': {
+      transform: 'scale(0.97)',
+    },
+    ':disabled': {
+      opacity: 0.45,
+      cursor: 'default',
+      transform: 'none',
+    },
   },
   main: {
     display: 'flex',
@@ -429,6 +925,11 @@ export function ChatsView(props: ChatsViewProps) {
   const [selectedCwd, setSelectedCwd] = createSignal(props.initialWorkspace ?? '');
   const [agentId, setAgentId] = createSignal<AgentId>(props.initialAgentId ?? 'agy');
   const [sessions, setSessions] = createSignal<ChatSessionSummary[]>([]);
+  const [sessionsByKey, setSessionsByKey] = createSignal<Record<string, ChatSessionSummary[]>>({});
+  const [loadingByKey, setLoadingByKey] = createSignal<Record<string, boolean>>({});
+  const [expandedCwds, setExpandedCwds] = createSignal<string[]>(
+    props.initialWorkspace ? [props.initialWorkspace] : []
+  );
   const [activeSessionId, setActiveSessionId] = createSignal<string | null>(props.initialSessionId ?? null);
   const [turns, setTurns] = createSignal<ChatTurn[]>([]);
   const [streaming, setStreaming] = createSignal(false);
@@ -457,8 +958,80 @@ export function ChatsView(props: ChatsViewProps) {
   });
   const [showAddPath, setShowAddPath] = createSignal(false);
   const [quickPath, setQuickPath] = createSignal('');
+  const [sessionQuery, setSessionQuery] = createSignal('');
 
   let timelineRef: HTMLDivElement | undefined;
+
+  const cacheKey = (cwd: string, agent: AgentId = agentId()) => `${agent}:${cwd}`;
+
+  const getWorkspaceSessions = (cwd: string, agent: AgentId = agentId()): ChatSessionSummary[] => {
+    return sessionsByKey()[cacheKey(cwd, agent)] ?? (cwd === selectedCwd() && agent === agentId() ? sessions() : []);
+  };
+
+  const filterSessionList = (list: ChatSessionSummary[]) => {
+    const q = sessionQuery().trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((s) => (s.title || 'Untitled chat').toLowerCase().includes(q));
+  };
+
+  const totalVisibleSessions = createMemo(() => {
+    const seen = new Set<string>();
+    let total = 0;
+    const prefix = `${agentId()}:`;
+    const map = sessionsByKey();
+    for (const key of Object.keys(map)) {
+      if (!key.startsWith(prefix)) continue;
+      seen.add(key);
+      total += filterSessionList(map[key]).length;
+    }
+    if (selectedCwd() && !seen.has(cacheKey(selectedCwd()))) {
+      total += filterSessionList(sessions()).length;
+    }
+    return total;
+  });
+
+  const isExpanded = (cwd: string) => {
+    if (sessionQuery().trim()) return true;
+    return expandedCwds().includes(cwd);
+  };
+
+  const toggleWorkspaceExpanded = (cwd: string) => {
+    const currently = expandedCwds().includes(cwd);
+    if (currently) {
+      setExpandedCwds((prev) => prev.filter((item) => item !== cwd));
+      return;
+    }
+    setExpandedCwds((prev) => (prev.includes(cwd) ? prev : [...prev, cwd]));
+    const key = cacheKey(cwd, agentId());
+    if (!sessionsByKey()[key]) {
+      void fetchWorkspaceSessions(cwd, agentId());
+    }
+  };
+
+  const fetchWorkspaceSessions = async (cwd: string, agent: AgentId) => {
+    if (!cwd) return;
+    const key = cacheKey(cwd, agent);
+    setLoadingByKey((prev) => ({ ...prev, [key]: true }));
+    try {
+      const res = await wsClient.request<{
+        sessions: ChatSessionSummary[];
+        sessionConfig: SessionConfigState;
+        slashCommands: SlashCommandItem[];
+      }>('workspace/init', { cwd, agentId: agent });
+      const list = res.sessions ?? [];
+      setSessionsByKey((prev) => ({ ...prev, [key]: list }));
+      if (cwd === selectedCwd() && agent === agentId()) {
+        setSessions(list);
+        setSessionConfig(res.sessionConfig ?? null);
+        setSlashCommands(res.slashCommands ?? []);
+      }
+      wsClient.subscribe(cwd, agent, cwd === selectedCwd() ? activeSessionId() : null);
+    } catch (err) {
+      props.onNotify(`Init failed: ${err instanceof Error ? err.message : String(err)}`, true);
+    } finally {
+      setLoadingByKey((prev) => ({ ...prev, [key]: false }));
+    }
+  };
 
   const scrollToBottom = () => {
     if (timelineRef) {
@@ -506,8 +1079,16 @@ export function ChatsView(props: ChatsViewProps) {
     const sid = activeSessionId();
 
     if (ev.type === 'daemon/sessionsUpdated' && Array.isArray(p.sessions)) {
-      if (env.agentId === agentId()) {
-        setSessions(p.sessions as ChatSessionSummary[]);
+      const list = p.sessions as ChatSessionSummary[];
+      const matchedWs = props.workspaces.find((w) => w.workspaceKey === env.workspaceKey);
+      if (matchedWs) {
+        setSessionsByKey((prev) => ({
+          ...prev,
+          [cacheKey(matchedWs.cwd, env.agentId)]: list,
+        }));
+      }
+      if (env.agentId === agentId() && (!matchedWs || matchedWs.cwd === selectedCwd())) {
+        setSessions(list);
       }
       return;
     }
@@ -630,6 +1211,7 @@ export function ChatsView(props: ChatsViewProps) {
 
   const initWorkspace = async (cwd: string, agent: AgentId) => {
     if (!cwd) return;
+    setExpandedCwds((prev) => (prev.includes(cwd) ? prev : [...prev, cwd]));
     setLoading(true);
     try {
       const res = await wsClient.request<{
@@ -637,7 +1219,9 @@ export function ChatsView(props: ChatsViewProps) {
         sessionConfig: SessionConfigState;
         slashCommands: SlashCommandItem[];
       }>('workspace/init', { cwd, agentId: agent });
-      setSessions(res.sessions ?? []);
+      const list = res.sessions ?? [];
+      setSessionsByKey((prev) => ({ ...prev, [cacheKey(cwd, agent)]: list }));
+      setSessions(list);
       setSessionConfig(res.sessionConfig ?? null);
       setSlashCommands(res.slashCommands ?? []);
       wsClient.subscribe(cwd, agent, activeSessionId());
@@ -649,9 +1233,12 @@ export function ChatsView(props: ChatsViewProps) {
     }
   };
 
-  const loadSession = async (sessionId: string) => {
-    const cwd = selectedCwd();
+  const loadSession = async (sessionId: string, targetCwd?: string) => {
+    const cwd = targetCwd ?? selectedCwd();
     if (!cwd) return;
+    if (cwd !== selectedCwd()) {
+      setSelectedCwd(cwd);
+    }
     setActiveSessionId(sessionId);
     setMobileShowChat(true);
     props.onRouteSync(cwd, agentId(), sessionId);
@@ -674,12 +1261,16 @@ export function ChatsView(props: ChatsViewProps) {
     }
   };
 
-  const createNewChat = async () => {
-    const cwd = selectedCwd();
+  const createNewChat = async (targetCwd?: string) => {
+    const cwd = targetCwd ?? selectedCwd();
     if (!cwd) {
       props.onNotify('Select or add a workspace path first', true);
       return;
     }
+    if (cwd !== selectedCwd()) {
+      setSelectedCwd(cwd);
+    }
+    setExpandedCwds((prev) => (prev.includes(cwd) ? prev : [...prev, cwd]));
     setLoading(true);
     try {
       const res = await wsClient.request<{
@@ -869,46 +1460,43 @@ export function ChatsView(props: ChatsViewProps) {
   return (
     <div {...stylex.props(styles.root)}>
       <aside {...stylex.props(styles.sidebar, mobileShowChat() && styles.mobileHidden)}>
-        <div {...stylex.props(styles.wsRow)}>
-          <div {...stylex.props(styles.selectWrap)}>
-            <select
-              {...stylex.props(styles.select)}
-              aria-label="Workspace"
-              value={selectedCwd()}
-              onChange={(ev) => {
-                const nextCwd = ev.currentTarget.value;
-                setSelectedCwd(nextCwd);
-                setActiveSessionId(null);
-                setTurns([]);
-                props.onRouteSync(nextCwd, agentId(), undefined);
-                void initWorkspace(nextCwd, agentId());
-              }}
-            >
-              <Show when={props.workspaces.length === 0}>
-                <option value="">No workspaces yet</option>
-              </Show>
-              <For each={props.workspaces}>
-                {(ws) => (
-                  <option value={ws.cwd} selected={ws.cwd === selectedCwd()}>
-                    {ws.name}
-                  </option>
-                )}
-              </For>
-            </select>
-            <span {...stylex.props(styles.selectChevron)} aria-hidden="true">
-              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M4.5 6.2 8 9.8l3.5-3.6" />
+        <div {...stylex.props(styles.topBar)}>
+          <div {...stylex.props(styles.searchWrapFlex)}>
+            <span {...stylex.props(styles.searchIcon)} aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                <circle cx="7" cy="7" r="4.5" />
+                <path d="m10.5 10.5 3 3" />
               </svg>
             </span>
+            <input
+              {...stylex.props(styles.searchInput)}
+              type="text"
+              placeholder="Search sessions…"
+              aria-label="Search sessions"
+              value={sessionQuery()}
+              onInput={(ev) => setSessionQuery(ev.currentTarget.value)}
+            />
+            <Show when={sessionQuery()}>
+              <button
+                {...stylex.props(styles.searchClear)}
+                type="button"
+                aria-label="Clear search"
+                onClick={() => setSessionQuery('')}
+              >
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                  <path d="M4 4l8 8M12 4l-8 8" />
+                </svg>
+              </button>
+            </Show>
           </div>
           <button
-            {...stylex.props(styles.smallIconBtn)}
+            {...stylex.props(styles.composeBtn)}
             type="button"
             title="Add workspace path"
             aria-label="Add workspace path"
             onClick={() => setShowAddPath(!showAddPath())}
           >
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z" />
               <path d="M8 7.2v3.6M6.2 9h3.6" />
             </svg>
@@ -916,67 +1504,222 @@ export function ChatsView(props: ChatsViewProps) {
         </div>
 
         <Show when={showAddPath()}>
-          <form onSubmit={(ev) => void addQuickWorkspace(ev)}>
+          <form {...stylex.props(styles.addPathBar)} onSubmit={(ev) => void addQuickWorkspace(ev)}>
             <input
               {...stylex.props(styles.addPathInput)}
               type="text"
               placeholder="/path/to/repo (Enter)"
               autocapitalize="none"
               autocorrect="off"
+              autofocus
               value={quickPath()}
               onInput={(ev) => setQuickPath(ev.currentTarget.value)}
+              onKeyDown={(ev) => {
+                if (ev.key === 'Escape') {
+                  setShowAddPath(false);
+                }
+              }}
             />
           </form>
         </Show>
 
-        <div {...stylex.props(styles.segControl)}>
-          <For each={['agy', 'pi'] as AgentId[]}>
-            {(id) => (
-              <button
-                {...stylex.props(styles.segBtn, agentId() === id && styles.segBtnActive)}
-                type="button"
-                onClick={() => {
-                  setAgentId(id);
-                  setActiveSessionId(null);
-                  setTurns([]);
-                  props.onRouteSync(selectedCwd() || undefined, id, undefined);
-                  if (selectedCwd()) void initWorkspace(selectedCwd(), id);
-                }}
-              >
-                {id.toUpperCase()}
-              </button>
-            )}
-          </For>
+        <div {...stylex.props(styles.agentBar)}>
+          <div {...stylex.props(styles.agentTabs)} role="tablist" aria-label="Agent">
+            <For each={['agy', 'pi'] as AgentId[]}>
+              {(id) => (
+                <button
+                  {...stylex.props(styles.agentTab, agentId() === id && styles.agentTabActive)}
+                  type="button"
+                  role="tab"
+                  aria-selected={agentId() === id}
+                  onClick={() => {
+                    if (agentId() === id) return;
+                    setAgentId(id);
+                    setActiveSessionId(null);
+                    setTurns([]);
+                    setSessionQuery('');
+                    props.onRouteSync(selectedCwd() || undefined, id, undefined);
+                    for (const cwd of expandedCwds()) {
+                      if (cwd === selectedCwd()) {
+                        void initWorkspace(cwd, id);
+                      } else {
+                        void fetchWorkspaceSessions(cwd, id);
+                      }
+                    }
+                  }}
+                >
+                  {id.toUpperCase()}
+                </button>
+              )}
+            </For>
+          </div>
+          <span {...stylex.props(styles.sessionCount)}>
+            {totalVisibleSessions()}
+          </span>
         </div>
 
-        <button
-          {...stylex.props(styles.newBtn)}
-          type="button"
-          disabled={loading() || !selectedCwd()}
-          onClick={() => void createNewChat()}
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-            <path d="M8 3.2v9.6M3.2 8h9.6" />
-          </svg>
-          <span>New chat</span>
-        </button>
+        <div {...stylex.props(styles.folderList)}>
+          <For
+            each={props.workspaces}
+            fallback={<p {...stylex.props(styles.folderHint)}>No workspaces yet. Tap + to add a folder.</p>}
+          >
+            {(ws) => {
+              const cachedList = () => sessionsByKey()[cacheKey(ws.cwd, agentId())];
+              const wsSessions = () => filterSessionList(getWorkspaceSessions(ws.cwd));
+              const isFolderLoading = () => Boolean(loadingByKey()[cacheKey(ws.cwd, agentId())]);
+              const isFolderRunning = () =>
+                getFolderStatus(cachedList(), activeSessionId(), streaming()) === 'running';
+              const isFolderError = () =>
+                getFolderStatus(cachedList(), activeSessionId(), streaming()) === 'error';
+              const collapsedCount = () => {
+                const cached = cachedList();
+                if (cached) return cached.length;
+                return ws.sessionCount;
+              };
 
-        <div {...stylex.props(styles.sectionLabel)}>Recent</div>
+              return (
+                <div {...stylex.props(styles.folderGroup)}>
+                  <div {...stylex.props(styles.folderHeaderRow)}>
+                    <button
+                      {...stylex.props(styles.folderHeaderBtn)}
+                      type="button"
+                      aria-expanded={Boolean(sessionQuery().trim()) || expandedCwds().includes(ws.cwd)}
+                      onClick={() => toggleWorkspaceExpanded(ws.cwd)}
+                    >
+                      <span
+                        {...stylex.props(
+                          styles.folderChevron,
+                          !sessionQuery().trim() && !expandedCwds().includes(ws.cwd) && styles.folderChevronCollapsed
+                        )}
+                        aria-hidden="true"
+                      >
+                        <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="M4.5 6.2 8 9.8l3.5-3.6" />
+                        </svg>
+                      </span>
+                      <span
+                        {...stylex.props(
+                          styles.folderIcon,
+                          ws.cwd === selectedCwd() && styles.folderIconActive
+                        )}
+                        aria-hidden="true"
+                      >
+                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6a1 1 0 0 1 .76.35L7.9 4.65A1 1 0 0 0 8.66 5H12.5A1.5 1.5 0 0 1 14 6.5v5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5v-7Z" />
+                        </svg>
+                      </span>
+                      <span {...stylex.props(styles.folderName)} title={ws.cwd}>
+                        {ws.name}
+                      </span>
+                      <Show when={!sessionQuery().trim() && !expandedCwds().includes(ws.cwd) && isFolderRunning()}>
+                        <span
+                          {...stylex.props(styles.statusDot, styles.statusDotRunning)}
+                          aria-label="Running"
+                        />
+                      </Show>
+                      <Show when={!sessionQuery().trim() && !expandedCwds().includes(ws.cwd) && isFolderError()}>
+                        <span
+                          {...stylex.props(styles.statusDot, styles.statusDotError)}
+                          aria-label="Error"
+                        />
+                      </Show>
+                      <Show when={!sessionQuery().trim() && !expandedCwds().includes(ws.cwd) && collapsedCount() > 0}>
+                        <span {...stylex.props(styles.folderCount)}>{collapsedCount()}</span>
+                      </Show>
+                    </button>
+                    <button
+                      {...stylex.props(styles.folderNewBtn)}
+                      type="button"
+                      title={`New chat in ${ws.name}`}
+                      aria-label={`New chat in ${ws.name}`}
+                      disabled={loading()}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        void createNewChat(ws.cwd);
+                      }}
+                    >
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                        <path d="M8 3.2v9.6M3.2 8h9.6" />
+                      </svg>
+                    </button>
+                  </div>
 
-        <div {...stylex.props(styles.sessionList)}>
-          <For each={sessions()} fallback={<p {...stylex.props(styles.emptyDesc)}>No sessions yet.</p>}>
-            {(s) => (
-              <button
-                {...stylex.props(styles.sessionItem, activeSessionId() === s.id && styles.sessionItemActive)}
-                type="button"
-                onClick={() => void loadSession(s.id)}
-              >
-                <span {...stylex.props(styles.sessionTitle)}>{s.title || 'Untitled chat'}</span>
-                <span {...stylex.props(styles.sessionMeta)}>
-                  {s.updatedAt ? fmtAgo(s.updatedAt) : '—'}
-                </span>
-              </button>
-            )}
+                  <Show when={Boolean(sessionQuery().trim()) || expandedCwds().includes(ws.cwd)}>
+                    <div {...stylex.props(styles.folderBody)}>
+                      <Show
+                        when={!isFolderLoading() || wsSessions().length > 0}
+                        fallback={<div {...stylex.props(styles.folderHint)}>Loading…</div>}
+                      >
+                        <For
+                          each={wsSessions()}
+                          fallback={
+                            <div {...stylex.props(styles.folderHint)}>
+                              {sessionQuery().trim() ? 'No matching sessions.' : 'No sessions yet.'}
+                            </div>
+                          }
+                        >
+                          {(s) => {
+                            const isActive = () =>
+                              activeSessionId() === s.id && ws.cwd === selectedCwd();
+                            const isRunning = () =>
+                              getSessionListStatus(s, ws.cwd === selectedCwd() ? activeSessionId() : null, streaming()) === 'running';
+                            const isError = () =>
+                              getSessionListStatus(s, ws.cwd === selectedCwd() ? activeSessionId() : null, streaming()) === 'error';
+                            const lastError = () => {
+                              const t = s.turns;
+                              if (!t || t.length === 0) return undefined;
+                              const last = t[t.length - 1];
+                              return last.role === 'assistant' ? last.error : undefined;
+                            };
+                            return (
+                              <button
+                                {...stylex.props(
+                                  styles.sessionItem,
+                                  isActive() && styles.sessionItemActive
+                                )}
+                                type="button"
+                                onClick={() => void loadSession(s.id, ws.cwd)}
+                              >
+                                <Show when={isRunning()}>
+                                  <span
+                                    {...stylex.props(styles.statusDot, styles.statusDotRunning)}
+                                    title="Running"
+                                    aria-label="Running"
+                                  />
+                                </Show>
+                                <Show when={isError()}>
+                                  <span
+                                    {...stylex.props(styles.statusDot, styles.statusDotError)}
+                                    title={lastError() || 'Error'}
+                                    aria-label="Error"
+                                  />
+                                </Show>
+                                <span
+                                  {...stylex.props(
+                                    styles.sessionTitle,
+                                    isActive() && styles.sessionTitleActive
+                                  )}
+                                >
+                                  {s.title || 'Untitled chat'}
+                                </span>
+                                <span
+                                  {...stylex.props(
+                                    styles.sessionMeta,
+                                    isRunning() && styles.sessionMetaRunning
+                                  )}
+                                >
+                                  {fmtShortAgo(s.updatedAt) || 'now'}
+                                </span>
+                              </button>
+                            );
+                          }}
+                        </For>
+                      </Show>
+                    </div>
+                  </Show>
+                </div>
+              );
+            }}
           </For>
         </div>
       </aside>
@@ -996,11 +1739,11 @@ export function ChatsView(props: ChatsViewProps) {
             </button>
             <div {...stylex.props(styles.titleGroup)}>
               <span {...stylex.props(styles.chatTitle)}>
-                {activeSession()?.title || (activeSessionId() ? 'New chat' : activeWorkspaceName() || 'Chats')}
+                {activeSession()?.title || (activeSessionId() ? 'New chat' : '')}
               </span>
-              <Show when={activeWorkspaceName()}>
+              <Show when={activeSessionId() && activeWorkspaceName()}>
                 <span {...stylex.props(styles.chatSub)}>
-                  {activeWorkspaceName()} · {agentId()}
+                  {activeWorkspaceName()} · {agentId().toUpperCase()}
                 </span>
               </Show>
             </div>
@@ -1038,10 +1781,23 @@ export function ChatsView(props: ChatsViewProps) {
                         <path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H6.5L3 14v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" />
                       </svg>
                     </div>
-                    <div {...stylex.props(styles.emptyTitle)}>Start a conversation</div>
-                    <div {...stylex.props(styles.emptyDesc)}>
-                      Select an existing session or start a new chat in {activeWorkspaceName() || 'your workspace'}.
+                    <div {...stylex.props(styles.emptyTitle)}>
+                      {activeWorkspaceName() || 'Start a conversation'}
                     </div>
+                    <div {...stylex.props(styles.emptyDesc)}>
+                      Pick a session on the left or start a new {agentId().toUpperCase()} chat.
+                    </div>
+                    <button
+                      {...stylex.props(styles.emptyActionBtn)}
+                      type="button"
+                      disabled={loading() || !selectedCwd()}
+                      onClick={() => void createNewChat()}
+                    >
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                        <path d="M8 3.2v9.6M3.2 8h9.6" />
+                      </svg>
+                      <span>New chat</span>
+                    </button>
                   </div>
                 }
               >
