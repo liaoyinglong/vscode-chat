@@ -6,12 +6,14 @@ import {
   RANGE_META,
   archivedTotal,
   basename,
+  buildVscodeOpenUrl,
   fmtCompact,
   fmtCountdown,
   fmtExact,
   fmtSessionDuration,
   fmtTime,
   fmtUsd,
+  focusSessionInVsCode,
   getItemUsage,
   getReplyStateMeta,
   getSessionState,
@@ -170,10 +172,19 @@ const styles = stylex.create({
   },
   row: {
     display: 'grid',
-    gridTemplateColumns: '14px minmax(0, 1fr) auto 64px 36px',
+    gridTemplateColumns: {
+      default: '14px minmax(0, 1fr) auto 64px 36px',
+      '@media (max-width: 720px)': '14px minmax(0, 1fr) auto',
+    },
     alignItems: 'center',
-    columnGap: 12,
-    rowGap: 2,
+    columnGap: {
+      default: 12,
+      '@media (max-width: 720px)': 10,
+    },
+    rowGap: {
+      default: 2,
+      '@media (max-width: 720px)': 6,
+    },
     paddingBlock: 10,
     paddingInline: 10,
     borderBottomWidth: 1,
@@ -242,6 +253,11 @@ const styles = stylex.create({
     alignItems: 'center',
     gap: 8,
     minWidth: 0,
+    overflow: 'hidden',
+    '@media (max-width: 720px)': {
+      gridColumn: 2,
+      gridRow: 1,
+    },
   },
   rowTitleText: {
     fontSize: 13,
@@ -309,6 +325,14 @@ const styles = stylex.create({
     lineHeight: '16px',
     color: 'var(--muted)',
     whiteSpace: 'nowrap',
+    minWidth: 0,
+    '@media (max-width: 720px)': {
+      gridColumn: 2,
+      gridRow: 2,
+      flexWrap: 'wrap',
+      rowGap: 4,
+      whiteSpace: 'normal',
+    },
   },
   openLink: {
     color: 'var(--muted)',
@@ -334,6 +358,13 @@ const styles = stylex.create({
     textAlign: 'right',
     fontVariantNumeric: 'tabular-nums',
     whiteSpace: 'nowrap',
+    '@media (max-width: 720px)': {
+      gridColumn: 3,
+      gridRow: 2,
+      justifySelf: 'end',
+      fontSize: 12,
+      color: 'var(--muted)',
+    },
   },
   rowTokEmpty: {
     color: 'var(--faint)',
@@ -350,6 +381,11 @@ const styles = stylex.create({
     flexShrink: 0,
     transitionProperty: 'background-color',
     transitionDuration: '140ms',
+    '@media (max-width: 720px)': {
+      gridColumn: 3,
+      gridRow: 1,
+      justifySelf: 'end',
+    },
   },
   switchOn: {
     backgroundColor: 'var(--accent)',
@@ -471,6 +507,18 @@ export function SessionsSection(props: SessionsSectionProps) {
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [archiveOpen, setArchiveOpen] = createSignal(false);
   const [pendingToggleKey, setPendingToggleKey] = createSignal<string | null>(null);
+  const [isDesktop, setIsDesktop] = createSignal(
+    typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(hover: hover) and (pointer: fine) and (min-width: 721px)').matches)
+  );
+  createEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(hover: hover) and (pointer: fine) and (min-width: 721px)');
+    const onChange = (ev: MediaQueryListEvent) => setIsDesktop(ev.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener('change', onChange);
+    onCleanup(() => mq.removeEventListener('change', onChange));
+  });
 
   let menuRef: HTMLDivElement | undefined;
   let menuBtnRef: HTMLButtonElement | undefined;
@@ -633,15 +681,23 @@ export function SessionsSection(props: SessionsSectionProps) {
           </span>
           <a
             {...stylex.props(styles.openLink)}
-            href={`/dashboard/chats?workspace=${encodeURIComponent(s.workspaceKey)}&agentId=${encodeURIComponent(s.agentId)}&sessionId=${encodeURIComponent(s.sessionId)}`}
-            aria-label="Open chat"
-            title="Open chat"
+            href={
+              isDesktop()
+                ? buildVscodeOpenUrl(s)
+                : `/dashboard/chats?workspace=${encodeURIComponent(s.workspaceKey)}&agentId=${encodeURIComponent(s.agentId)}&sessionId=${encodeURIComponent(s.sessionId)}`
+            }
+            aria-label={isDesktop() ? 'Open in VS Code' : 'Open chat'}
+            title={isDesktop() ? 'Open in VS Code' : 'Open chat'}
             onClick={(ev) => {
               ev.preventDefault();
               ev.stopPropagation();
-              navigate(
-                `/chats?workspace=${encodeURIComponent(s.workspaceKey)}&agentId=${encodeURIComponent(s.agentId)}&sessionId=${encodeURIComponent(s.sessionId)}`
-              );
+              if (isDesktop()) {
+                focusSessionInVsCode(s);
+              } else {
+                navigate(
+                  `/chats?workspace=${encodeURIComponent(s.workspaceKey)}&agentId=${encodeURIComponent(s.agentId)}&sessionId=${encodeURIComponent(s.sessionId)}`
+                );
+              }
             }}
           >
             Open
