@@ -4,6 +4,7 @@ import {
   formatQuestionAnswers,
   formatToolCallTitle,
   isCurrentWorkspaceCwd,
+  parseQuestionSelections,
   parseStructuredAgyFastData,
   parseStructuredToolData,
   resolveToolFilePath,
@@ -195,5 +196,44 @@ describe('parseStructuredToolData (ask_question)', () => {
 
     const withContext = `先确认一下：\n\n${onlyDuplicate}\n\n选完我继续。`;
     expect(stripDuplicateQuestionMarkdown(withContext, questions)).toBe('先确认一下：\n\n选完我继续。');
+  });
+
+  it('parses selected preset options and custom Other text back from reply text', () => {
+    const questions = [
+      {
+        question: '单选测试：请选择一个方案',
+        options: ['(Recommended) 方案 A', '方案 B', '方案 C'],
+      },
+      {
+        question: '多选测试：请选择需要测试的功能',
+        options: ['功能 X', '功能 Y', '功能 Z'],
+        isMultiSelect: true,
+      },
+    ];
+    expect(
+      parseQuestionSelections(
+        questions,
+        '1. 单选测试：请选择一个方案: (Recommended) 方案 A\n2. 多选测试：请选择需要测试的功能: 功能 X, xxxxx'
+      )
+    ).toEqual({
+      selected: [['(Recommended) 方案 A'], ['功能 X']],
+      others: ['', 'xxxxx'],
+    });
+
+    // Single-question exact match and custom Other
+    expect(parseQuestionSelections([questions[0]], 'A1: 方案 B')).toEqual({
+      selected: [['方案 B']],
+      others: [''],
+    });
+    expect(parseQuestionSelections([questions[0]], '自定义回复')).toEqual({
+      selected: [[]],
+      others: ['自定义回复'],
+    });
+
+    // Unrelated manual reply on multi-question does not mis-mark options
+    expect(parseQuestionSelections(questions, '我先改一下别的文件')).toEqual({
+      selected: [[], []],
+      others: ['', ''],
+    });
   });
 });

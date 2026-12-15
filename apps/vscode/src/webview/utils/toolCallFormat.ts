@@ -810,6 +810,118 @@ export function parseStructuredAgyFastData(item: ToolCallItem): StructuredAgyFas
   };
 }
 
+export interface ParsedQuestionSelections {
+  selected: string[][];
+  others: string[];
+}
+
+function splitAnswerIntoOptionsAndOther(
+  rawAnswer: string,
+  options: string[],
+  isMultiSelect?: boolean
+): { matched: string[]; other: string } {
+  const trimmed = rawAnswer.trim();
+  if (!trimmed) {
+    return { matched: [], other: '' };
+  }
+  const exact = options.find((opt) => normalizeForMatch(opt) === normalizeForMatch(trimmed));
+  if (exact) {
+    return { matched: [exact], other: '' };
+  }
+  if (!isMultiSelect) {
+    return { matched: [], other: trimmed };
+  }
+  // Multi-select: greedily match longest preset options separated by commas,
+  // preserving preset options that may themselves contain commas.
+  const sorted = [...options].sort((a, b) => b.length - a.length);
+  const matched: string[] = [];
+  let remaining = trimmed;
+  while (remaining.length > 0) {
+    const cleaned = remaining.replace(/^[,\s]+/, '').replace(/[,\s]+$/, '');
+    if (!cleaned) {
+      break;
+    }
+    const hit = sorted.find(
+      (opt) =>
+        cleaned === opt ||
+        cleaned.startsWith(`${opt},`)
+    );
+    if (!hit) {
+      break;
+    }
+    if (!matched.includes(hit)) {
+      matched.push(hit);
+    }
+    remaining = cleaned.slice(hit.length);
+  }
+  const other = remaining.replace(/^[,\s]+/, '').replace(/[,\s]+$/, '').trim();
+  return { matched, other };
+}
+
+export function parseQuestionSelections(
+  questions: ParsedQuestionItem[],
+  answerText?: string
+): ParsedQuestionSelections {
+  const empty: ParsedQuestionSelections = {
+    selected: questions.map(() => []),
+    others: questions.map(() => ''),
+  };
+  if (!answerText || questions.length === 0) {
+    return empty;
+  }
+  // Strip optional "A1: " prefix produced by ask_question tool output.
+  const cleaned = answerText.trim().replace(/^A\d+:\s*/, '');
+  if (!cleaned) {
+    return empty;
+  }
+  if (questions.length === 1) {
+    const { matched, other } = splitAnswerIntoOptionsAndOther(
+      cleaned,
+      questions[0].options,
+      questions[0].isMultiSelect
+    );
+    return {
+      selected: [matched],
+      others: [other],
+    };
+  }
+  const selected = questions.map(() => [] as string[]);
+  const others = questions.map(() => '');
+  const lines = cleaned.split('\n');
+  let matchedAnyLine = false;
+  for (const line of lines) {
+    const m = line.trim().match(/^(\d+)\.\s*(.+?):\s*(.+)$/);
+    if (!m) {
+      continue;
+    }
+    const idxFromNum = Number(m[1]) - 1;
+    const label = normalizeForMatch(m[2]);
+    const value = m[3].trim();
+    let targetIdx = -1;
+    if (
+      idxFromNum >= 0 &&
+      idxFromNum < questions.length &&
+      normalizeForMatch(questions[idxFromNum].question) === label
+    ) {
+      targetIdx = idxFromNum;
+    } else {
+      targetIdx = questions.findIndex((q) => normalizeForMatch(q.question) === label);
+    }
+    if (targetIdx < 0) {
+      continue;
+    }
+    matchedAnyLine = true;
+    const { matched, other } = splitAnswerIntoOptionsAndOther(
+      value,
+      questions[targetIdx].options,
+      questions[targetIdx].isMultiSelect
+    );
+    selected[targetIdx] = matched;
+    others[targetIdx] = other;
+  }
+  return matchedAnyLine ? { selected, others } : empty;
+}
+
 export function formatQuestionAnswers(
   questions: ParsedQuestionItem[],
   selections: string[][]

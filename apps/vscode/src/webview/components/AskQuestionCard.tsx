@@ -2,6 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import {
   formatQuestionAnswers,
+  parseQuestionSelections,
   type ParsedQuestionItem,
   type StructuredQuestionsData,
 } from '../utils/toolCallFormat';
@@ -137,6 +138,19 @@ const styles = stylex.create({
     flexShrink: 0,
     marginTop: '1px',
   },
+  selectedTag: {
+    fontSize: '10px',
+    fontWeight: 600,
+    padding: '0 6px',
+    borderRadius: '4px',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-textLink-foreground, #3b82f6) 18%, transparent)',
+    color: 'var(--vscode-textLink-foreground, #3b82f6)',
+    flexShrink: 0,
+    marginTop: '1px',
+  },
+  optionBtnUnselectedLocked: {
+    opacity: 0.55,
+  },
   footer: {
     display: 'flex',
     alignItems: 'center',
@@ -226,6 +240,7 @@ function splitRecommended(option: string): { label: string; recommended: boolean
 export function AskQuestionCard(props: {
   data: StructuredQuestionsData;
   answered?: boolean;
+  answerText?: string;
   onSubmit?: (replyText: string) => void;
 }) {
   const [selections, setSelections] = createSignal<string[][]>(
@@ -237,6 +252,42 @@ export function AskQuestionCard(props: {
   const [submitted, setSubmitted] = createSignal(false);
 
   const isLocked = () => Boolean(props.answered || submitted());
+
+  const parsedSaved = createMemo(() =>
+    props.answerText
+      ? parseQuestionSelections(props.data.questions, props.answerText)
+      : null
+  );
+
+  const hasSavedSelections = createMemo(() => {
+    const saved = parsedSaved();
+    if (!saved) {
+      return false;
+    }
+    return (
+      saved.selected.some((arr) => arr.length > 0) ||
+      saved.others.some((text) => text.trim().length > 0)
+    );
+  });
+
+  const displayedSelections = createMemo<string[][]>(() => {
+    if (!submitted() && props.answered && hasSavedSelections() && parsedSaved()) {
+      return parsedSaved()!.selected;
+    }
+    return selections();
+  });
+
+  const displayedOthers = createMemo<string[]>(() => {
+    if (!submitted() && props.answered && hasSavedSelections() && parsedSaved()) {
+      return parsedSaved()!.others;
+    }
+    return otherTexts();
+  });
+
+  const hasAnyDisplayChoice = createMemo(() =>
+    displayedSelections().some((arr) => arr.length > 0) ||
+    displayedOthers().some((text) => text.trim().length > 0)
+  );
 
   const effectiveSelections = createMemo<string[][]>(() =>
     props.data.questions.map((_, qIdx) => {
@@ -320,7 +371,12 @@ export function AskQuestionCard(props: {
   };
 
   return (
-    <div {...stylex.props(styles.card, (props.answered || submitted()) && styles.cardMuted)}>
+    <div
+      {...stylex.props(
+        styles.card,
+        (props.answered || submitted()) && !hasAnyDisplayChoice() && styles.cardMuted
+      )}
+    >
       <div {...stylex.props(styles.header)}>
         <div {...stylex.props(styles.headerLeft)}>
           <span {...stylex.props(styles.badge)}>Question</span>
@@ -354,7 +410,7 @@ export function AskQuestionCard(props: {
               <For each={q.options}>
                 {(opt, optIdx) => {
                   const parsed = () => splitRecommended(opt);
-                  const isSelected = () => (selections()[qIdx()] ?? []).includes(opt);
+                  const isSelected = () => (displayedSelections()[qIdx()] ?? []).includes(opt);
                   return (
                     <button
                       type="button"
@@ -362,38 +418,51 @@ export function AskQuestionCard(props: {
                       aria-pressed={isSelected()}
                       {...stylex.props(
                         styles.optionBtn,
-                        (selections()[qIdx()] ?? []).includes(opt) && styles.optionBtnSelected,
-                        (props.answered || submitted()) && styles.optionBtnDisabled
+                        (displayedSelections()[qIdx()] ?? []).includes(opt) &&
+                          styles.optionBtnSelected,
+                        (props.answered || submitted()) && styles.optionBtnDisabled,
+                        (props.answered || submitted()) &&
+                          hasAnyDisplayChoice() &&
+                          !(displayedSelections()[qIdx()] ?? []).includes(opt) &&
+                          styles.optionBtnUnselectedLocked
                       )}
                       onClick={() => toggleOption(qIdx(), q, opt)}
                     >
                       <span
                         {...stylex.props(
                           styles.optionIndex,
-                          (selections()[qIdx()] ?? []).includes(opt) && styles.optionIndexSelected
+                          (displayedSelections()[qIdx()] ?? []).includes(opt) &&
+                            styles.optionIndexSelected
                         )}
                       >
                         [{optIdx() + 1}]
                       </span>
                       <span {...stylex.props(styles.optionLabel)}>{parsed().label}</span>
-                      <Show when={parsed().recommended}>
-                        <span {...stylex.props(styles.recommendedTag)}>Recommended</span>
+                      <Show
+                        when={isLocked() && (displayedSelections()[qIdx()] ?? []).includes(opt)}
+                        fallback={
+                          <Show when={parsed().recommended}>
+                            <span {...stylex.props(styles.recommendedTag)}>Recommended</span>
+                          </Show>
+                        }
+                      >
+                        <span {...stylex.props(styles.selectedTag)}>Selected</span>
                       </Show>
                     </button>
                   );
                 }}
               </For>
-              <Show when={!isLocked() || (otherTexts()[qIdx()] ?? '').trim().length > 0}>
+              <Show when={!isLocked() || (displayedOthers()[qIdx()] ?? '').trim().length > 0}>
                 <div
                   {...stylex.props(
                     styles.otherRow,
-                    (otherTexts()[qIdx()] ?? '').trim().length > 0 && styles.otherRowActive
+                    (displayedOthers()[qIdx()] ?? '').trim().length > 0 && styles.otherRowActive
                   )}
                 >
                   <span
                     {...stylex.props(
                       styles.optionIndex,
-                      (otherTexts()[qIdx()] ?? '').trim().length > 0 &&
+                      (displayedOthers()[qIdx()] ?? '').trim().length > 0 &&
                         styles.optionIndexSelected
                     )}
                   >
@@ -403,7 +472,7 @@ export function AskQuestionCard(props: {
                     type="text"
                     disabled={isLocked()}
                     placeholder="Type a custom answer..."
-                    value={otherTexts()[qIdx()] ?? ''}
+                    value={displayedOthers()[qIdx()] ?? ''}
                     {...stylex.props(styles.otherInput)}
                     onInput={(e) => updateOtherText(qIdx(), q, e.currentTarget.value)}
                     onKeyDown={(e) => {
@@ -413,6 +482,9 @@ export function AskQuestionCard(props: {
                       }
                     }}
                   />
+                  <Show when={isLocked() && (displayedOthers()[qIdx()] ?? '').trim().length > 0}>
+                    <span {...stylex.props(styles.selectedTag)}>Selected</span>
+                  </Show>
                 </div>
               </Show>
             </div>

@@ -1027,6 +1027,7 @@ function AssistantTurnView(props: {
   toolCallsDefaultState: SectionDisplayMode;
   thoughtDefaultState: SectionDisplayMode;
   hasLaterTurn?: boolean;
+  nextUserText?: string | null;
   onAnswerQuestion?: (text: string) => void;
   canRetry?: boolean;
   onRetry?: () => void;
@@ -1152,6 +1153,7 @@ function AssistantTurnView(props: {
           <AskQuestionCard
             data={q().data}
             answered={q().locked}
+            answerText={props.nextUserText || q().data.output}
             onSubmit={props.onAnswerQuestion}
           />
         )}
@@ -1416,6 +1418,19 @@ export function ChatTimeline(props: {
     return null;
   };
 
+  const findFollowingUserText = (index: number): string | null => {
+    for (let i = index + 1; i < props.turns.length; i++) {
+      const candidate = props.turns[i];
+      if (candidate?.role === 'user' && candidate.text.trim()) {
+        return candidate.text.trim();
+      }
+      if (candidate?.role === 'assistant') {
+        break;
+      }
+    }
+    return null;
+  };
+
   const timelineItems = createMemo(() => groupTimelineItems(props.turns));
 
   return (
@@ -1453,6 +1468,7 @@ export function ChatTimeline(props: {
                             toolCallsDefaultState={props.toolCallsDefaultState}
                             thoughtDefaultState={props.thoughtDefaultState}
                             hasLaterTurn={idx() < props.turns.length - 1}
+                            nextUserText={findFollowingUserText(idx())}
                             onAnswerQuestion={props.onAnswerQuestion}
                             canRetry={!props.isStreaming && Boolean(findPrecedingUserText(idx()))}
                             onRetry={() => {
