@@ -24,12 +24,7 @@ export default defineConfig({
       output: {
         entryFileNames: 'dashboard.js',
         chunkFileNames: 'chunks/[name].js',
-        assetFileNames: (assetInfo) => {
-          if (assetInfo.name?.endsWith('.css')) {
-            return 'dashboard.css';
-          }
-          return 'assets/[name][extname]';
-        },
+        assetFileNames: 'assets/[name]-[hash][extname]',
       },
     },
   },

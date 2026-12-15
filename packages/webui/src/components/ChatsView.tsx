@@ -15,16 +15,10 @@ import { fmtAgo } from '../utils';
 import {
   ChatHostProvider,
   ChatTimeline,
+  Composer,
   type ChatTurn as SharedChatTurn,
 } from '../chat';
-
-interface PendingAttachment {
-  id: string;
-  name: string;
-  mimeType: string;
-  kind: 'image' | 'text';
-  data: string;
-}
+import type { SessionConfigState as SharedSessionConfigState } from '@vscode-chat/shared/protocol';
 
 const styles = stylex.create({
   root: {
@@ -752,62 +746,6 @@ export interface ChatsViewProps {
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
-function formatShortToolTitle(raw: string): string {
-  const firstLine = raw.split(/\r?\n/)[0]?.trim() || 'Tool';
-  return firstLine.length > 72 ? `${firstLine.slice(0, 72)}…` : firstLine;
-}
-
-function ToolCallsGroup(props: { calls: ChatToolCall[] }) {
-  const hasRunning = createMemo(() =>
-    props.calls.some((c) => c.status === 'in_progress' || c.status === 'pending')
-  );
-  const hasError = createMemo(() => props.calls.some((c) => c.status === 'failed'));
-  return (
-    <details {...stylex.props(styles.toolGroup)}>
-      <summary {...stylex.props(styles.toolGroupSummary)}>
-        <span {...stylex.props(styles.toolGroupLeft)}>
-          <span
-            {...stylex.props(
-              styles.toolDot,
-              !hasError() && !hasRunning() && styles.toolDotDone,
-              !hasError() && hasRunning() && styles.toolDotRunning,
-              hasError() && styles.toolDotError
-            )}
-          />
-          <span {...stylex.props(styles.toolGroupTitle)}>
-            {props.calls.length === 1
-              ? formatShortToolTitle(props.calls[0].title)
-              : `${props.calls.length} tool calls`}
-          </span>
-        </span>
-        <span {...stylex.props(styles.toolGroupCount)}>
-          {hasRunning() ? 'running' : hasError() ? 'error' : 'done'}
-        </span>
-      </summary>
-      <div {...stylex.props(styles.toolGroupList)}>
-        <For each={props.calls}>
-          {(tc) => (
-            <div {...stylex.props(styles.toolRow)}>
-              <span
-                {...stylex.props(
-                  styles.toolDot,
-                  tc.status !== 'failed' &&
-                    tc.status !== 'in_progress' &&
-                    tc.status !== 'pending' &&
-                    styles.toolDotDone,
-                  (tc.status === 'in_progress' || tc.status === 'pending') && styles.toolDotRunning,
-                  tc.status === 'failed' && styles.toolDotError
-                )}
-              />
-              <span {...stylex.props(styles.toolRowText)}>{formatShortToolTitle(tc.title)}</span>
-            </div>
-          )}
-        </For>
-      </div>
-    </details>
-  );
-}
-
 export function ChatsView(props: ChatsViewProps) {
   const [selectedCwd, setSelectedCwd] = createSignal(props.initialWorkspace ?? '');
   const [agentId, setAgentId] = createSignal<AgentId>(props.initialAgentId ?? 'agy');
@@ -817,9 +755,18 @@ export function ChatsView(props: ChatsViewProps) {
   const [streaming, setStreaming] = createSignal(false);
   const [sessionConfig, setSessionConfig] = createSignal<SessionConfigState | null>(null);
   const [slashCommands, setSlashCommands] = createSignal<SlashCommandItem[]>([]);
-  const [selectedSkills, setSelectedSkills] = createSignal<PersistedTurnSkillRef[]>([]);
-  const [attachments, setAttachments] = createSignal<PendingAttachment[]>([]);
-  const [draft, setDraft] = createSignal('');
+  const [pendingQuote, setPendingQuote] = createSignal<{
+    seq: number;
+    text: string;
+    prompt?: string;
+  } | null>(null);
+  const [pendingDraft, setPendingDraft] = createSignal<{
+    seq: number;
+    text: string;
+    mode?: 'replace' | 'insert';
+  } | null>(null);
+  let quoteSeq = 0;
+  let draftSeq = 0;
   const [loading, setLoading] = createSignal(false);
   const [wsConnected, setWsConnected] = createSignal(false);
   const [mobileShowChat, setMobileShowChat] = createSignal(Boolean(props.initialSessionId));
@@ -827,19 +774,11 @@ export function ChatsView(props: ChatsViewProps) {
   const [quickPath, setQuickPath] = createSignal('');
 
   let timelineRef: HTMLDivElement | undefined;
-  let fileInputRef: HTMLInputElement | undefined;
-  let textareaRef: HTMLTextAreaElement | undefined;
 
   const scrollToBottom = () => {
     if (timelineRef) {
       timelineRef.scrollTop = timelineRef.scrollHeight;
     }
-  };
-
-  const autoResizeTextarea = () => {
-    if (!textareaRef) return;
-    textareaRef.style.height = 'auto';
-    textareaRef.style.height = `${Math.min(140, textareaRef.scrollHeight)}px`;
   };
 
   const activeWorkspaceName = createMemo(() => {
@@ -857,26 +796,6 @@ export function ChatsView(props: ChatsViewProps) {
     const id = activeSessionId();
     if (!id) return null;
     return sessions().find((s) => s.id === id) ?? null;
-  });
-
-  const slashQuery = createMemo(() => {
-    const text = draft();
-    const match = /(?:^|\s)\/([^\s]*)$/.exec(text);
-    return match ? match[1].toLowerCase() : null;
-  });
-
-  const filteredSlashCommands = createMemo(() => {
-    const q = slashQuery();
-    if (q === null) return [];
-    const list = slashCommands();
-    if (!q) return list.slice(0, 12);
-    return list
-      .filter((item) => {
-        const name = (item.displayName ?? item.name).toLowerCase();
-        const desc = (item.description ?? '').toLowerCase();
-        return name.includes(q) || item.name.toLowerCase().includes(q) || desc.includes(q);
-      })
-      .slice(0, 12);
   });
 
   const ensureAssistantTurn = (prev: ChatTurn[], now = Date.now()): ChatTurn[] => {
@@ -1118,92 +1037,40 @@ export function ChatsView(props: ChatsViewProps) {
     }
   };
 
-  const applySlashCommand = (item: SlashCommandItem) => {
-    const current = draft();
-    const replaced = current.replace(/(?:^|\s)\/([^\s]*)$/, (m) => {
-      const prefix = m.startsWith(' ') ? ' ' : '';
-      return `${prefix}/${item.name} `;
-    });
-    setDraft(replaced);
-    if (item.kind === 'skill' && item.filePath) {
-      setSelectedSkills((prev) =>
-        prev.some((s) => s.name === item.name)
-          ? prev
-          : [...prev, { name: item.name, filePath: item.filePath!, description: item.description }]
-      );
+  const sendPromptFromComposer = async (
+    text: string,
+    options: {
+      mentions: string[];
+      images: Array<{ mimeType: string; data: string; name?: string; dataUrl?: string }>;
     }
-    textareaRef?.focus();
-  };
-
-  const handleFilePicked = async (ev: Event) => {
-    const input = ev.currentTarget as HTMLInputElement;
-    const files = Array.from(input.files ?? []);
-    input.value = '';
-    for (const file of files) {
-      if (file.type.startsWith('image/')) {
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result ?? ''));
-          reader.onerror = () => reject(new Error('Failed to read image'));
-          reader.readAsDataURL(file);
-        });
-        const commaIdx = dataUrl.indexOf(',');
-        const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
-        setAttachments((prev) => [
-          ...prev,
-          {
-            id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            name: file.name,
-            mimeType: file.type || 'image/png',
-            kind: 'image',
-            data: base64,
-          },
-        ]);
-      } else {
-        const text = await file.text();
-        setAttachments((prev) => [
-          ...prev,
-          {
-            id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            name: file.name,
-            mimeType: file.type || 'text/plain',
-            kind: 'text',
-            data: text,
-          },
-        ]);
-      }
-    }
-  };
-
-  const sendMessage = async () => {
+  ) => {
     const cwd = selectedCwd();
     const sid = activeSessionId();
-    const text = draft().trim();
-    const pendingAttachments = attachments();
-    if (!cwd || !sid || (!text && pendingAttachments.length === 0)) {
+    const trimmed = text.trim();
+    if (!cwd || !sid || (!trimmed && options.images.length === 0)) {
       return;
     }
-    const skills = selectedSkills();
-    let promptPayload: string | unknown[] = text;
-    if (pendingAttachments.length > 0) {
+    const mentionSuffix =
+      options.mentions.length > 0 ? `\n\n${options.mentions.map((m) => `@${m}`).join(' ')}` : '';
+    const finalText = `${trimmed}${mentionSuffix}`.trim();
+    let promptPayload: string | unknown[] = finalText;
+    if (options.images.length > 0) {
       const blocks: unknown[] = [];
-      for (const att of pendingAttachments) {
-        if (att.kind === 'image') {
-          blocks.push({ type: 'image', mimeType: att.mimeType, data: att.data });
-        } else {
-          blocks.push({ type: 'text', text: `\n[Attached file: ${att.name}]\n${att.data}\n` });
-        }
+      for (const img of options.images) {
+        blocks.push({ type: 'image', mimeType: img.mimeType, data: img.data });
       }
-      if (text) blocks.push({ type: 'text', text });
+      if (finalText) {
+        blocks.push({ type: 'text', text: finalText });
+      }
       promptPayload = blocks;
     }
     const displayPrompt =
-      text || pendingAttachments.map((a) => `[${a.kind === 'image' ? 'Image' : 'File'}: ${a.name}]`).join(' ');
+      finalText || options.images.map((img) => `[Image: ${img.name ?? 'image'}]`).join(' ');
 
-    setDraft('');
-    if (textareaRef) textareaRef.style.height = 'auto';
-    setAttachments([]);
-    setSelectedSkills([]);
+    const matchedSkills = slashCommands()
+      .filter((s) => s.kind === 'skill' && s.filePath && finalText.includes(`/${s.name}`))
+      .map((s) => ({ name: s.name, filePath: s.filePath as string, description: s.description }));
+
     setStreaming(true);
     setTurns((prev) => [
       ...prev,
@@ -1212,7 +1079,7 @@ export function ChatsView(props: ChatsViewProps) {
         role: 'user',
         text: displayPrompt,
         timestamp: Date.now(),
-        skillRefs: skills.length > 0 ? skills : undefined,
+        skillRefs: matchedSkills.length > 0 ? matchedSkills : undefined,
       },
     ]);
     queueMicrotask(scrollToBottom);
@@ -1224,11 +1091,29 @@ export function ChatsView(props: ChatsViewProps) {
         sessionId: sid,
         prompt: promptPayload,
         displayPrompt,
-        ...(skills.length > 0 ? { skillRefs: skills } : {}),
+        ...(matchedSkills.length > 0 ? { skillRefs: matchedSkills } : {}),
       });
     } catch (err) {
       setStreaming(false);
       props.onNotify(`Send failed: ${err instanceof Error ? err.message : String(err)}`, true);
+    }
+  };
+
+  const handleSetConfigOption = async (configId: string, value: string) => {
+    const cwd = selectedCwd();
+    const sid = activeSessionId();
+    if (!cwd || !sid) return;
+    try {
+      const res = await wsClient.request<{ sessionConfig: SessionConfigState }>('config/setOption', {
+        cwd,
+        agentId: agentId(),
+        sessionId: sid,
+        configId,
+        value,
+      });
+      setSessionConfig(res.sessionConfig);
+    } catch (err) {
+      props.onNotify(`Config update failed: ${err instanceof Error ? err.message : String(err)}`, true);
     }
   };
 
@@ -1504,138 +1389,88 @@ export function ChatsView(props: ChatsViewProps) {
               }))}
               toolCallsDefaultState="collapsed"
               thoughtDefaultState="collapsed"
-              onQuote={(quoteText) => {
-                setDraft((prev) => (prev ? `${prev}\n> ${quoteText}` : `> ${quoteText}\n`));
+              onQuote={(quoteText, prompt) => {
+                const trimmed = quoteText.trim();
+                if (!trimmed) return;
+                setPendingQuote({ seq: ++quoteSeq, text: trimmed, prompt: prompt?.trim() || undefined });
               }}
               onEditPrompt={(nextDraft) => {
-                setDraft(nextDraft);
+                const trimmed = nextDraft.trim();
+                if (!trimmed) return;
+                setPendingDraft({ seq: ++draftSeq, text: trimmed, mode: 'replace' });
               }}
               onRetryPrompt={(promptText) => {
-                setDraft(promptText);
+                void sendPromptFromComposer(promptText, { mentions: [], images: [] });
               }}
               onAnswerQuestion={(answerText) => {
-                setDraft(answerText);
+                void sendPromptFromComposer(answerText, { mentions: [], images: [] });
               }}
             />
           </ChatHostProvider>
         </Show>
 
         <Show when={activeSessionId()}>
-          <div {...stylex.props(styles.composerOuter)}>
-            <Show when={filteredSlashCommands().length > 0}>
-              <div {...stylex.props(styles.slashMenu)} role="listbox">
-                <For each={filteredSlashCommands()}>
-                  {(item) => (
-                    <button
-                      {...stylex.props(styles.slashItem)}
-                      type="button"
-                      onClick={() => applySlashCommand(item)}
-                    >
-                      <span {...stylex.props(styles.slashHead)}>
-                        <span {...stylex.props(styles.slashName)}>/{item.name}</span>
-                        <Show when={item.kind === 'skill'}>
-                          <span {...stylex.props(styles.slashKind)}>skill</span>
-                        </Show>
-                      </span>
-                      <Show when={item.description}>
-                        <span {...stylex.props(styles.slashDesc)}>{item.description}</span>
-                      </Show>
-                    </button>
-                  )}
-                </For>
-              </div>
-            </Show>
-
-            <div {...stylex.props(styles.composerCard)}>
-              <Show when={attachments().length > 0}>
-                <div {...stylex.props(styles.attachRow)}>
-                  <For each={attachments()}>
-                    {(att) => (
-                      <span {...stylex.props(styles.attachChip)}>
-                        <span>{att.name}</span>
-                        <button
-                          {...stylex.props(styles.attachRemove)}
-                          type="button"
-                          aria-label={`Remove ${att.name}`}
-                          onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== att.id))}
-                        >
-                          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-                            <path d="M4 4l8 8M12 4l-8 8" />
-                          </svg>
-                        </button>
-                      </span>
-                    )}
-                  </For>
-                </div>
-              </Show>
-
-              <div {...stylex.props(styles.composerRow)}>
-                <input
-                  ref={fileInputRef}
-                  {...stylex.props(styles.hiddenInput)}
-                  type="file"
-                  multiple
-                  onChange={(ev) => void handleFilePicked(ev)}
-                />
-                <button
-                  {...stylex.props(styles.attachBtn)}
-                  type="button"
-                  title="Attach image or file"
-                  aria-label="Attach image or file"
-                  onClick={() => fileInputRef?.click()}
-                >
-                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M13 7.5 7.7 12.8a3 3 0 0 1-4.2-4.2L9.2 2.9a2 2 0 1 1 2.8 2.8L6.3 11.4a1 1 0 1 1-1.4-1.4L10 5" />
-                  </svg>
-                </button>
-                <textarea
-                  ref={textareaRef}
-                  {...stylex.props(styles.textarea)}
-                  rows={1}
-                  placeholder="Message or /command…"
-                  enterkeyhint="send"
-                  value={draft()}
-                  onInput={(ev) => {
-                    setDraft(ev.currentTarget.value);
-                    autoResizeTextarea();
-                  }}
-                  onKeyDown={(ev) => {
-                    if (ev.key === 'Enter' && !ev.shiftKey) {
-                      ev.preventDefault();
-                      void sendMessage();
-                    }
-                  }}
-                />
-                <Show
-                  when={streaming()}
-                  fallback={
-                    <button
-                      {...stylex.props(styles.sendBtn)}
-                      type="button"
-                      aria-label="Send message"
-                      disabled={!draft().trim() && attachments().length === 0}
-                      onClick={() => void sendMessage()}
-                    >
-                      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M8 12.5V3.5M4 7.5l4-4 4 4" />
-                      </svg>
-                    </button>
-                  }
-                >
-                  <button
-                    {...stylex.props(styles.sendBtn, styles.stopBtn)}
-                    type="button"
-                    aria-label="Stop generation"
-                    onClick={() => void stopGeneration()}
-                  >
-                    <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-                      <rect x="2" y="2" width="8" height="8" rx="1.8" />
-                    </svg>
-                  </button>
-                </Show>
-              </div>
-            </div>
-          </div>
+          <ChatHostProvider host={{ workspaceName: () => activeWorkspaceName() || null }}>
+            <Composer
+              isStreaming={streaming()}
+              agentId={agentId()}
+              availableAgents={[
+                { id: 'agy', name: 'Antigravity', shortName: 'agy' },
+                { id: 'pi', name: 'Pi', shortName: 'pi' },
+              ]}
+              connectionState={wsConnected() ? 'ready' : 'connecting'}
+              sessionConfig={sessionConfig() as unknown as SharedSessionConfigState | null}
+              contextUsage={null}
+              quota={null}
+              keepaliveStatus={null}
+              reviewComments={[]}
+              queuedPrompts={[]}
+              pendingQuote={pendingQuote()}
+              onPendingQuoteHandled={() => setPendingQuote(null)}
+              pendingDraft={pendingDraft()}
+              onPendingDraftHandled={() => setPendingDraft(null)}
+              workspaceFiles={[]}
+              slashItems={slashCommands().map((s) => ({
+                ...s,
+                kind: s.kind ?? 'command',
+                description: s.description ?? '',
+              }))}
+              onSend={(text, options) => {
+                void sendPromptFromComposer(text, options);
+              }}
+              onQueue={(text, options) => {
+                void sendPromptFromComposer(text, options);
+              }}
+              onInterruptAndSend={(text, options) => {
+                void stopGeneration().then(() => sendPromptFromComposer(text, options));
+              }}
+              onRemoveQueued={() => {}}
+              onSteerQueued={() => {}}
+              onCancel={() => {
+                void stopGeneration();
+              }}
+              onNewSession={() => {
+                void createNewChat();
+              }}
+              onSwitchAgent={(nextAgent) => {
+                setAgentId(nextAgent);
+                const cwd = selectedCwd();
+                if (cwd) {
+                  void initWorkspace(cwd, nextAgent);
+                }
+              }}
+              onSetConfigOption={(configId, value) => {
+                void handleSetConfigOption(configId, value);
+              }}
+              onBootstrapConfig={() => {
+                void createNewChat();
+              }}
+              onToggleKeepalivePause={() => {}}
+              onRemoveReviewComment={() => {}}
+              onClearReviewComments={() => {}}
+              onRevealReviewComment={() => {}}
+            />
+          </ChatHostProvider>
         </Show>
       </section>
     </div>
