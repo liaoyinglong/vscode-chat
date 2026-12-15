@@ -327,6 +327,44 @@ export class DaemonServer {
       return;
     }
 
+    if (method === 'POST' && url.pathname === '/api/dashboard/focus') {
+      if (!isLoopback && !this.isValidToken(this.extractBearerToken(req))) {
+        this.writeJson(res, 401, { error: 'Unauthorized' });
+        return;
+      }
+      try {
+        const body = (await this.readJsonBody(req)) as {
+          workspaceKey?: unknown;
+          agentId?: unknown;
+          sessionId?: unknown;
+        };
+        if (
+          typeof body.workspaceKey !== 'string' ||
+          (body.agentId !== 'agy' && body.agentId !== 'pi') ||
+          typeof body.sessionId !== 'string' ||
+          !body.sessionId.trim()
+        ) {
+          this.writeJson(res, 400, {
+            error: 'Invalid payload: expected workspaceKey, agentId, sessionId',
+          });
+          return;
+        }
+        const normalizedWorkspace = normalizeWorkspacePath(body.workspaceKey);
+        const delivered = this.broadcastToWorkspace(normalizedWorkspace, body.agentId, {
+          type: 'daemon/focusSession',
+          payload: {
+            agentId: body.agentId,
+            sessionId: body.sessionId.trim(),
+          },
+        });
+        this.writeJson(res, 200, { ok: true, delivered });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.writeJson(res, 500, { error: message });
+      }
+      return;
+    }
+
     if (method === 'POST' && url.pathname === '/api/keepalive/session') {
       if (!isLoopback && !this.isValidToken(this.extractBearerToken(req))) {
         this.writeJson(res, 401, { error: 'Unauthorized' });
@@ -862,7 +900,7 @@ export class DaemonServer {
     workspaceKey: string,
     agentId: AgentId,
     event: DaemonBroadcastEvent
-  ): void {
+  ): number {
     const envelope: DaemonServerMessage = {
       type: 'event',
       workspaceKey,
@@ -870,6 +908,7 @@ export class DaemonServer {
       event,
     };
     const serialized = JSON.stringify(envelope);
+    let delivered = 0;
     for (const [ws, panels] of this.clientSubs.entries()) {
       if (ws.readyState !== WebSocket.OPEN) {
         continue;
@@ -883,8 +922,10 @@ export class DaemonServer {
       }
       if (subscribed) {
         ws.send(serialized);
+        delivered += 1;
       }
     }
+    return delivered;
   }
 
   private findWorkspaceByKey(workspaceKey: string) {

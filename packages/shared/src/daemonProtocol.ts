@@ -77,7 +77,8 @@ export type DaemonBroadcastEvent =
       };
     }
   | { type: 'daemon/configUpdated'; payload: { config: DaemonConfigPayload } }
-  | { type: 'daemon/quotaUpdated'; payload: { quotas: Partial<Record<'gemini' | 'claude_gpt', UsageQuotaState>> } };
+  | { type: 'daemon/quotaUpdated'; payload: { quotas: Partial<Record<'gemini' | 'claude_gpt', UsageQuotaState>> } }
+  | { type: 'daemon/focusSession'; payload: { agentId: AgentId; sessionId: string } };
 
 export type DaemonRpcMethod =
   | 'workspace/init'

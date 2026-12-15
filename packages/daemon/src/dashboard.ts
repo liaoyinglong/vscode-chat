@@ -3237,7 +3237,7 @@ export function renderDashboardHtml(): string {
       '<span class="s-glyph">' + renderGlyph(s, st) + '</span>' +
       '<span class="s-row-title"><span class="s-row-title-text">' + esc(s.title || 'Untitled session') + '</span>' + replyBadgeHtml + '</span>' +
       '<span class="s-row-meta"><span>' + esc(basename(s.workspaceKey)) + ' · ' + esc(s.agentId) + '</span>' +
-        '<a class="open-vscode-link" href="' + esc(openUrl) + '" aria-label="Open in VS Code" title="Open in VS Code">Open ↗</a>' +
+        '<a class="open-vscode-link" href="' + esc(openUrl) + '" data-ws="' + esc(s.workspaceKey) + '" data-agent="' + esc(s.agentId) + '" data-sid="' + esc(s.sessionId) + '" aria-label="Open in VS Code" title="Open in VS Code">Open ↗</a>' +
       '</span>' +
       '<span class="s-row-tok num ' + (totalTok === 0 ? 'empty' : '') + '">' + (totalTok > 0 ? esc(fmtCompact(totalTok)) : '—') + '</span>' +
       '<button type="button" role="switch" class="switch" aria-checked="' + checked + '"' +
@@ -3385,7 +3385,7 @@ export function renderDashboardHtml(): string {
 
     document.getElementById('drawer-title').textContent = s.title || 'Untitled session';
 
-    let html = '<a class="drawer-open-link" href="' + esc(buildVscodeOpenUrl(s)) + '">Open in VS Code ↗</a>';
+    let html = '<a class="drawer-open-link open-vscode-link" href="' + esc(buildVscodeOpenUrl(s)) + '" data-ws="' + esc(s.workspaceKey) + '" data-agent="' + esc(s.agentId) + '" data-sid="' + esc(s.sessionId) + '">Open in VS Code ↗</a>';
     if (s.lastTurnError && s.lastTurnError !== s.lastError) {
       html += '<div class="drawer-section"><div class="drawer-section-title">Last turn error</div><div class="err-box mono">' + esc(s.lastTurnError) + '</div></div>';
     }
@@ -3630,6 +3630,35 @@ export function renderDashboardHtml(): string {
   });
 
   // Session row click & switch toggle
+  document.addEventListener('click', (ev) => {
+    const link = ev.target.closest('.open-vscode-link');
+    if (!link) return;
+    ev.preventDefault();
+    const wsKey = link.dataset.ws || '';
+    const agentId = link.dataset.agent || '';
+    const sid = link.dataset.sid || '';
+    const fallbackHref = link.getAttribute('href') || '';
+    const focusFolderUrl = wsKey
+      ? 'vscode://file' + (wsKey.startsWith('/') ? '' : '/') + encodeURI(wsKey)
+      : fallbackHref;
+    fetch('/api/dashboard/focus', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceKey: wsKey, agentId, sessionId: sid }),
+    })
+      .then((res) => (res.ok ? res.json() : { delivered: 0 }))
+      .then((data) => {
+        if (data && data.delivered > 0) {
+          window.location.href = focusFolderUrl;
+        } else if (fallbackHref) {
+          window.location.href = fallbackHref;
+        }
+      })
+      .catch(() => {
+        if (fallbackHref) window.location.href = fallbackHref;
+      });
+  });
+
   document.getElementById('sessions-body').addEventListener('click', async (ev) => {
     const sw = ev.target.closest('button.switch[data-sid]');
     if (sw) {

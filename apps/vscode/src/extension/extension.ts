@@ -383,6 +383,13 @@ export function activate(context: vscode.ExtensionContext): void {
           });
           return;
 
+        case 'daemon/focusSession':
+          output.appendLine(
+            `[focus] daemon/focusSession agent=${event.payload.agentId} session=${event.payload.sessionId}`
+          );
+          focusOrOpenSession(event.payload.agentId, event.payload.sessionId);
+          return;
+
         case 'daemon/sessionsUpdated':
           mirror.sessions = event.payload.sessions;
           broadcastToAgent(agentId, {
@@ -1131,6 +1138,26 @@ export function activate(context: vscode.ExtensionContext): void {
     output.appendLine(`[daemon] initial connect failed: ${msg}`);
   });
 
+  const focusOrOpenSession = (agentId: AgentId, sessionId: string) => {
+    const existing = Array.from(webviewStates.values()).find(
+      (v) => v.agentId === agentId && v.activeSessionId === sessionId
+    );
+    if (existing) {
+      output.appendLine(`[focus] revealing existing ${existing.placement} panelId=${existing.panelId}`);
+      if (existing.reveal) {
+        existing.reveal();
+      } else if (existing.placement === 'sidebar') {
+        void vscode.commands.executeCommand('vscodeChat.sidebarView.focus');
+      }
+      return;
+    }
+    output.appendLine(`[focus] opening new chat tab for agent=${agentId} session=${sessionId}`);
+    openChatTabPanel(sharedHostOptions, {
+      agentId,
+      sessionId,
+    });
+  };
+
   context.subscriptions.push(
     output,
     statusBarItem,
@@ -1242,7 +1269,10 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.window.registerUriHandler({
       handleUri(uri) {
-        if (uri.path !== '/open') {
+        output.appendLine(`[uri] received ${uri.toString(true)}`);
+        const normalizedPath = uri.path.replace(/\/+$/, '');
+        if (normalizedPath !== '/open') {
+          output.appendLine(`[uri] ignored path=${uri.path}`);
           return;
         }
         const params = new URLSearchParams(uri.query);
@@ -1253,7 +1283,7 @@ export function activate(context: vscode.ExtensionContext): void {
         const targetWorkspace = params.get('workspace')?.trim() ?? '';
 
         output.appendLine(
-          `[uri] handle /open agent=${agentId} session=${sessionId || '(none)'} workspace=${targetWorkspace || '(none)'}`
+          `[uri] handle /open agent=${agentId} session=${sessionId || '(none)'} workspace=${targetWorkspace || '(none)'} currentWorkspace=${workspaceKey}`
         );
 
         if (!sessionId) {
@@ -1261,33 +1291,17 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
         }
 
-        const normalizeKey = (value: string) => value.replace(/\/+$/, '');
-        if (
-          targetWorkspace &&
-          normalizeKey(targetWorkspace) !== normalizeKey(workspaceCwd)
-        ) {
+        if (targetWorkspace && normalizeWorkspacePath(targetWorkspace) !== workspaceKey) {
+          output.appendLine(
+            `[uri] workspace mismatch target=${normalizeWorkspacePath(targetWorkspace)} current=${workspaceKey}`
+          );
           void vscode.window.showWarningMessage(
             `Dune: Session belongs to workspace "${targetWorkspace}". Open that window to view it.`
           );
           return;
         }
 
-        const existing = Array.from(webviewStates.values()).find(
-          (v) => v.agentId === agentId && v.activeSessionId === sessionId
-        );
-        if (existing) {
-          if (existing.reveal) {
-            existing.reveal();
-          } else if (existing.placement === 'sidebar') {
-            void vscode.commands.executeCommand('vscodeChat.sidebarView.focus');
-          }
-          return;
-        }
-
-        openChatTabPanel(sharedHostOptions, {
-          agentId,
-          sessionId,
-        });
+        focusOrOpenSession(agentId, sessionId);
       },
     })
   );
