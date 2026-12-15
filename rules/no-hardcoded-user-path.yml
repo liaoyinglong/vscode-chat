@@ -1,0 +1,29 @@
+id: no-hardcoded-user-path
+language: TypeScript
+severity: error
+message: Avoid hardcoded local user paths (`/Users/...`, `/home/...`, `C:\Users\...`). Use `os.homedir()`, `import.meta.url`, or relative paths.
+ignores:
+  - "**/test/**"
+  - "**/*.test.ts"
+  - "**/*.test.tsx"
+rule:
+  any:
+    - kind: string_fragment
+      regex: "(?i)(/Users/[^/\\s'\"`]+|/home/[^/\\s'\"`]+|[A-Za-z]:[/\\\\]{1,2}Users[/\\\\]{1,2}[^/\\\\\\s'\"`]+)"
+    - kind: template_string
+      regex: "(?i)(/Users/[^/\\s'\"`]+|/home/[^/\\s'\"`]+|[A-Za-z]:[/\\\\]{1,2}Users[/\\\\]{1,2}[^/\\\\\\s'\"`]+)"
+---
+id: no-hardcoded-user-path-tsx
+language: Tsx
+severity: error
+message: Avoid hardcoded local user paths (`/Users/...`, `/home/...`, `C:\Users\...`). Use `os.homedir()`, `import.meta.url`, or relative paths.
+ignores:
+  - "**/test/**"
+  - "**/*.test.ts"
+  - "**/*.test.tsx"
+rule:
+  any:
+    - kind: string_fragment
+      regex: "(?i)(/Users/[^/\\s'\"`]+|/home/[^/\\s'\"`]+|[A-Za-z]:[/\\\\]{1,2}Users[/\\\\]{1,2}[^/\\\\\\s'\"`]+)"
+    - kind: template_string
+      regex: "(?i)(/Users/[^/\\s'\"`]+|/home/[^/\\s'\"`]+|[A-Za-z]:[/\\\\]{1,2}Users[/\\\\]{1,2}[^/\\\\\\s'\"`]+)"
