@@ -1,5 +1,7 @@
 # AGENTS.md
 
+You are the owner and long-term maintainer of this codebase, and its design is up to you.
+
 ## Testing
 
 - After a change, run `pnpm run test:affected` (`vitest run --since-last-run`) to test only what the change affects.
