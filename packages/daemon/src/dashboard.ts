@@ -1,74 +1,117 @@
 export function renderDashboardHtml(): string {
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Dune 控制台</title>
+<title>Dune</title>
 <style>
   :root {
     color-scheme: light dark;
-    --bg: #f6f7f9;
-    --surface: #ffffff;
-    --surface-2: #f1f2f5;
-    --surface-3: #e6e8ee;
-    --border: rgba(17, 24, 39, 0.08);
-    --border-strong: rgba(17, 24, 39, 0.16);
-    --text: #111318;
-    --text-2: #525866;
-    --text-3: #838b99;
-    --accent: #111318;
-    --accent-fg: #ffffff;
-    --ok: #059669;
-    --ok-soft: rgba(5, 150, 105, 0.11);
-    --info: #2563eb;
-    --info-soft: rgba(37, 99, 235, 0.11);
-    --warn: #d97706;
-    --warn-soft: rgba(217, 119, 6, 0.12);
-    --err: #dc2626;
-    --err-soft: rgba(220, 38, 38, 0.11);
-    --violet: #7c3aed;
-    --violet-soft: rgba(124, 58, 237, 0.11);
-    --switch-off: #d4d7df;
-    --switch-knob: #ffffff;
-    --shadow-card: 0 0 0 1px rgba(17, 24, 39, 0.06), 0 1px 2px rgba(17, 24, 39, 0.04), 0 6px 16px -6px rgba(17, 24, 39, 0.05);
-    --shadow-btn: 0 0 0 1px rgba(17, 24, 39, 0.09), 0 1px 2px rgba(17, 24, 39, 0.04);
-    --shadow-drawer: -12px 0 36px rgba(17, 24, 39, 0.14), 0 0 0 1px rgba(17, 24, 39, 0.08);
-    --backdrop: rgba(17, 24, 39, 0.28);
-    --radius-card: 14px;
-    --radius-md: 10px;
-    --radius-sm: 7px;
+    --bg: #FBFBFC;
+    --surface: #FFFFFF;
+    --line: #E8E8EC;
+    --text: #1B1C1F;
+    --muted: #6B6F76;
+    --faint: #A0A4AB;
+    --accent: #5E6AD2;
+    --accent-hover: #515CC0;
+    --accent-fg: #FFFFFF;
+    --warn: #D9822B;
+    --danger: #E5484D;
+    --hover: rgba(0, 0, 0, 0.04);
+    --active: rgba(0, 0, 0, 0.07);
+    --bar-past: #E8E8EC;
+    --bar-fill: rgba(27, 28, 31, 0.7);
+    --shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.08);
+    --backdrop: rgba(0, 0, 0, 0.2);
+
+    /* Legacy aliases kept for progressive migration */
+    --surface-2: #F3F4F6;
+    --surface-3: #E8E8EC;
+    --border: var(--line);
+    --border-strong: rgba(27, 28, 31, 0.16);
+    --text-2: var(--muted);
+    --text-3: var(--faint);
+    --ok: var(--accent);
+    --ok-soft: rgba(94, 106, 210, 0.12);
+    --info: var(--accent);
+    --info-soft: rgba(94, 106, 210, 0.12);
+    --warn-soft: rgba(217, 130, 43, 0.12);
+    --err: var(--danger);
+    --err-soft: rgba(229, 72, 77, 0.12);
+    --violet: var(--muted);
+    --violet-soft: var(--hover);
+    --switch-off: var(--line);
+    --switch-knob: #FFFFFF;
+    --shadow-card: none;
+    --shadow-btn: none;
+    --shadow-drawer: none;
+    --radius-card: 0px;
+    --radius-md: 8px;
+    --radius-sm: 6px;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #0E0F11;
+      --surface: #16171A;
+      --line: #232428;
+      --text: #E6E6E9;
+      --muted: #8A8F98;
+      --faint: #5A5E66;
+      --accent: #7C85F0;
+      --accent-hover: #6E77E5;
+      --accent-fg: #FFFFFF;
+      --warn: #E8A15A;
+      --danger: #F2555A;
+      --hover: rgba(255, 255, 255, 0.05);
+      --active: rgba(255, 255, 255, 0.08);
+      --bar-past: #2E3036;
+      --bar-fill: rgba(230, 230, 233, 0.7);
+      --shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.4);
+      --backdrop: rgba(0, 0, 0, 0.4);
+      --surface-2: #16171A;
+      --surface-3: #232428;
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --ok-soft: rgba(124, 133, 240, 0.14);
+      --info-soft: rgba(124, 133, 240, 0.14);
+      --warn-soft: rgba(232, 161, 90, 0.14);
+      --err-soft: rgba(242, 85, 90, 0.14);
+      --switch-off: #232428;
+      --switch-knob: #FFFFFF;
+    }
   }
 
   :root[data-theme="dark"] {
     color-scheme: dark;
-    --bg: #0c0d10;
-    --surface: #13151a;
-    --surface-2: #191c23;
-    --surface-3: #232732;
-    --border: rgba(255, 255, 255, 0.075);
-    --border-strong: rgba(255, 255, 255, 0.15);
-    --text: #f2f4f8;
-    --text-2: #98a0b0;
-    --text-3: #646c7d;
-    --accent: #f2f4f8;
-    --accent-fg: #0c0d10;
-    --ok: #34d399;
-    --ok-soft: rgba(52, 211, 153, 0.13);
-    --info: #60a5fa;
-    --info-soft: rgba(96, 165, 250, 0.13);
-    --warn: #fbbf24;
-    --warn-soft: rgba(251, 191, 36, 0.13);
-    --err: #f87171;
-    --err-soft: rgba(248, 113, 113, 0.14);
-    --violet: #a78bfa;
-    --violet-soft: rgba(167, 139, 250, 0.14);
-    --switch-off: #2c313f;
-    --switch-knob: #f6f7f9;
-    --shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 8px 24px -10px rgba(0, 0, 0, 0.55);
-    --shadow-btn: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.3);
-    --shadow-drawer: -16px 0 44px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.09);
-    --backdrop: rgba(0, 0, 0, 0.52);
+    --bg: #0E0F11;
+    --surface: #16171A;
+    --line: #232428;
+    --text: #E6E6E9;
+    --muted: #8A8F98;
+    --faint: #5A5E66;
+    --accent: #7C85F0;
+    --accent-hover: #6E77E5;
+    --accent-fg: #FFFFFF;
+    --warn: #E8A15A;
+    --danger: #F2555A;
+    --hover: rgba(255, 255, 255, 0.05);
+    --active: rgba(255, 255, 255, 0.08);
+    --bar-past: #2E3036;
+    --bar-fill: rgba(230, 230, 233, 0.7);
+    --shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.4);
+    --backdrop: rgba(0, 0, 0, 0.4);
+    --surface-2: #16171A;
+    --surface-3: #232428;
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --ok-soft: rgba(124, 133, 240, 0.14);
+    --info-soft: rgba(124, 133, 240, 0.14);
+    --warn-soft: rgba(232, 161, 90, 0.14);
+    --err-soft: rgba(242, 85, 90, 0.14);
+    --switch-off: #232428;
+    --switch-knob: #FFFFFF;
   }
 
   * { box-sizing: border-box; }
@@ -79,11 +122,19 @@ export function renderDashboardHtml(): string {
     min-height: 100%;
     background: var(--bg);
     color: var(--text);
-    font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Inter", "Segoe UI", sans-serif;
+    font-family: Inter, ui-sans-serif, -apple-system, "Segoe UI", sans-serif;
     font-size: 13px;
-    line-height: 1.45;
+    line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 
   button, input, select {
@@ -93,7 +144,7 @@ export function renderDashboardHtml(): string {
   }
 
   button:focus-visible, input:focus-visible, select:focus-visible {
-    outline: 2px solid var(--info);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
 
@@ -111,21 +162,116 @@ export function renderDashboardHtml(): string {
     position: sticky;
     top: 0;
     z-index: 30;
-    background: color-mix(in srgb, var(--bg) 86%, transparent);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .wordmark {
+    margin: 0;
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--text);
+  }
+
+  .conn-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .conn-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--accent);
+    flex-shrink: 0;
+  }
+
+  .conn-status.stale .conn-dot { background: var(--warn); }
+  .conn-status.offline .conn-dot { background: var(--danger); }
+
+  .topbar-sep {
+    color: var(--faint);
+    font-size: 12px;
+  }
+
+  .updated-ago {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .updated-ago.stale {
+    color: var(--warn);
+  }
+
+  .btn-keepalive {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 120ms, border-color 120ms;
+  }
+
+  .btn-keepalive:hover {
+    background: var(--hover);
+  }
+
+  .btn-keepalive .ka-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--accent);
+    flex-shrink: 0;
+  }
+
+  .btn-keepalive.paused .ka-dot {
+    background: var(--warn);
+  }
+
+  .settings-anchor {
+    position: relative;
+    display: inline-flex;
+  }
+
+  .btn-icon-only {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+  }
+
+  body.is-offline .telemetry {
+    opacity: 0.5;
   }
 
   .topbar {
-    max-width: 1220px;
+    max-width: 960px;
     margin: 0 auto;
-    padding: 12px 24px;
+    height: 48px;
+    padding: 0 32px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 14px;
-    flex-wrap: wrap;
   }
 
   .brand {
@@ -322,12 +468,12 @@ export function renderDashboardHtml(): string {
 
   /* ── Shell & Banners ─────────────────────────────────── */
   .shell {
-    max-width: 1220px;
+    max-width: 960px;
     margin: 0 auto;
-    padding: 20px 24px 64px;
+    padding: 32px 32px 48px;
     display: flex;
     flex-direction: column;
-    gap: 18px;
+    gap: 32px;
   }
 
   .banner {
@@ -364,11 +510,12 @@ export function renderDashboardHtml(): string {
 
   /* ── Card / Surface ──────────────────────────────────── */
   .card {
-    background: var(--surface);
-    border: 1px solid transparent;
-    border-radius: var(--radius-card);
-    box-shadow: var(--shadow-card);
-    padding: 18px 20px;
+    background: transparent;
+    border: 0;
+    border-top: 1px solid var(--line);
+    border-radius: 0;
+    box-shadow: none;
+    padding: 24px 0 0;
   }
 
   .card-head {
@@ -1462,12 +1609,683 @@ export function renderDashboardHtml(): string {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    font-size: 11.5px;
-    color: var(--text-3);
-    padding: 0 2px;
+    gap: 8px 16px;
+    border-top: 1px solid var(--line);
+    padding-top: 16px;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--faint);
     flex-wrap: wrap;
   }
+
+  @media (max-width: 640px) {
+    .topbar { padding: 0 16px; }
+    .shell { padding: 24px 16px 40px; }
+  }
+
+  /* ── Hero: Today + Quota ────────────────────────────── */
+  .hero-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .hero-today {
+    padding-right: 32px;
+    border-right: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .hero-quota {
+    padding-left: 32px;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .section-label {
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 12px;
+  }
+
+  .today-hero-num {
+    font-size: 48px;
+    line-height: 52px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--text);
+  }
+
+  .today-hero-num .num-unit {
+    font-weight: 500;
+    color: var(--muted);
+  }
+
+  .today-hero-unit {
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--muted);
+    margin-bottom: 16px;
+  }
+
+  .today-subline {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--muted);
+    margin-bottom: 12px;
+  }
+
+  .sparkline-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .sparkline {
+    position: relative;
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 2px;
+    width: 120px;
+    height: 24px;
+  }
+
+  .spark-bar {
+    width: 6px;
+    border-radius: 1px 1px 0 0;
+    background: var(--bar-past);
+    transition: background 120ms ease-out;
+    cursor: default;
+  }
+
+  .spark-bar.today {
+    background: var(--accent);
+  }
+
+  .spark-bar.zero {
+    height: 1px !important;
+    border-radius: 0;
+  }
+
+  .spark-bar:hover {
+    background: var(--muted);
+  }
+
+  .sparkline-tip {
+    position: absolute;
+    bottom: 30px;
+    left: 0;
+    display: none;
+    white-space: nowrap;
+    padding: 4px 8px;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    box-shadow: var(--shadow-popover);
+    pointer-events: none;
+    z-index: 20;
+  }
+
+  .sparkline-tip.show {
+    display: block;
+  }
+
+  .sparkline-delta {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--muted);
+  }
+
+  .quota-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .quota-header .section-label {
+    margin-bottom: 0;
+  }
+
+  .quota-stale {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--muted);
+  }
+
+  .inline-link-btn {
+    border: 0;
+    background: transparent;
+    padding: 0;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--accent);
+    cursor: pointer;
+  }
+
+  .inline-link-btn:hover {
+    text-decoration: underline;
+  }
+
+  .quota-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .quota-group-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .quota-group-name {
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 500;
+    color: var(--text);
+  }
+
+  .quota-win-row {
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr) 52px;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .quota-rem-val {
+    font-size: 24px;
+    line-height: 28px;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+  }
+
+  .quota-rem-val .pct-sym {
+    font-weight: 500;
+    color: var(--muted);
+  }
+
+  .quota-rem-val .left-word {
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--muted);
+    margin-left: 3px;
+  }
+
+  .quota-rem-val.warn { color: var(--warn); }
+  .quota-rem-val.warn .pct-sym { color: var(--warn); }
+  .quota-rem-val.danger { color: var(--danger); }
+  .quota-rem-val.danger .pct-sym { color: var(--danger); }
+
+  .quota-bar-track {
+    height: 4px;
+    width: 100%;
+    border-radius: 2px;
+    background: var(--line);
+    overflow: hidden;
+  }
+
+  .quota-bar-fill {
+    height: 100%;
+    border-radius: 2px;
+    background: var(--bar-fill);
+    transition: width 300ms ease-out;
+  }
+
+  .quota-bar-fill.warn { background: var(--warn); }
+  .quota-bar-fill.danger { background: var(--danger); }
+
+  .quota-win-lbl {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--muted);
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .quota-reset-line {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--muted);
+    padding-left: 104px;
+    margin-top: -4px;
+  }
+
+  .quota-empty {
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .quota-warn-glyph {
+    color: var(--danger);
+    margin-left: 4px;
+  }
+
+  @media (max-width: 720px) {
+    .hero-grid {
+      grid-template-columns: 1fr;
+      gap: 24px;
+    }
+    .hero-today {
+      padding-right: 0;
+      padding-bottom: 24px;
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .hero-quota {
+      padding-left: 0;
+    }
+  }
+
+  /* ── Compact Sessions List ──────────────────────────── */
+  .sessions-section {
+    border-top: 1px solid var(--line);
+    padding-top: 24px;
+  }
+
+  .sessions-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+    min-height: 28px;
+  }
+
+  .sessions-head-left {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .sessions-title {
+    margin: 0;
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .sessions-count {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--muted);
+  }
+
+  .sessions-head-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .compact-search {
+    height: 28px;
+    width: 180px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: transparent;
+    font-size: 13px;
+    color: var(--text);
+  }
+
+  .compact-search::placeholder { color: var(--faint); }
+  .compact-search:hover { border-color: color-mix(in srgb, var(--muted) 50%, transparent); }
+
+  .menu-anchor {
+    position: relative;
+    display: inline-flex;
+  }
+
+  .popover {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: var(--shadow-popover);
+    z-index: 40;
+    opacity: 0;
+    transform: translateY(-4px);
+    pointer-events: none;
+    transition: opacity 80ms ease-out, transform 120ms ease-out;
+  }
+
+  .popover.open {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+    transition: opacity 120ms ease-out, transform 120ms ease-out;
+  }
+
+  .menu-popover {
+    min-width: 144px;
+    padding: 4px;
+  }
+
+  .menu-item {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: 28px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .menu-item:hover { background: var(--hover); }
+  .menu-item.danger { color: var(--danger); }
+
+  .sessions-list {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .s-row {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) auto 64px 36px;
+    align-items: start;
+    gap: 2px 12px;
+    padding: 8px;
+    border-bottom: 1px solid var(--line);
+    cursor: pointer;
+    transition: background 120ms ease-out;
+  }
+
+  .s-row:first-child { border-top: 1px solid var(--line); }
+  .s-row:hover { background: var(--hover); }
+  .s-row.selected { background: var(--active); }
+
+  .s-glyph {
+    width: 12px;
+    height: 20px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .glyph-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--accent);
+  }
+
+  .glyph-ring {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    border: 1px solid var(--faint);
+    background: transparent;
+  }
+
+  .glyph-half {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    border: 1px solid var(--warn);
+    background: linear-gradient(90deg, var(--warn) 50%, transparent 50%);
+  }
+
+  .glyph-err {
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1;
+    color: var(--danger);
+  }
+
+  .s-row-title {
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 500;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .s-row-meta {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .s-row-tok {
+    font-size: 13px;
+    line-height: 20px;
+    color: var(--text);
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .s-row-tok.empty { color: var(--faint); }
+
+  .s-row-metrics {
+    grid-column: 2 / -1;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .s-row .switch {
+    margin-top: 2px;
+    width: 28px;
+    height: 16px;
+    border-radius: 8px;
+    padding: 0;
+    border: 0;
+    background: var(--line);
+    position: relative;
+    cursor: pointer;
+    justify-self: end;
+    transition: background 120ms ease-out, opacity 120ms ease-out;
+  }
+
+  .s-row .switch[aria-checked="true"] { background: var(--accent); }
+  .s-row .switch:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .s-row .switch-knob {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 12px;
+    height: 12px;
+    border-radius: 999px;
+    background: #FFFFFF;
+    transition: transform 120ms ease-out;
+  }
+
+  .s-row .switch[aria-checked="true"] .switch-knob {
+    transform: translateX(12px);
+  }
+
+  .empty-line {
+    padding: 16px 8px;
+    font-size: 13px;
+    color: var(--muted);
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .archive-wrap {
+    margin-top: 2px;
+  }
+
+  .archive-fold-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    height: 36px;
+    padding: 0 8px;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    cursor: pointer;
+    text-align: left;
+    transition: background 120ms ease-out, color 120ms ease-out;
+  }
+
+  .archive-fold-row:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  .archive-arrow {
+    display: inline-block;
+    font-size: 11px;
+    transition: transform 120ms ease-out;
+  }
+
+  .archive-wrap.open .archive-arrow { transform: rotate(90deg); }
+  .archive-wrap .archive-body { display: none; }
+  .archive-wrap.open .archive-body { display: block; }
+
+  .archive-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto 64px;
+    align-items: center;
+    gap: 12px;
+    height: 32px;
+    padding: 0 8px 0 24px;
+    border-bottom: 1px solid var(--line);
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .archive-item-title {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  @media (max-width: 640px) {
+    .s-row {
+      grid-template-columns: 16px minmax(0, 1fr) 52px 32px;
+      gap: 8px;
+    }
+    .s-row-meta { display: none; }
+  }
+
+  /* ── Settings Popover ───────────────────────────────── */
+  .settings-popover {
+    width: 320px;
+    max-width: calc(100vw - 32px);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .settings-pop-title {
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .settings-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .settings-popover .input-box {
+    height: 28px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: transparent;
+    padding: 0 8px;
+    font-size: 13px;
+    color: var(--text);
+    appearance: textfield;
+    -moz-appearance: textfield;
+  }
+
+  .settings-popover .input-box::-webkit-outer-spin-button,
+  .settings-popover .input-box::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  .settings-popover .preset-chip {
+    height: 24px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .settings-popover .preset-chip:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  .settings-popover .preset-chip.selected {
+    background: var(--active);
+    color: var(--text);
+  }
+
+  .settings-pop-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+  }
+
+  .settings-preview {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--muted);
+  }
+
+  .btn-save-primary {
+    height: 28px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--accent);
+    color: var(--accent-fg);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 120ms ease-out;
+  }
+
+  .btn-save-primary:hover { background: var(--accent-hover); }
+  .btn-save-primary:disabled { opacity: 0.4; cursor: not-allowed; }
 
   @media (max-width: 980px) {
     .telemetry { grid-template-columns: 1fr; }
@@ -1490,53 +2308,62 @@ export function renderDashboardHtml(): string {
   <div class="topbar-wrap">
     <header class="topbar">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">
-          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M2.5 14.5C5.5 9.5 8.5 7 11 7c2.8 0 4.5 2.5 6.5 7.5" />
-            <path d="M2.5 14.5h15" />
-          </svg>
-        </div>
-        <div class="brand-info">
-          <div class="brand-row">
-            <h1>Dune 控制台</h1>
-            <span class="status-badge" id="daemon-badge"><span class="dot"></span><span id="daemon-badge-text">连接中</span></span>
-          </div>
-          <div class="brand-meta num">
-            <span id="meta-uptime">运行 —</span>
-            <span class="sep">·</span>
-            <span id="meta-proc">PID —</span>
-            <span class="sep">·</span>
-            <span id="meta-port">:—</span>
-            <span class="sep">·</span>
-            <span id="meta-clients">0 客户端</span>
-            <span class="sep">·</span>
-            <span id="meta-workspaces">0 工作区</span>
-          </div>
-        </div>
+        <h1 class="wordmark">Dune</h1>
+        <span class="conn-status" id="daemon-badge">
+          <span class="conn-dot"></span>
+          <span id="daemon-badge-text">Connecting</span>
+        </span>
+        <span class="topbar-sep">·</span>
+        <span class="updated-ago num" id="topbar-updated">Updated —</span>
       </div>
 
       <div class="topbar-actions">
-        <button class="btn btn-icon-l btn-ok" id="btn-global-pause" type="button">
-          <span class="dot"></span>
-          <span id="btn-global-pause-text">保活运行中</span>
+        <button class="btn btn-keepalive" id="btn-global-pause" type="button">
+          <span class="ka-dot"></span>
+          <span id="btn-global-pause-text">Keepalive: On</span>
         </button>
-        <button class="btn btn-icon-l" id="btn-toggle-config" type="button" aria-expanded="false" aria-controls="config-panel">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="8" cy="8" r="2.3" />
-            <path d="M13.2 8a5.2 5.2 0 0 0-.08-.9l1.45-1.13-1.35-2.34-1.76.6a5.2 5.2 0 0 0-1.56-.9L9.6 1.5H6.4l-.3 1.83a5.2 5.2 0 0 0-1.56.9l-1.76-.6L1.43 5.97 2.88 7.1a5.2 5.2 0 0 0 0 1.8l-1.45 1.13 1.35 2.34 1.76-.6c.48.38 1 .68 1.56.9l.3 1.83h3.2l.3-1.83c.56-.22 1.08-.52 1.56-.9l1.76.6 1.35-2.34-1.45-1.13c.05-.3.08-.6.08-.9Z" />
-          </svg>
-          <span>保活配置</span>
-        </button>
-        <button class="btn btn-icon-l" id="btn-refresh" type="button" aria-label="刷新数据">
-          <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M13.8 8a5.8 5.8 0 1 1-1.7-4.1" />
-            <path d="M13.8 2.6v3.4h-3.4" />
-          </svg>
-          <span>刷新</span>
-        </button>
-        <button class="btn btn-icon-only" id="btn-theme" type="button" aria-label="切换明暗主题" title="切换明暗主题">
-          <svg id="theme-icon" width="14.5" height="14.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"></svg>
-        </button>
+        <div class="settings-anchor">
+          <button class="btn btn-icon-only btn-ghost" id="btn-toggle-config" type="button" aria-label="Settings" title="Settings" aria-expanded="false" aria-controls="config-panel">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="8" cy="8" r="2.3" />
+              <path d="M13.2 8a5.2 5.2 0 0 0-.08-.9l1.45-1.13-1.35-2.34-1.76.6a5.2 5.2 0 0 0-1.56-.9L9.6 1.5H6.4l-.3 1.83a5.2 5.2 0 0 0-1.56.9l-1.76-.6L1.43 5.97 2.88 7.1a5.2 5.2 0 0 0 0 1.8l-1.45 1.13 1.35 2.34 1.76-.6c.48.38 1 .68 1.56.9l.3 1.83h3.2l.3-1.83c.56-.22 1.08-.52 1.56-.9l1.76.6 1.35-2.34-1.45-1.13c.05-.3.08-.6.08-.9Z" />
+            </svg>
+          </button>
+          <div class="popover settings-popover" id="config-panel" role="dialog" aria-label="Settings">
+            <div class="settings-pop-title">Settings</div>
+            <div class="settings-field">
+              <span class="field-label">Keepalive agents</span>
+              <div class="agent-check-row">
+                <button class="agent-toggle" type="button" id="cfg-agent-agy" data-agent="agy" aria-pressed="true">agy</button>
+                <button class="agent-toggle" type="button" id="cfg-agent-pi" data-agent="pi" aria-pressed="false">pi</button>
+              </div>
+            </div>
+            <div class="settings-field">
+              <label class="field-label" for="cfg-interval">Ping interval (s)</label>
+              <input class="input-box num" id="cfg-interval" type="number" min="30" max="1800" step="10" />
+              <div class="preset-row">
+                <button class="preset-chip num" type="button" data-interval="60">60s</button>
+                <button class="preset-chip num" type="button" data-interval="180">180s</button>
+                <button class="preset-chip num" type="button" data-interval="240">240s</button>
+                <button class="preset-chip num" type="button" data-interval="300">300s</button>
+              </div>
+            </div>
+            <div class="settings-field">
+              <label class="field-label" for="cfg-max-duration">Max idle keepalive (m)</label>
+              <input class="input-box num" id="cfg-max-duration" type="number" min="5" max="720" step="5" />
+              <div class="preset-row">
+                <button class="preset-chip num" type="button" data-duration="30">30m</button>
+                <button class="preset-chip num" type="button" data-duration="60">60m</button>
+                <button class="preset-chip num" type="button" data-duration="120">120m</button>
+                <button class="preset-chip num" type="button" data-duration="180">180m</button>
+              </div>
+            </div>
+            <div class="settings-pop-foot">
+              <span class="settings-preview num" id="cfg-preview">≈ — pings per session</span>
+              <button class="btn-save-primary" id="btn-save-config" type="button">Save</button>
+            </div>
+          </div>
+        </div>
       </div>
     </header>
   </div>
@@ -1552,250 +2379,98 @@ export function renderDashboardHtml(): string {
           <circle cx="8" cy="8" r="6.2" />
           <path d="M6.4 5.6v4.8M9.6 5.6v4.8" />
         </svg>
-        <span>全局保活已暂停 — 所有工作区的自动 Ping 已挂起，会话缓存可能会过期。</span>
+        <span>Keepalive is paused. Session caches may expire.</span>
       </div>
-      <button class="btn btn-sm btn-warn" id="btn-resume-banner" type="button">立即恢复</button>
+      <button class="btn btn-sm btn-warn" id="btn-resume-banner" type="button">Resume</button>
     </div>
 
-    <!-- Collapsible Keepalive Config -->
-    <section class="card config-drawer" id="config-panel" aria-label="Keepalive 参数配置">
-      <div class="card-head">
-        <div class="card-title-group">
-          <h2 class="card-title">Keepalive 全局配置</h2>
-          <span class="card-sub">保存后立即同步到所有工作区与 VS Code 窗口</span>
+    <!-- Hero: Today + Quota -->
+    <section class="hero-grid telemetry" aria-label="Today tokens and quota">
+      <div class="hero-col hero-today">
+        <div class="section-label">Today</div>
+        <div class="today-hero-num num" id="stat-total" title="0 tokens">—</div>
+        <div class="today-hero-unit">tokens</div>
+        <div class="today-subline num" id="today-subline">—</div>
+        <div class="sparkline-row">
+          <div class="sparkline" id="sparkline" aria-label="14-day token sparkline">
+            <div class="sparkline-tip num" id="sparkline-tip" role="tooltip"></div>
+          </div>
+          <span class="sparkline-delta num" id="sparkline-delta"></span>
         </div>
       </div>
-      <div class="config-grid">
-        <div class="field">
-          <span class="field-label">启用保活的 Agent</span>
-          <div class="agent-check-row">
-            <button class="agent-toggle" type="button" id="cfg-agent-agy" data-agent="agy" aria-pressed="true">agy</button>
-            <button class="agent-toggle" type="button" id="cfg-agent-pi" data-agent="pi" aria-pressed="false">pi</button>
-          </div>
-          <span class="field-hint">仅对选中的 Agent 会话执行空闲保活</span>
+
+      <div class="hero-col hero-quota">
+        <div class="quota-header">
+          <span class="section-label">Quota</span>
+          <span class="quota-stale num" id="quota-stale" style="display:none;">
+            <span id="quota-checked"></span> · <button type="button" class="inline-link-btn" id="btn-refresh-quota">Refresh</button>
+          </span>
         </div>
-        <div class="field">
-          <label class="field-label" for="cfg-interval">Ping 间隔（秒）</label>
-          <input class="input-box num" id="cfg-interval" type="number" min="30" max="1800" step="10" />
-          <div class="preset-row">
-            <button class="preset-chip num" type="button" data-interval="60">60s</button>
-            <button class="preset-chip num" type="button" data-interval="180">180s</button>
-            <button class="preset-chip num" type="button" data-interval="240">240s</button>
-            <button class="preset-chip num" type="button" data-interval="300">300s</button>
-          </div>
-        </div>
-        <div class="field">
-          <label class="field-label" for="cfg-max-duration">单次空闲最长保活（分钟）</label>
-          <input class="input-box num" id="cfg-max-duration" type="number" min="5" max="720" step="5" />
-          <div class="preset-row">
-            <button class="preset-chip num" type="button" data-duration="30">30m</button>
-            <button class="preset-chip num" type="button" data-duration="60">60m</button>
-            <button class="preset-chip num" type="button" data-duration="120">120m</button>
-            <button class="preset-chip num" type="button" data-duration="180">180m</button>
-          </div>
-        </div>
-      </div>
-      <div class="config-foot">
-        <span class="card-sub num" id="cfg-preview">预计单会话上限 — 次 Ping</span>
-        <div style="display:flex; gap:8px;">
-          <button class="btn btn-sm btn-ghost" id="btn-cancel-config" type="button">收起</button>
-          <button class="btn btn-sm btn-primary" id="btn-save-config" type="button">保存配置</button>
+        <div class="quota-groups" id="quotas-body">
+          <div class="quota-empty">No quota data yet.</div>
         </div>
       </div>
     </section>
 
-    <!-- Telemetry Row -->
-    <section class="telemetry" aria-label="Token 消耗与额度概览">
-      <div class="card">
-        <div class="card-head">
-          <div class="card-title-group">
-            <h2 class="card-title">Token 账本</h2>
-            <span class="card-sub num" id="stat-date">—</span>
-          </div>
-          <div class="seg-ctrl" role="tablist" aria-label="Token 统计周期">
-            <button class="seg-btn active" type="button" data-range="today" role="tab" aria-selected="true">今日构成</button>
-            <button class="seg-btn" type="button" data-range="7d" role="tab" aria-selected="false">近 7 天</button>
-            <button class="seg-btn" type="button" data-range="14d" role="tab" aria-selected="false">近 14 天</button>
-          </div>
+    <!-- Compact Sessions List -->
+    <section class="sessions-section" aria-label="Sessions">
+      <div class="sessions-head">
+        <div class="sessions-head-left">
+          <h2 class="sessions-title">Sessions</h2>
+          <span class="sessions-count num" id="stat-sessions">0</span>
         </div>
 
-        <div class="today-wrap" id="today-view">
-          <div class="usage-hero">
-            <div class="hero-main">
-              <div class="hero-value num" id="stat-hit">—</div>
-              <div class="hero-label">缓存命中率</div>
-            </div>
-            <div class="hero-side">
-              <strong class="num" id="stat-total">0</strong>
-              <span>今日总 Token</span>
-            </div>
+        <div class="sessions-head-right">
+          <div class="search-wrap" id="search-wrap" style="display:none;">
+            <input class="search-input compact-search" id="search-input" type="search" placeholder="Search…" aria-label="Search sessions" />
           </div>
-
-          <div class="seg-bar" aria-label="Token 构成比例">
-            <div class="seg seg-cache" id="bar-cache" style="width:0%"></div>
-            <div class="seg seg-input" id="bar-input" style="width:0%"></div>
-            <div class="seg seg-output" id="bar-output" style="width:0%"></div>
-          </div>
-
-          <div class="legend-grid">
-            <div class="legend-item">
-              <span class="legend-k"><span class="swatch" style="background:var(--ok)"></span>缓存读取</span>
-              <span class="legend-v num" id="stat-cache">0</span>
-              <span class="legend-pct num" id="stat-cache-pct">0%</span>
+          <div class="menu-anchor">
+            <button class="btn btn-icon-only btn-ghost" id="btn-sessions-menu" type="button" aria-label="Session actions" aria-haspopup="menu" aria-expanded="false">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                <circle cx="3.5" cy="8" r="1.2" />
+                <circle cx="8" cy="8" r="1.2" />
+                <circle cx="12.5" cy="8" r="1.2" />
+              </svg>
+            </button>
+            <div class="popover menu-popover" id="sessions-menu" role="menu">
+              <button class="menu-item" id="btn-bulk-on" type="button" role="menuitem">Turn all on</button>
+              <button class="menu-item danger" id="btn-bulk-off" type="button" role="menuitem">Turn all off</button>
             </div>
-            <div class="legend-item">
-              <span class="legend-k"><span class="swatch" style="background:var(--info)"></span>新鲜输入</span>
-              <span class="legend-v num" id="stat-in">0</span>
-              <span class="legend-pct num" id="stat-in-pct">0%</span>
-            </div>
-            <div class="legend-item">
-              <span class="legend-k"><span class="swatch" style="background:var(--violet)"></span>模型输出</span>
-              <span class="legend-v num" id="stat-out">0</span>
-              <span class="legend-pct num" id="stat-out-pct">0%</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="trend-wrap" id="trend-view">
-          <div class="trend-summary num">
-            <span>周期累计 <strong id="trend-total">0</strong> · 日均 <strong id="trend-avg">0</strong></span>
-            <span>平均缓存命中 <strong id="trend-hit">—</strong></span>
-          </div>
-          <div class="chart-area" id="trend-chart" aria-label="历史 Token 趋势图"></div>
-          <div class="chart-hover-bar num" id="trend-hover">
-            <span>悬停柱状图查看单日明细</span>
-            <span style="display:inline-flex; gap:10px;">
-              <span class="legend-k"><span class="swatch" style="background:var(--ok)"></span>缓存</span>
-              <span class="legend-k"><span class="swatch" style="background:var(--info)"></span>输入</span>
-              <span class="legend-k"><span class="swatch" style="background:var(--violet)"></span>输出</span>
-            </span>
           </div>
         </div>
       </div>
 
-      <div class="card">
-        <div class="card-head">
-          <div class="card-title-group">
-            <h2 class="card-title">额度窗口</h2>
-            <span class="card-sub num" id="quota-checked">—</span>
-          </div>
-          <button class="btn btn-sm btn-icon-l" id="btn-refresh-quota" type="button">
-            <svg width="12.5" height="12.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M13.8 8a5.8 5.8 0 1 1-1.7-4.1" />
-              <path d="M13.8 2.6v3.4h-3.4" />
-            </svg>
-            <span>拉取最新</span>
-          </button>
-        </div>
-
-        <div class="quota-list" id="quotas-body">
-          <div class="quota-empty">暂无缓存额度数据，点击右上角拉取最新。</div>
-        </div>
-
-        <div class="ka-stats num" aria-label="保活状态统计">
-          <div class="ka-stat">
-            <span>活跃会话</span>
-            <strong id="ka-total">0</strong>
-          </div>
-          <div class="ka-stat">
-            <span>保活开启</span>
-            <strong id="ka-enabled">0</strong>
-          </div>
-          <div class="ka-stat">
-            <span>已达上限</span>
-            <strong id="ka-capped">0</strong>
-          </div>
-          <div class="ka-stat" id="ka-err-box">
-            <span>异常</span>
-            <strong id="ka-errors">0</strong>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Active Sessions Workbench -->
-    <section class="card workbench" aria-label="活跃会话工作台">
-      <div class="wb-head">
-        <div class="wb-head-left">
-          <h2 class="card-title">活跃会话</h2>
-          <span class="count-chip num" id="stat-sessions">0</span>
-          <div class="seg-ctrl" role="tablist" aria-label="会话视图模式">
-            <button class="seg-btn active" type="button" data-view="list" role="tab" aria-selected="true">列表</button>
-            <button class="seg-btn" type="button" data-view="workspace" role="tab" aria-selected="false">按工作区</button>
-          </div>
-        </div>
-
-        <div class="wb-controls">
-          <div class="search-wrap">
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="7.2" cy="7.2" r="4.8" />
-              <path d="M10.9 10.9 14 14" />
-            </svg>
-            <input class="search-input" id="search-input" type="search" placeholder="搜索标题 / 工作区 / 模型…" aria-label="搜索会话" />
-          </div>
-
-          <div class="seg-ctrl" role="tablist" aria-label="状态筛选">
-            <button class="seg-btn active" type="button" data-filter="all" role="tab" aria-selected="true">全部</button>
-            <button class="seg-btn" type="button" data-filter="active" role="tab" aria-selected="false">保活中</button>
-            <button class="seg-btn" type="button" data-filter="paused" role="tab" aria-selected="false">已暂停</button>
-            <button class="seg-btn" type="button" data-filter="error" role="tab" aria-selected="false">异常</button>
-          </div>
-
-          <select class="select-box" id="sort-select" aria-label="排序方式">
-            <option value="usage">按今日消耗</option>
-            <option value="state">按保活状态</option>
-            <option value="nextPing">按下次 Ping</option>
-          </select>
-
-          <button class="btn btn-sm" id="btn-bulk-on" type="button">全部开启</button>
-          <button class="btn btn-sm" id="btn-bulk-off" type="button">全部关闭</button>
-        </div>
+      <div class="sessions-list" id="sessions-body">
+        <div class="empty-line">Loading sessions…</div>
       </div>
 
-      <div class="session-cols" aria-hidden="true">
-        <div>会话 / 模型</div>
-        <div>状态</div>
-        <div>上下文窗口</div>
-        <div>Keepalive</div>
-        <div>今日消耗</div>
-        <div style="text-align:right;">保活</div>
+      <div class="archive-wrap" id="archive-card" style="display:none;">
+        <button class="archive-fold-row" id="btn-toggle-archive" type="button" aria-expanded="false">
+          <span class="archive-arrow" id="archive-arrow">▸</span>
+          <span class="num" id="archive-summary">0 closed today · 0 tokens</span>
+        </button>
+        <div class="archive-body" id="archive-body"></div>
       </div>
-
-      <div id="sessions-body">
-        <div class="empty-state">
-          <strong>正在加载会话数据</strong>
-          <span>正在连接本地 Daemon…</span>
-        </div>
-      </div>
-    </section>
-
-    <!-- Archived Today Sessions -->
-    <section class="card archive-card" id="archive-card" style="display:none;" aria-label="今日已关闭会话消耗">
-      <button class="archive-head" id="btn-toggle-archive" type="button" aria-expanded="false">
-        <span class="archive-head-left">
-          <svg class="archive-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M6 3.5 10.5 8 6 12.5" />
-          </svg>
-          <span>今日已关闭会话消耗</span>
-          <span class="count-chip num" id="archive-count">0</span>
-        </span>
-        <span class="card-sub num" id="archive-total-summary">0 tokens</span>
-      </button>
-      <div class="archive-body" id="archive-body"></div>
     </section>
 
     <footer class="footer num">
-      <span id="last-updated">等待首次同步…</span>
-      <span>每 5 秒同步 · 仅限本机 127.0.0.1 访问</span>
+      <span>
+        <span id="meta-proc">PID —</span> ·
+        <span id="meta-port">:—</span> ·
+        <span id="meta-clients">0 clients</span> ·
+        <span id="meta-workspaces">0 workspaces</span> ·
+        <span id="meta-uptime">Up —</span>
+      </span>
+      <span><span id="last-updated">Waiting for first sync…</span> · Synced every 5s · Local only</span>
     </footer>
   </main>
 
   <!-- Session Detail Drawer -->
   <div class="drawer-backdrop" id="drawer-backdrop"></div>
-  <aside class="drawer" id="session-drawer" aria-label="会话详情" aria-hidden="true">
+  <aside class="drawer" id="session-drawer" aria-label="Session details" aria-hidden="true">
     <div class="drawer-head">
-      <h3 class="drawer-title" id="drawer-title">会话详情</h3>
-      <button class="btn btn-sm btn-icon-only btn-ghost" id="btn-close-drawer" type="button" aria-label="关闭详情">
+      <h3 class="drawer-title" id="drawer-title">Session details</h3>
+      <button class="btn btn-sm btn-icon-only btn-ghost" id="btn-close-drawer" type="button" aria-label="Close">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M4 4l8 8M12 4l-8 8" />
         </svg>
@@ -1827,41 +2502,41 @@ export function renderDashboardHtml(): string {
     const h = Math.floor((s % 86400) / 3600);
     const m = Math.floor((s % 3600) / 60);
     const sec = s % 60;
-    if (d > 0) return d + '天 ' + h + '时';
-    if (h > 0) return h + '时 ' + m + '分';
-    if (m > 0) return m + '分 ' + sec + '秒';
-    return sec + '秒';
+    if (d > 0) return d + 'd ' + h + 'h';
+    if (h > 0) return h + 'h ' + m + 'm';
+    if (m > 0) return m + 'm ' + sec + 's';
+    return sec + 's';
   };
 
   const fmtCountdown = (ts) => {
     if (!ts) return '—';
     const diff = Math.round((ts - Date.now()) / 1000);
-    if (diff <= 0) return '即将执行';
+    if (diff <= 0) return 'due now';
     const d = Math.floor(diff / 86400);
     const h = Math.floor((diff % 86400) / 3600);
     const m = Math.floor((diff % 3600) / 60);
     const s = diff % 60;
-    if (d > 0) return d + '天 ' + h + '时';
-    if (h > 0) return h + '时 ' + m + '分';
-    if (m > 0) return m + '分 ' + s + '秒';
-    return s + '秒';
+    if (d > 0) return d + 'd ' + h + 'h';
+    if (h > 0) return h + 'h ' + m + 'm';
+    if (m > 0) return m + 'm ' + s + 's';
+    return s + 's';
   };
 
   const fmtAgo = (ts) => {
     if (!ts) return '—';
     const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-    if (sec < 5) return '刚刚';
-    if (sec < 60) return sec + ' 秒前';
+    if (sec < 5) return 'just now';
+    if (sec < 60) return sec + 's ago';
     const min = Math.floor(sec / 60);
-    if (min < 60) return min + ' 分钟前';
+    if (min < 60) return min + 'm ago';
     const hr = Math.floor(min / 60);
-    if (hr < 24) return hr + ' 小时前';
-    return Math.floor(hr / 24) + ' 天前';
+    if (hr < 24) return hr + 'h ago';
+    return Math.floor(hr / 24) + 'd ago';
   };
 
   const fmtTime = (ts) => {
     if (!ts) return '—';
-    return new Date(ts).toLocaleTimeString('zh-CN', { hour12: false });
+    return new Date(ts).toLocaleTimeString('en-US', { hour12: false });
   };
 
   const basename = (p) => {
@@ -1883,35 +2558,6 @@ export function renderDashboardHtml(): string {
     }, 2400);
   };
 
-  // ── Theme management ───────────────────────────────────
-  const THEME_KEY = 'dune-dashboard-theme';
-  const applyTheme = (theme) => {
-    document.documentElement.dataset.theme = theme;
-    const icon = document.getElementById('theme-icon');
-    if (theme === 'dark') {
-      icon.innerHTML = '<circle cx="8" cy="8" r="3.2"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/>';
-    } else {
-      icon.innerHTML = '<path d="M13.4 9.7A5.6 5.6 0 1 1 6.3 2.6a4.5 4.5 0 0 0 7.1 7.1Z"/>';
-    }
-  };
-
-  const initTheme = () => {
-    const saved = localStorage.getItem(THEME_KEY);
-    if (saved === 'light' || saved === 'dark') {
-      applyTheme(saved);
-    } else {
-      const dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-      applyTheme(dark ? 'dark' : 'light');
-    }
-  };
-  initTheme();
-
-  document.getElementById('btn-theme').addEventListener('click', () => {
-    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    localStorage.setItem(THEME_KEY, next);
-    applyTheme(next);
-  });
-
   // ── State ──────────────────────────────────────────────
   const state = {
     data: null,
@@ -1931,13 +2577,37 @@ export function renderDashboardHtml(): string {
   const sessionCompositeKey = (s) => s.workspaceKey + ':' + s.agentId + ':' + s.sessionId;
 
   const getSessionState = (s) => {
-    if (s.lastError) return { cls: 'error', text: '异常', rank: 0, tip: s.lastError };
-    if (s.sending) return { cls: 'pinging', text: 'Ping 中', rank: 1, tip: '' };
-    if (s.globalPaused) return { cls: 'warn', text: '全局暂停', rank: 4, tip: '' };
-    if (s.capped) return { cls: 'capped', text: '已达上限', rank: 3, tip: '' };
-    if (!s.keepaliveEnabled || s.paused) return { cls: '', text: '已暂停', rank: 5, tip: '' };
-    if (s.hasActivity) return { cls: 'active', text: '保活中', rank: 2, tip: '' };
-    return { cls: '', text: '空闲', rank: 6, tip: '' };
+    if (s.lastError) return { cls: 'error', text: 'Error', rank: 0, tip: s.lastError };
+    if (s.sending) return { cls: 'pinging', text: 'Pinging', rank: 1, tip: '' };
+    if (s.globalPaused) return { cls: 'warn', text: 'Paused', rank: 4, tip: '' };
+    if (s.capped) return { cls: 'capped', text: 'Capped', rank: 3, tip: '' };
+    if (!s.keepaliveEnabled || s.paused) return { cls: '', text: 'Paused', rank: 5, tip: '' };
+    if (s.hasActivity) return { cls: 'active', text: 'Active', rank: 2, tip: '' };
+    return { cls: '', text: 'Idle', rank: 6, tip: '' };
+  };
+
+  const updateTabTitle = () => {
+    const data = state.data;
+    if (!data) {
+      document.title = 'Dune';
+      return;
+    }
+    const u = data.todayUsage || { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
+    const totalAll = Number(u.inputTokens || 0) + Number(u.outputTokens || 0) + Number(u.cacheReadTokens || 0);
+    let tightestLeft = null;
+    const quotas = data.quotas || {};
+    for (const q of Object.values(quotas)) {
+      if (!q || !Array.isArray(q.windows)) continue;
+      for (const w of q.windows) {
+        const used = Math.max(0, Math.min(100, Number(w.usedPercent || 0)));
+        const left = Math.round(100 - used);
+        if (tightestLeft === null || left < tightestLeft) tightestLeft = left;
+      }
+    }
+    const tokPart = fmtNum(totalAll).toUpperCase().replace(/K$/, 'K');
+    document.title = tightestLeft !== null
+      ? tokPart + ' · ' + tightestLeft + '% left — Dune'
+      : tokPart + ' — Dune';
   };
 
   const showError = (msg) => {
@@ -1948,13 +2618,16 @@ export function renderDashboardHtml(): string {
     if (msg) {
       banner.classList.add('show');
       text.textContent = msg;
+      badge.classList.remove('stale');
       badge.classList.add('offline');
-      badgeText.textContent = '连接异常';
+      badgeText.textContent = 'Offline';
+      document.body.classList.add('is-offline');
     } else {
       banner.classList.remove('show');
       text.textContent = '';
       badge.classList.remove('offline');
-      badgeText.textContent = '运行中';
+      badgeText.textContent = 'Connected';
+      document.body.classList.remove('is-offline');
     }
   };
 
@@ -1964,7 +2637,7 @@ export function renderDashboardHtml(): string {
     const maxMin = Math.max(5, Number(document.getElementById('cfg-max-duration').value || 60));
     const maxCount = Math.max(1, Math.floor((maxMin * 60) / iv));
     document.getElementById('cfg-preview').textContent =
-      '当前参数下，单会话单次空闲最多发送 ' + maxCount + ' 次保活 Ping';
+      '≈ ' + maxCount + ' pings per session';
   };
 
   const syncConfigInputs = (cfg) => {
@@ -1977,9 +2650,10 @@ export function renderDashboardHtml(): string {
     updateConfigPreview();
   };
 
-  const setConfigOpen = (open) => {
+  const setConfigOpen = (open, returnFocus = false) => {
     state.configOpen = open;
-    document.getElementById('config-panel').classList.toggle('open', open);
+    const panel = document.getElementById('config-panel');
+    panel.classList.toggle('open', open);
     const btn = document.getElementById('btn-toggle-config');
     btn.setAttribute('aria-expanded', open ? 'true' : 'false');
     btn.classList.toggle('active-toggle', open);
@@ -1987,10 +2661,27 @@ export function renderDashboardHtml(): string {
       state.configDirty = false;
       syncConfigInputs(state.data.keepaliveConfig);
     }
+    if (!open && returnFocus) btn.focus();
   };
 
-  document.getElementById('btn-toggle-config').addEventListener('click', () => setConfigOpen(!state.configOpen));
-  document.getElementById('btn-cancel-config').addEventListener('click', () => setConfigOpen(false));
+  document.getElementById('btn-toggle-config').addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    setConfigOpen(!state.configOpen);
+  });
+
+  document.addEventListener('click', (ev) => {
+    const panel = document.getElementById('config-panel');
+    const btn = document.getElementById('btn-toggle-config');
+    if (state.configOpen && !panel.contains(ev.target) && !btn.contains(ev.target)) {
+      setConfigOpen(false);
+    }
+  });
+
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && state.configOpen) {
+      setConfigOpen(false, true);
+    }
+  });
 
   ['cfg-agent-agy', 'cfg-agent-pi'].forEach((id) => {
     document.getElementById(id).addEventListener('click', (ev) => {
@@ -2044,16 +2735,36 @@ export function renderDashboardHtml(): string {
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       state.configDirty = false;
-      toast('Keepalive 配置已保存并生效');
-      await load(false);
+      toast('Settings saved');
+      setConfigOpen(false, true);
+      await load();
     } catch (err) {
-      toast('保存配置失败：' + (err && err.message ? err.message : String(err)), true);
+      toast('Failed to save settings: ' + (err && err.message ? err.message : String(err)), true);
     } finally {
       saveBtn.disabled = false;
     }
   });
 
-  // ── Render Usage & Trend ───────────────────────────────
+  const fmtCompactParts = (n) => {
+    const num = Number(n || 0);
+    if (num >= 1_000_000) return { val: (num / 1_000_000).toFixed(2), unit: 'M' };
+    if (num >= 1_000) return { val: Math.round(num / 1_000).toString(), unit: 'K' };
+    return { val: String(Math.round(num)), unit: '' };
+  };
+
+  const fmtCompact = (n) => {
+    const p = fmtCompactParts(n);
+    return p.val + p.unit;
+  };
+
+  const fmtShortDate = (dateStr) => {
+    if (!dateStr) return '—';
+    const d = new Date(dateStr + 'T00:00:00');
+    if (Number.isNaN(d.getTime())) return String(dateStr).slice(5);
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  };
+
+  // ── Render Usage & Sparkline ───────────────────────────
   const renderUsage = () => {
     const data = state.data;
     if (!data) return;
@@ -2063,136 +2774,148 @@ export function renderDashboardHtml(): string {
     const cacheTok = Number(u.cacheReadTokens || 0);
     const totalAll = inTok + outTok + cacheTok;
     const totalPrompt = inTok + cacheTok;
-    const hitRate = totalPrompt > 0 ? ((cacheTok / totalPrompt) * 100).toFixed(1) + '%' : '—';
+    const hitPct = totalPrompt > 0 ? Math.round((cacheTok / totalPrompt) * 100) : null;
 
-    document.getElementById('stat-date').textContent = u.date || '—';
-    document.getElementById('stat-hit').textContent = hitRate;
-    document.getElementById('stat-total').textContent = fmtNum(totalAll);
-    document.getElementById('stat-total').title = fmtExact(totalAll);
+    const totalEl = document.getElementById('stat-total');
+    const parts = fmtCompactParts(totalAll);
+    totalEl.innerHTML = esc(parts.val) + (parts.unit ? '<span class="num-unit">' + esc(parts.unit) + '</span>' : '');
+    totalEl.title = fmtExact(totalAll) + ' tokens';
 
-    const setLegend = (valId, pctId, v) => {
-      const valEl = document.getElementById(valId);
-      valEl.textContent = fmtNum(v);
-      valEl.title = fmtExact(v) + ' tokens';
-      const pct = totalAll > 0 ? Math.round((v / totalAll) * 100) : 0;
-      document.getElementById(pctId).textContent = pct + '%';
-    };
-    setLegend('stat-cache', 'stat-cache-pct', cacheTok);
-    setLegend('stat-in', 'stat-in-pct', inTok);
-    setLegend('stat-out', 'stat-out-pct', outTok);
+    const sub = [];
+    if (hitPct !== null) sub.push(hitPct + '% cached');
+    sub.push(fmtCompact(inTok) + ' in');
+    sub.push(fmtCompact(outTok) + ' out');
+    document.getElementById('today-subline').textContent = sub.join(' · ');
 
-    const wCache = totalAll > 0 ? (cacheTok / totalAll) * 100 : 0;
-    const wIn = totalAll > 0 ? (inTok / totalAll) * 100 : 0;
-    const wOut = totalAll > 0 ? (outTok / totalAll) * 100 : 0;
-    document.getElementById('bar-cache').style.width = wCache.toFixed(1) + '%';
-    document.getElementById('bar-input').style.width = wIn.toFixed(1) + '%';
-    document.getElementById('bar-output').style.width = wOut.toFixed(1) + '%';
+    const history = Array.isArray(data.usageHistory) ? data.usageHistory.slice(-14) : [];
+    const spark = document.getElementById('sparkline');
+    const tipEl = document.getElementById('sparkline-tip');
+    const deltaEl = document.getElementById('sparkline-delta');
 
-    const showTrend = state.range !== 'today';
-    document.getElementById('today-view').classList.toggle('hide', showTrend);
-    document.getElementById('trend-view').classList.toggle('show', showTrend);
+    const bars = history.map((d, idx) => {
+      const tot = Number(d.inputTokens || 0) + Number(d.outputTokens || 0) + Number(d.cacheReadTokens || 0);
+      return { date: d.date, total: tot, isToday: d.date === u.date || idx === history.length - 1 };
+    });
+    const maxDay = bars.reduce((m, b) => (b.total > m ? b.total : m), 0);
+    spark.querySelectorAll('.spark-bar').forEach((el) => el.remove());
+    bars.forEach((b) => {
+      const div = document.createElement('div');
+      const hPx = maxDay > 0 && b.total > 0 ? Math.max(2, Math.round((b.total / maxDay) * 24)) : 1;
+      div.className = 'spark-bar' + (b.isToday ? ' today' : '') + (b.total === 0 ? ' zero' : '');
+      div.style.height = hPx + 'px';
+      div.dataset.date = b.date || '';
+      div.dataset.total = String(b.total);
+      spark.appendChild(div);
+    });
+    if (tipEl && !spark.contains(tipEl)) spark.appendChild(tipEl);
 
-    if (!showTrend) return;
-    const history = Array.isArray(data.usageHistory) ? data.usageHistory : [];
-    const days = state.range === '7d' ? 7 : 14;
-    const slice = history.slice(-days);
-    let sumAll = 0;
-    let sumCache = 0;
-    let sumPrompt = 0;
-    let maxDay = 0;
-    for (const d of slice) {
-      const t = (d.inputTokens || 0) + (d.outputTokens || 0) + (d.cacheReadTokens || 0);
-      sumAll += t;
-      sumCache += d.cacheReadTokens || 0;
-      sumPrompt += (d.inputTokens || 0) + (d.cacheReadTokens || 0);
-      if (t > maxDay) maxDay = t;
+    const prior7 = bars.slice(Math.max(0, bars.length - 8), Math.max(0, bars.length - 1));
+    if (prior7.length > 0) {
+      const avg7 = prior7.reduce((s, b) => s + b.total, 0) / prior7.length;
+      if (avg7 > 0) {
+        const delta = Math.round(((totalAll - avg7) / avg7) * 100);
+        deltaEl.textContent = (delta >= 0 ? '+' : '') + delta + '% vs 7-day avg';
+      } else {
+        deltaEl.textContent = '';
+      }
+    } else {
+      deltaEl.textContent = '';
     }
-    document.getElementById('trend-total').textContent = fmtNum(sumAll);
-    document.getElementById('trend-avg').textContent = fmtNum(slice.length ? sumAll / slice.length : 0);
-    document.getElementById('trend-hit').textContent = sumPrompt > 0 ? ((sumCache / sumPrompt) * 100).toFixed(1) + '%' : '—';
-
-    const chart = document.getElementById('trend-chart');
-    chart.innerHTML = slice.map((d, idx) => {
-      const c = Number(d.cacheReadTokens || 0);
-      const i = Number(d.inputTokens || 0);
-      const o = Number(d.outputTokens || 0);
-      const tot = c + i + o;
-      const isToday = d.date === u.date || idx === slice.length - 1;
-      const lbl = String(d.date || '').slice(5);
-      const hPct = maxDay > 0 ? Math.max(tot > 0 ? 4 : 0, (tot / maxDay) * 100) : 0;
-      const cPct = tot > 0 ? (c / tot) * hPct : 0;
-      const iPct = tot > 0 ? (i / tot) * hPct : 0;
-      const oPct = tot > 0 ? (o / tot) * hPct : 0;
-      return '<div class="chart-col ' + (tot === 0 ? 'empty ' : '') + (isToday ? 'today' : '') + '"' +
-        ' data-date="' + esc(d.date) + '" data-c="' + c + '" data-i="' + i + '" data-o="' + o + '">' +
-        '<div class="chart-stack">' +
-          (c > 0 ? '<div class="chart-seg seg-cache" style="height:' + cPct.toFixed(1) + '%"></div>' : '') +
-          (i > 0 ? '<div class="chart-seg seg-input" style="height:' + iPct.toFixed(1) + '%"></div>' : '') +
-          (o > 0 ? '<div class="chart-seg seg-output" style="height:' + oPct.toFixed(1) + '%"></div>' : '') +
-        '</div>' +
-        '<span class="chart-lbl">' + esc(lbl) + '</span>' +
-      '</div>';
-    }).join('');
   };
 
-  document.getElementById('trend-chart').addEventListener('mouseover', (ev) => {
-    const col = ev.target.closest('.chart-col');
-    if (!col) return;
-    const c = Number(col.dataset.c || 0);
-    const i = Number(col.dataset.i || 0);
-    const o = Number(col.dataset.o || 0);
-    const tot = c + i + o;
-    const hit = (c + i) > 0 ? ((c / (c + i)) * 100).toFixed(1) + '%' : '—';
-    const hover = document.getElementById('trend-hover');
-    hover.firstElementChild.textContent =
-      col.dataset.date + ' · 总计 ' + fmtNum(tot) + '（缓存 ' + fmtNum(c) + ' / 输入 ' + fmtNum(i) + ' / 输出 ' + fmtNum(o) + ' · 命中 ' + hit + '）';
+  document.getElementById('sparkline').addEventListener('mouseover', (ev) => {
+    const bar = ev.target.closest('.spark-bar');
+    const tip = document.getElementById('sparkline-tip');
+    if (!bar || !tip) return;
+    const tot = Number(bar.dataset.total || 0);
+    tip.textContent = fmtShortDate(bar.dataset.date) + ' · ' + fmtCompact(tot);
+    tip.style.left = Math.max(0, bar.offsetLeft - 12) + 'px';
+    tip.classList.add('show');
+  });
+
+  document.getElementById('sparkline').addEventListener('mouseleave', () => {
+    const tip = document.getElementById('sparkline-tip');
+    if (tip) tip.classList.remove('show');
   });
 
   // ── Render Quotas ──────────────────────────────────────
   const renderQuotas = (quotas) => {
     const container = document.getElementById('quotas-body');
+    const staleWrap = document.getElementById('quota-stale');
     const checkedEl = document.getElementById('quota-checked');
-    const entries = Object.entries(quotas || {}).filter(
-      ([, q]) => q && Array.isArray(q.windows) && q.windows.length > 0
+    const allEntries = Object.entries(quotas || {}).filter(([, q]) => q);
+    const validEntries = allEntries.filter(
+      ([, q]) => (Array.isArray(q.windows) && q.windows.length > 0) || q.error
     );
-    if (entries.length === 0) {
-      checkedEl.textContent = '未拉取';
-      checkedEl.removeAttribute('data-ago-ts');
-      container.innerHTML = '<div class="quota-empty">暂无缓存额度数据，点击右上角「拉取最新」。</div>';
+    if (validEntries.length === 0) {
+      staleWrap.style.display = 'none';
+      container.innerHTML = '<div class="quota-empty">No quota data yet.</div>';
       return;
     }
-    const latestChecked = entries.reduce((acc, [, q]) => {
+    const latestChecked = validEntries.reduce((acc, [, q]) => {
       const ts = q.checkedAt ? Date.parse(q.checkedAt) : 0;
       return ts > acc ? ts : acc;
     }, 0);
-    if (latestChecked > 0) {
+    if (latestChecked > 0 && Date.now() - latestChecked > 10 * 60 * 1000) {
       checkedEl.dataset.agoTs = String(latestChecked);
-      checkedEl.textContent = fmtAgo(latestChecked) + '更新';
+      checkedEl.textContent = 'Checked ' + fmtAgo(latestChecked);
+      staleWrap.style.display = 'inline';
     } else {
-      checkedEl.textContent = '已缓存';
       checkedEl.removeAttribute('data-ago-ts');
+      staleWrap.style.display = 'none';
     }
 
-    container.innerHTML = entries.map(([key, q]) => {
+    container.innerHTML = validEntries.map(([key, q]) => {
       const title = q.groupName || key;
-      const rows = q.windows.map((w) => {
+      if (q.error && (!Array.isArray(q.windows) || q.windows.length === 0)) {
+        return '<div class="quota-group-block"><div class="quota-group-name">' + esc(title) + '</div>' +
+          '<div class="quota-empty">Quota unavailable — ' + esc(q.error) + '</div></div>';
+      }
+      let tightestIdx = -1;
+      let tightestLeft = 101;
+      q.windows.forEach((w, idx) => {
+        const left = Math.max(0, Math.min(100, Math.round(100 - Number(w.usedPercent || 0))));
+        if (left < tightestLeft) {
+          tightestLeft = left;
+          tightestIdx = idx;
+        }
+      });
+      const rows = q.windows.map((w, idx) => {
         const used = Math.max(0, Math.min(100, Number(w.usedPercent || 0)));
-        const tone = used >= 85 ? 'crit' : (used >= 65 ? 'warn' : '');
+        const left = Math.max(0, Math.min(100, Math.round(100 - used)));
+        const tone = left < 5 ? 'danger' : (left < 20 ? 'warn' : '');
+        const warnGlyph = left < 5 ? '<span class="quota-warn-glyph" aria-label="Low quota">⚠</span>' : '';
         const resetTs = w.resetsAt ? Date.parse(w.resetsAt) : 0;
-        const resetHtml = resetTs > 0
-          ? '<div class="gauge-reset num"><span data-reset-ts="' + resetTs + '">' + esc(fmtCountdown(resetTs)) + '</span>后重置（' + esc(fmtTime(resetTs)) + '）</div>'
+        const resetHtml = idx === tightestIdx && resetTs > 0
+          ? '<div class="quota-reset-line num">resets in <span data-reset-ts="' + resetTs + '">' + esc(fmtCountdown(resetTs)) + '</span></div>'
           : '';
-        return '<div class="gauge-item">' +
-          '<div class="gauge-row">' +
-            '<span class="gauge-lbl num">' + esc(w.label) + '</span>' +
-            '<div class="gauge-track"><div class="gauge-fill ' + tone + '" style="width:' + used + '%"></div></div>' +
-            '<span class="gauge-pct num">' + esc(used) + '%</span>' +
-          '</div>' +
-          resetHtml +
-        '</div>';
+        return '<div class="quota-win-row">' +
+          '<div class="quota-rem-val num ' + tone + '">' + esc(left) + '<span class="pct-sym">%</span><span class="left-word">left</span></div>' +
+          '<div class="quota-bar-track"><div class="quota-bar-fill ' + tone + '" style="width:' + left + '%"></div></div>' +
+          '<div class="quota-win-lbl">' + esc(w.label) + warnGlyph + '</div>' +
+        '</div>' + resetHtml;
       }).join('');
-      return '<div class="quota-group"><div class="quota-name">' + esc(title) + '</div>' + rows + '</div>';
+      return '<div class="quota-group-block"><div class="quota-group-name">' + esc(title) + '</div>' + rows + '</div>';
     }).join('');
+  };
+
+  const renderGlyph = (s, st) => {
+    if (s.lastError) return '<span class="glyph-err" aria-label="Error">!</span>';
+    if (s.capped) return '<span class="glyph-half" aria-label="Capped"></span>';
+    if (s.keepaliveEnabled && !s.paused && !s.globalPaused) return '<span class="glyph-dot" aria-label="Active"></span>';
+    return '<span class="glyph-ring" aria-label="Paused"></span>';
+  };
+
+  const fmtSessionDuration = (createdAt) => {
+    if (!createdAt) return '';
+    const s = Math.max(0, Math.floor((Date.now() - createdAt) / 1000));
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    if (d > 0) return d + 'd ' + h + 'h';
+    if (h > 0) return h + 'h ' + m + 'm';
+    if (m > 0) return m + 'm';
+    return s + 's';
   };
 
   // ── Render Sessions ────────────────────────────────────
@@ -2200,97 +2923,74 @@ export function renderDashboardHtml(): string {
     const key = sessionCompositeKey(s);
     const st = getSessionState(s);
     const su = s.todayUsage || { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
-    const totalTok = (su.inputTokens || 0) + (su.outputTokens || 0) + (su.cacheReadTokens || 0);
-    const promptTok = (su.inputTokens || 0) + (su.cacheReadTokens || 0);
-    const hitPct = promptTok > 0 ? Math.round((su.cacheReadTokens / promptTok) * 100) + '%' : '';
+    const cacheTok = Number(su.cacheReadTokens || 0);
+    const inTok = Number(su.inputTokens || 0);
+    const outTok = Number(su.outputTokens || 0);
+    const totalTok = cacheTok + inTok + outTok;
+    const promptTok = cacheTok + inTok;
+    const hitPct = promptTok > 0 ? Math.round((cacheTok / promptTok) * 100) : null;
+    const checked = s.keepaliveEnabled ? 'true' : 'false';
+    const tipParts = [st.text];
+    if (st.tip) tipParts.push(st.tip);
+    if (s.nextPingAt) tipParts.push('next ping in ' + fmtCountdown(s.nextPingAt));
+    const tip = tipParts.join(' · ');
 
+    const metrics = [];
+    if (totalTok > 0) {
+      if (hitPct !== null) metrics.push(hitPct + '% cached');
+      metrics.push(fmtCompact(cacheTok) + ' cache');
+      metrics.push(fmtCompact(inTok) + ' in');
+      metrics.push(fmtCompact(outTok) + ' out');
+    }
     const ctx = s.contextUsage;
-    let ctxHtml = '<div class="ctx-cell"><span class="mini-sub">暂无上下文数据</span></div>';
     if (ctx && ctx.contextWindow > 0) {
-      const pct = Math.max(0, Math.min(100, Number(ctx.usedPercent || 0)));
-      const barCls = pct >= 90 ? 'crit' : (pct >= 75 ? 'warn' : 'ok');
-      ctxHtml = '<div class="ctx-cell">' +
-        '<div class="mini-top num"><span>' + esc(pct) + '%</span><span class="mini-sub">' + esc(fmtNum(ctx.usedTokens)) + ' / ' + esc(fmtNum(ctx.contextWindow)) + '</span></div>' +
-        '<div class="mini-bar"><div class="' + barCls + '" style="width:' + pct + '%"></div></div>' +
-      '</div>';
+      metrics.push('ctx ' + Math.round(Number(ctx.usedPercent || 0)) + '%');
+    }
+    if (ctx && ctx.tokensPerSecond != null) {
+      metrics.push(ctx.tokensPerSecond.toFixed(1) + ' tok/s');
+    }
+    const durationHtml = s.createdAt
+      ? '<span data-elapsed-since="' + s.createdAt + '">' + esc(fmtSessionDuration(s.createdAt)) + '</span>'
+      : '';
+    if (durationHtml) {
+      metrics.push(durationHtml);
     }
 
-    const maxCount = Number(s.maxCount || 0);
-    const count = Number(s.count || 0);
-    const kaPct = maxCount > 0 ? Math.min(100, Math.round((count / maxCount) * 100)) : 0;
-    const kaBarCls = s.lastError ? 'crit' : (s.capped ? 'warn' : 'ok');
-    const timingHtml = s.nextPingAt
-      ? '<span class="mini-sub num" data-countdown-ts="' + s.nextPingAt + '">' + esc(fmtCountdown(s.nextPingAt)) + '</span>'
-      : '<span class="mini-sub num">' + (s.lastPingAt ? esc(fmtTime(s.lastPingAt)) : '—') + '</span>';
-
-    const modelLabel = s.modelName || s.modelId || '';
-    const effortLabel = s.effortLabel || s.effortId || '';
-    const modelText = modelLabel ? (effortLabel ? modelLabel + ' · ' + effortLabel : modelLabel) : '';
-    const shortId = String(s.sessionId || '').slice(0, 8);
-    const checked = s.keepaliveEnabled ? 'true' : 'false';
-
-    return '<div class="session-row ' + (state.selectedKey === key ? 'selected' : '') + '" data-row-key="' + esc(key) + '">' +
-      '<div class="s-main">' +
-        '<div class="s-title" title="' + esc(s.title || '未命名会话') + '">' + esc(s.title || '未命名会话') + '</div>' +
-        '<div class="s-tags">' +
-          '<span class="tag" title="' + esc(s.workspaceKey) + '">' + esc(basename(s.workspaceKey)) + '</span>' +
-          '<span class="tag tag-agent">' + esc(s.agentId) + '</span>' +
-          (modelText ? '<span class="tag tag-model" title="' + esc(modelText) + '">' + esc(modelText) + '</span>' : '') +
-          '<span class="tag mono">' + esc(shortId) + '</span>' +
-        '</div>' +
-      '</div>' +
-      '<div>' +
-        '<span class="state-pill ' + st.cls + '"' + (st.tip ? ' title="' + esc(st.tip) + '"' : '') + '>' +
-          '<span class="dot"></span>' + esc(st.text) +
-        '</span>' +
-      '</div>' +
-      ctxHtml +
-      '<div class="pulse-cell">' +
-        '<div class="mini-top num"><span>' + esc(maxCount > 0 ? count + ' / ' + maxCount : '—') + '</span>' + timingHtml + '</div>' +
-        '<div class="mini-bar"><div class="' + kaBarCls + '" style="width:' + kaPct + '%"></div></div>' +
-      '</div>' +
-      '<div class="tok-cell num">' +
-        '<div class="tok-total"><span>' + esc(fmtNum(totalTok)) + '</span>' + (hitPct ? '<span class="tok-hit">' + esc(hitPct) + ' 命中</span>' : '') + '</div>' +
-        '<div class="tok-breakdown">' + esc(fmtNum(su.inputTokens)) + ' 入 · ' + esc(fmtNum(su.outputTokens)) + ' 出 · ' + esc(fmtNum(su.cacheReadTokens)) + ' 缓</div>' +
-      '</div>' +
-      '<div class="toggle-cell">' +
-        '<button type="button" role="switch" class="switch" aria-checked="' + checked + '"' +
-          ' aria-label="切换保活开关"' +
-          ' data-ws="' + esc(s.workspaceKey) + '"' +
-          ' data-agent="' + esc(s.agentId) + '"' +
-          ' data-sid="' + esc(s.sessionId) + '"' +
-          ' data-next="' + (s.keepaliveEnabled ? '0' : '1') + '">' +
-          '<span class="switch-knob"></span>' +
-        '</button>' +
-      '</div>' +
+    return '<div class="s-row session-row ' + (state.selectedKey === key ? 'selected' : '') + '" data-row-key="' + esc(key) + '" title="' + esc(tip) + '">' +
+      '<span class="s-glyph">' + renderGlyph(s, st) + '</span>' +
+      '<span class="s-row-title">' + esc(s.title || 'Untitled session') + '</span>' +
+      '<span class="s-row-meta">' + esc(basename(s.workspaceKey)) + ' · ' + esc(s.agentId) + '</span>' +
+      '<span class="s-row-tok num ' + (totalTok === 0 ? 'empty' : '') + '">' + (totalTok > 0 ? esc(fmtCompact(totalTok)) : '—') + '</span>' +
+      '<button type="button" role="switch" class="switch" aria-checked="' + checked + '"' +
+        ' aria-label="Toggle keepalive"' +
+        ' data-ws="' + esc(s.workspaceKey) + '"' +
+        ' data-agent="' + esc(s.agentId) + '"' +
+        ' data-sid="' + esc(s.sessionId) + '"' +
+        ' data-next="' + (s.keepaliveEnabled ? '0' : '1') + '">' +
+        '<span class="switch-knob"></span>' +
+      '</button>' +
+      (metrics.length > 0 ? '<div class="s-row-metrics num">' + metrics.join(' · ') + '</div>' : '') +
     '</div>';
   };
 
   const renderSessions = () => {
     const body = document.getElementById('sessions-body');
+    const searchWrap = document.getElementById('search-wrap');
     const sessions = Array.isArray(state.data && state.data.sessions) ? state.data.sessions : [];
 
-    const q = state.search.trim().toLowerCase();
-    const filtered = sessions.filter((s) => {
-      if (state.filter === 'active' && !s.keepaliveEnabled) return false;
-      if (state.filter === 'paused' && s.keepaliveEnabled && !s.paused && !s.globalPaused) return false;
-      if (state.filter === 'error' && !s.lastError) return false;
-      if (q) {
-        const hay = [s.title, s.workspaceKey, s.agentId, s.sessionId, s.modelName, s.modelId].join(' ').toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+    if (searchWrap) {
+      searchWrap.style.display = sessions.length > 6 ? 'block' : 'none';
+    }
+
+    const q = sessions.length > 6 ? state.search.trim().toLowerCase() : '';
+    const filtered = q
+      ? sessions.filter((s) => {
+          const hay = [s.title, s.workspaceKey, s.agentId, s.sessionId, s.modelName, s.modelId].join(' ').toLowerCase();
+          return hay.includes(q);
+        })
+      : sessions;
 
     const sorted = filtered.slice().sort((a, b) => {
-      if (state.sort === 'state') {
-        return getSessionState(a).rank - getSessionState(b).rank;
-      }
-      if (state.sort === 'nextPing') {
-        const ta = a.nextPingAt || Number.MAX_SAFE_INTEGER;
-        const tb = b.nextPingAt || Number.MAX_SAFE_INTEGER;
-        return ta - tb;
-      }
       const ua = a.todayUsage ? (a.todayUsage.inputTokens + a.todayUsage.outputTokens + a.todayUsage.cacheReadTokens) : 0;
       const ub = b.todayUsage ? (b.todayUsage.inputTokens + b.todayUsage.outputTokens + b.todayUsage.cacheReadTokens) : 0;
       if (ub !== ua) return ub - ua;
@@ -2298,35 +2998,12 @@ export function renderDashboardHtml(): string {
     });
 
     if (sessions.length === 0) {
-      body.innerHTML = '<div class="empty-state"><strong>暂无活跃会话</strong><span>在 VS Code 中打开任意对话后，将自动出现在这里。</span></div>';
+      body.innerHTML = '<div class="empty-line">No active sessions. Start a chat in VS Code.</div>';
       return;
     }
 
     if (sorted.length === 0) {
-      body.innerHTML = '<div class="empty-state"><strong>没有匹配的会话</strong><span>尝试清空搜索词或切换上方筛选条件。</span></div>';
-      return;
-    }
-
-    if (state.view === 'workspace') {
-      const groups = new Map();
-      for (const s of sorted) {
-        const list = groups.get(s.workspaceKey) || [];
-        list.push(s);
-        groups.set(s.workspaceKey, list);
-      }
-      let html = '';
-      for (const [wsKey, list] of groups.entries()) {
-        const wsTok = list.reduce((acc, s) => {
-          const u = s.todayUsage || { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
-          return acc + (u.inputTokens || 0) + (u.outputTokens || 0) + (u.cacheReadTokens || 0);
-        }, 0);
-        const onCount = list.filter((s) => s.keepaliveEnabled).length;
-        html += '<div class="ws-group-head">' +
-          '<div class="ws-group-title"><span>' + esc(basename(wsKey)) + '</span><span class="ws-group-path mono" title="' + esc(wsKey) + '">' + esc(wsKey) + '</span></div>' +
-          '<div class="ws-group-meta num"><span>' + list.length + ' 会话</span><span>' + onCount + ' 开启保活</span><span>今日 ' + esc(fmtNum(wsTok)) + '</span></div>' +
-        '</div>' + list.map(renderSessionRowHtml).join('');
-      }
-      body.innerHTML = html;
+      body.innerHTML = '<div class="empty-line">No matching sessions.</div>';
       return;
     }
 
@@ -2351,25 +3028,17 @@ export function renderDashboardHtml(): string {
       (acc, item) => acc + item.todayUsage.inputTokens + item.todayUsage.outputTokens + item.todayUsage.cacheReadTokens,
       0
     );
-    document.getElementById('archive-count').textContent = String(sorted.length);
-    document.getElementById('archive-total-summary').textContent = '共消耗 ' + fmtNum(sum) + ' tokens';
+    document.getElementById('archive-summary').textContent =
+      sorted.length + ' closed today · ' + fmtCompact(sum) + ' tokens';
 
     document.getElementById('archive-body').innerHTML = sorted.map((item) => {
       const u = item.todayUsage;
       const tot = u.inputTokens + u.outputTokens + u.cacheReadTokens;
       const shortId = String(item.sessionId || '').slice(0, 8);
-      return '<div class="archive-row">' +
-        '<div class="s-main">' +
-          '<div class="s-title" title="' + esc(item.title || item.sessionId) + '">' + esc(item.title || ('会话 ' + shortId)) + '</div>' +
-          '<div class="s-tags">' +
-            '<span class="tag" title="' + esc(item.workspaceKey) + '">' + esc(basename(item.workspaceKey)) + '</span>' +
-            '<span class="tag tag-agent">' + esc(item.agentId) + '</span>' +
-            '<span class="tag mono">' + esc(shortId) + '</span>' +
-          '</div>' +
-        '</div>' +
-        '<div class="card-sub num">' + esc(fmtAgo(item.updatedAt)) + '</div>' +
-        '<div class="tok-breakdown num">' + esc(fmtNum(u.inputTokens)) + ' 入 · ' + esc(fmtNum(u.outputTokens)) + ' 出 · ' + esc(fmtNum(u.cacheReadTokens)) + ' 缓</div>' +
-        '<div class="num" style="text-align:right; font-weight:600;">' + esc(fmtNum(tot)) + '</div>' +
+      return '<div class="archive-item">' +
+        '<span class="archive-item-title" title="' + esc(item.title || item.sessionId) + '">' + esc(item.title || ('Session ' + shortId)) + '</span>' +
+        '<span class="s-row-meta">' + esc(basename(item.workspaceKey)) + ' · ' + esc(item.agentId) + '</span>' +
+        '<span class="num" style="text-align:right;">' + esc(fmtCompact(tot)) + '</span>' +
       '</div>';
     }).join('');
   };
@@ -2405,45 +3074,46 @@ export function renderDashboardHtml(): string {
     const hitRate = promptTot > 0 ? ((su.cacheReadTokens / promptTot) * 100).toFixed(1) + '%' : '—';
     const ctx = s.contextUsage;
 
-    document.getElementById('drawer-title').textContent = s.title || '未命名会话';
+    document.getElementById('drawer-title').textContent = s.title || 'Untitled session';
 
     let html = '';
     if (s.lastError) {
-      html += '<div class="drawer-section"><div class="drawer-section-title">最近错误</div><div class="err-box mono">' + esc(s.lastError) + '</div></div>';
+      html += '<div class="drawer-section"><div class="drawer-section-title">Last error</div><div class="err-box mono">' + esc(s.lastError) + '</div></div>';
     }
 
-    html += '<div class="drawer-section"><div class="drawer-section-title">基本信息</div><div class="kv-list">' +
-      '<div class="kv-row"><span class="kv-k">状态</span><span class="kv-v"><span class="state-pill ' + st.cls + '"><span class="dot"></span>' + esc(st.text) + '</span></span></div>' +
+    html += '<div class="drawer-section"><div class="drawer-section-title">Session info</div><div class="kv-list">' +
+      '<div class="kv-row"><span class="kv-k">Status</span><span class="kv-v"><span class="state-pill ' + st.cls + '"><span class="dot"></span>' + esc(st.text) + '</span></span></div>' +
       '<div class="kv-row"><span class="kv-k">Agent</span><span class="kv-v">' + esc(s.agentId) + '</span></div>' +
-      '<div class="kv-row"><span class="kv-k">模型</span><span class="kv-v">' + esc(s.modelName || s.modelId || '—') + '</span></div>' +
-      '<div class="kv-row"><span class="kv-k">推理强度</span><span class="kv-v">' + esc(s.effortLabel || s.effortId || '—') + '</span></div>' +
-      '<div class="kv-row"><span class="kv-k">Session ID</span><span class="kv-v"><span class="mono" title="' + esc(s.sessionId) + '">' + esc(s.sessionId) + '</span><button class="copy-btn" type="button" data-copy="' + esc(s.sessionId) + '">复制</button></span></div>' +
-      '<div class="kv-row"><span class="kv-k">工作区路径</span><span class="kv-v"><span class="mono" title="' + esc(s.workspaceKey) + '">' + esc(s.workspaceKey) + '</span><button class="copy-btn" type="button" data-copy="' + esc(s.workspaceKey) + '">复制</button></span></div>' +
+      '<div class="kv-row"><span class="kv-k">Model</span><span class="kv-v">' + esc(s.modelName || s.modelId || '—') + '</span></div>' +
+      '<div class="kv-row"><span class="kv-k">Effort</span><span class="kv-v">' + esc(s.effortLabel || s.effortId || '—') + '</span></div>' +
+      '<div class="kv-row"><span class="kv-k">Session ID</span><span class="kv-v"><span class="mono" title="' + esc(s.sessionId) + '">' + esc(s.sessionId) + '</span><button class="copy-btn" type="button" data-copy="' + esc(s.sessionId) + '">Copy</button></span></div>' +
+      '<div class="kv-row"><span class="kv-k">Workspace</span><span class="kv-v"><span class="mono" title="' + esc(s.workspaceKey) + '">' + esc(s.workspaceKey) + '</span><button class="copy-btn" type="button" data-copy="' + esc(s.workspaceKey) + '">Copy</button></span></div>' +
+      '<div class="kv-row"><span class="kv-k">Duration</span><span class="kv-v num">' + (s.createdAt ? '<span data-elapsed-since="' + s.createdAt + '">' + esc(fmtSessionDuration(s.createdAt)) + '</span>' : '—') + '</span></div>' +
     '</div></div>';
 
-    html += '<div class="drawer-section"><div class="drawer-section-title">Keepalive 运行态</div><div class="kv-list">' +
-      '<div class="kv-row"><span class="kv-k">单会话开关</span><span class="kv-v">' + (s.keepaliveEnabled ? '已开启' : '已关闭') + '</span></div>' +
-      '<div class="kv-row"><span class="kv-k">Ping 进度</span><span class="kv-v num">' + esc(s.count) + ' / ' + esc(s.maxCount) + '</span></div>' +
-      '<div class="kv-row"><span class="kv-k">空闲开始</span><span class="kv-v num">' + (s.idleSince ? esc(fmtTime(s.idleSince)) + '（<span data-ago-ts="' + s.idleSince + '">' + esc(fmtAgo(s.idleSince)) + '</span>）' : '—') + '</span></div>' +
-      '<div class="kv-row"><span class="kv-k">上次 Ping</span><span class="kv-v num">' + (s.lastPingAt ? esc(fmtTime(s.lastPingAt)) : '—') + '</span></div>' +
-      '<div class="kv-row"><span class="kv-k">下次 Ping</span><span class="kv-v num">' + (s.nextPingAt ? '<span data-countdown-ts="' + s.nextPingAt + '">' + esc(fmtCountdown(s.nextPingAt)) + '</span>（' + esc(fmtTime(s.nextPingAt)) + '）' : '—') + '</span></div>' +
+    html += '<div class="drawer-section"><div class="drawer-section-title">Keepalive</div><div class="kv-list">' +
+      '<div class="kv-row"><span class="kv-k">Enabled</span><span class="kv-v">' + (s.keepaliveEnabled ? 'On' : 'Off') + '</span></div>' +
+      '<div class="kv-row"><span class="kv-k">Pings</span><span class="kv-v num">' + esc(s.count) + ' / ' + esc(s.maxCount) + '</span></div>' +
+      '<div class="kv-row"><span class="kv-k">Idle since</span><span class="kv-v num">' + (s.idleSince ? esc(fmtTime(s.idleSince)) + ' (<span data-ago-ts="' + s.idleSince + '">' + esc(fmtAgo(s.idleSince)) + '</span>)' : '—') + '</span></div>' +
+      '<div class="kv-row"><span class="kv-k">Last ping</span><span class="kv-v num">' + (s.lastPingAt ? esc(fmtTime(s.lastPingAt)) : '—') + '</span></div>' +
+      '<div class="kv-row"><span class="kv-k">Next ping</span><span class="kv-v num">' + (s.nextPingAt ? '<span data-countdown-ts="' + s.nextPingAt + '">' + esc(fmtCountdown(s.nextPingAt)) + '</span> (' + esc(fmtTime(s.nextPingAt)) + ')' : '—') + '</span></div>' +
     '</div></div>';
 
     if (ctx) {
-      html += '<div class="drawer-section"><div class="drawer-section-title">上下文窗口</div><div class="kv-list">' +
-        '<div class="kv-row"><span class="kv-k">已用 / 上限</span><span class="kv-v num">' + esc(fmtExact(ctx.usedTokens)) + ' / ' + esc(fmtExact(ctx.contextWindow)) + '（' + esc(ctx.usedPercent) + '%）</span></div>' +
-        '<div class="kv-row"><span class="kv-k">平均缓存命中</span><span class="kv-v num">' + (ctx.avgCacheHitPercent != null ? esc(ctx.avgCacheHitPercent) + '%' : '—') + '</span></div>' +
-        '<div class="kv-row"><span class="kv-k">上轮缓存命中</span><span class="kv-v num">' + (ctx.lastCacheHitPercent != null ? esc(ctx.lastCacheHitPercent) + '%' : '—') + '</span></div>' +
-        '<div class="kv-row"><span class="kv-k">生成速率</span><span class="kv-v num">' + (ctx.tokensPerSecond != null ? esc(ctx.tokensPerSecond.toFixed(1)) + ' tok/s' : '—') + '</span></div>' +
+      html += '<div class="drawer-section"><div class="drawer-section-title">Context window</div><div class="kv-list">' +
+        '<div class="kv-row"><span class="kv-k">Used / limit</span><span class="kv-v num">' + esc(fmtExact(ctx.usedTokens)) + ' / ' + esc(fmtExact(ctx.contextWindow)) + ' (' + esc(ctx.usedPercent) + '%)</span></div>' +
+        '<div class="kv-row"><span class="kv-k">Avg cached</span><span class="kv-v num">' + (ctx.avgCacheHitPercent != null ? esc(ctx.avgCacheHitPercent) + '%' : '—') + '</span></div>' +
+        '<div class="kv-row"><span class="kv-k">Last cached</span><span class="kv-v num">' + (ctx.lastCacheHitPercent != null ? esc(ctx.lastCacheHitPercent) + '%' : '—') + '</span></div>' +
+        '<div class="kv-row"><span class="kv-k">Speed</span><span class="kv-v num">' + (ctx.tokensPerSecond != null ? esc(ctx.tokensPerSecond.toFixed(1)) + ' tok/s' : '—') + '</span></div>' +
       '</div></div>';
     }
 
-    html += '<div class="drawer-section"><div class="drawer-section-title">今日 Token 消耗</div><div class="kv-list">' +
-      '<div class="kv-row"><span class="kv-k">总计</span><span class="kv-v num">' + esc(fmtExact(tot)) + '</span></div>' +
-      '<div class="kv-row"><span class="kv-k">缓存命中率</span><span class="kv-v num">' + esc(hitRate) + '</span></div>' +
-      '<div class="kv-row"><span class="kv-k">缓存读取</span><span class="kv-v num">' + esc(fmtExact(su.cacheReadTokens)) + '</span></div>' +
-      '<div class="kv-row"><span class="kv-k">新鲜输入</span><span class="kv-v num">' + esc(fmtExact(su.inputTokens)) + '</span></div>' +
-      '<div class="kv-row"><span class="kv-k">模型输出</span><span class="kv-v num">' + esc(fmtExact(su.outputTokens)) + '</span></div>' +
+    html += '<div class="drawer-section"><div class="drawer-section-title">Today tokens</div><div class="kv-list">' +
+      '<div class="kv-row"><span class="kv-k">Total</span><span class="kv-v num">' + esc(fmtExact(tot)) + '</span></div>' +
+      '<div class="kv-row"><span class="kv-k">Cache hit</span><span class="kv-v num">' + esc(hitRate) + '</span></div>' +
+      '<div class="kv-row"><span class="kv-k">cached</span><span class="kv-v num">' + esc(fmtExact(su.cacheReadTokens)) + '</span></div>' +
+      '<div class="kv-row"><span class="kv-k">in</span><span class="kv-v num">' + esc(fmtExact(su.inputTokens)) + '</span></div>' +
+      '<div class="kv-row"><span class="kv-k">out</span><span class="kv-v num">' + esc(fmtExact(su.outputTokens)) + '</span></div>' +
     '</div></div>';
 
     document.getElementById('drawer-body').innerHTML = html;
@@ -2470,9 +3140,9 @@ export function renderDashboardHtml(): string {
     if (!btn) return;
     try {
       await navigator.clipboard.writeText(btn.dataset.copy || '');
-      toast('已复制到剪贴板');
+      toast('Copied');
     } catch {
-      toast('复制失败，请手动选中复制', true);
+      toast('Copy failed', true);
     }
   });
 
@@ -2481,47 +3151,44 @@ export function renderDashboardHtml(): string {
     const data = state.data;
     if (!data) return;
     const d = data.daemon || {};
-    document.getElementById('meta-uptime').textContent = '运行 ' + fmtDuration(d.uptimeMs);
+    document.getElementById('meta-uptime').textContent = 'Up ' + fmtDuration(d.uptimeMs);
     document.getElementById('meta-proc').textContent = 'PID ' + (d.pid || '—');
     document.getElementById('meta-port').textContent = ':' + (d.port || '—');
-    document.getElementById('meta-clients').textContent = (d.activeClients || 0) + ' 客户端';
-    document.getElementById('meta-workspaces').textContent = (d.workspaceCount || 0) + ' 工作区';
+    document.getElementById('meta-clients').textContent = (d.activeClients || 0) + ' clients';
+    document.getElementById('meta-workspaces').textContent = (d.workspaceCount || 0) + ' workspaces';
 
     const paused = Boolean(d.globalKeepalivePaused);
     const pauseBtn = document.getElementById('btn-global-pause');
-    pauseBtn.classList.toggle('btn-warn', paused);
-    pauseBtn.classList.toggle('btn-ok', !paused);
-    document.getElementById('btn-global-pause-text').textContent = paused ? '全局已暂停' : '保活运行中';
+    pauseBtn.classList.toggle('paused', paused);
+    document.getElementById('btn-global-pause-text').textContent = paused ? 'Keepalive: Paused' : 'Keepalive: On';
     document.getElementById('paused-banner').classList.toggle('show', paused);
 
     syncConfigInputs(data.keepaliveConfig);
     renderUsage();
     renderQuotas(data.quotas);
+    updateTabTitle();
 
     const sessions = Array.isArray(data.sessions) ? data.sessions : [];
-    const enabledCount = sessions.filter((s) => s.keepaliveEnabled).length;
-    const cappedCount = sessions.filter((s) => s.capped).length;
-    const errCount = sessions.filter((s) => Boolean(s.lastError)).length;
     document.getElementById('stat-sessions').textContent = String(sessions.length);
-    document.getElementById('ka-total').textContent = String(sessions.length);
-    document.getElementById('ka-enabled').textContent = String(enabledCount);
-    document.getElementById('ka-capped').textContent = String(cappedCount);
-    document.getElementById('ka-errors').textContent = String(errCount);
-    document.getElementById('ka-err-box').classList.toggle('has-err', errCount > 0);
 
     renderSessions();
     renderArchived();
     if (state.selectedKey) renderDrawer();
 
-    document.getElementById('last-updated').textContent = '上次同步 ' + fmtTime(state.fetchedAt);
+    document.getElementById('last-updated').textContent = 'Updated ' + fmtTime(state.fetchedAt);
+    const topUpdated = document.getElementById('topbar-updated');
+    if (topUpdated) {
+      topUpdated.textContent = 'Updated ' + fmtAgo(state.fetchedAt);
+      topUpdated.classList.remove('stale');
+    }
+    const badge = document.getElementById('daemon-badge');
+    if (badge) badge.classList.remove('stale');
   };
 
   // ── Data Fetch & Mutations ─────────────────────────────
-  const refreshBtn = document.getElementById('btn-refresh');
-  const load = async (manual = false) => {
+  const load = async () => {
     if (state.inFlight) return;
     state.inFlight = true;
-    if (manual) refreshBtn.classList.add('spinning');
     try {
       const res = await fetch('/api/dashboard', { cache: 'no-store' });
       if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -2530,10 +3197,9 @@ export function renderDashboardHtml(): string {
       showError('');
       renderAll();
     } catch (err) {
-      showError('无法获取守护进程状态：' + (err && err.message ? err.message : String(err)));
+      showError('Can\u2019t reach daemon. Retrying\u2026 (' + (err && err.message ? err.message : String(err)) + ')');
     } finally {
       state.inFlight = false;
-      refreshBtn.classList.remove('spinning');
     }
   };
 
@@ -2547,10 +3213,10 @@ export function renderDashboardHtml(): string {
         body: JSON.stringify({ paused: nextPaused }),
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      toast(nextPaused ? '已暂停全局 Keepalive' : '已恢复全局 Keepalive');
+      toast(nextPaused ? 'Keepalive paused' : 'Keepalive resumed');
       await load(false);
     } catch (err) {
-      toast('切换全局保活失败：' + (err && err.message ? err.message : String(err)), true);
+      toast('Failed to toggle keepalive: ' + (err && err.message ? err.message : String(err)), true);
     } finally {
       btn.disabled = false;
     }
@@ -2572,15 +3238,37 @@ export function renderDashboardHtml(): string {
         body: JSON.stringify({ enabled }),
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      toast(enabled ? '已开启全部活跃会话保活' : '已关闭全部活跃会话保活');
+      toast(enabled ? 'Turned all on' : 'Turned all off');
       await load(false);
     } catch (err) {
-      toast('批量操作失败：' + (err && err.message ? err.message : String(err)), true);
+      toast('Bulk update failed: ' + (err && err.message ? err.message : String(err)), true);
     }
   };
 
-  document.getElementById('btn-bulk-on').addEventListener('click', () => { void bulkToggle(true); });
-  document.getElementById('btn-bulk-off').addEventListener('click', () => { void bulkToggle(false); });
+  const menuBtn = document.getElementById('btn-sessions-menu');
+  const menuEl = document.getElementById('sessions-menu');
+  const setMenuOpen = (open, returnFocus = false) => {
+    menuEl.classList.toggle('open', open);
+    menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (!open && returnFocus) menuBtn.focus();
+  };
+  menuBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    setMenuOpen(!menuEl.classList.contains('open'));
+  });
+  document.addEventListener('click', (ev) => {
+    if (menuEl.classList.contains('open') && !menuEl.contains(ev.target) && ev.target !== menuBtn) {
+      setMenuOpen(false);
+    }
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && menuEl.classList.contains('open')) {
+      setMenuOpen(false, true);
+    }
+  });
+
+  document.getElementById('btn-bulk-on').addEventListener('click', () => { setMenuOpen(false, true); void bulkToggle(true); });
+  document.getElementById('btn-bulk-off').addEventListener('click', () => { setMenuOpen(false, true); void bulkToggle(false); });
 
   document.getElementById('btn-refresh-quota').addEventListener('click', async () => {
     const btn = document.getElementById('btn-refresh-quota');
@@ -2594,59 +3282,20 @@ export function renderDashboardHtml(): string {
         state.data.quotas = body.quotas;
         renderQuotas(body.quotas);
       }
-      toast('额度数据已更新');
+      toast('Quota updated');
     } catch (err) {
-      toast('拉取额度失败：' + (err && err.message ? err.message : String(err)), true);
+      toast('Failed to refresh quota: ' + (err && err.message ? err.message : String(err)), true);
     } finally {
       btn.disabled = false;
       btn.classList.remove('spinning');
     }
   });
 
-  refreshBtn.addEventListener('click', () => { void load(true); });
-
-  // Segmented tabs & filters
-  document.querySelectorAll('[data-range]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.range = btn.dataset.range || 'today';
-      document.querySelectorAll('[data-range]').forEach((el) => {
-        const active = el === btn;
-        el.classList.toggle('active', active);
-        el.setAttribute('aria-selected', active ? 'true' : 'false');
-      });
-      renderUsage();
-    });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void load();
   });
 
-  document.querySelectorAll('[data-view]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.view = btn.dataset.view || 'list';
-      document.querySelectorAll('[data-view]').forEach((el) => {
-        const active = el === btn;
-        el.classList.toggle('active', active);
-        el.setAttribute('aria-selected', active ? 'true' : 'false');
-      });
-      renderSessions();
-    });
-  });
-
-  document.querySelectorAll('[data-filter]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.filter = btn.dataset.filter || 'all';
-      document.querySelectorAll('[data-filter]').forEach((el) => {
-        const active = el === btn;
-        el.classList.toggle('active', active);
-        el.setAttribute('aria-selected', active ? 'true' : 'false');
-      });
-      renderSessions();
-    });
-  });
-
-  document.getElementById('sort-select').addEventListener('change', (ev) => {
-    state.sort = ev.target.value || 'usage';
-    renderSessions();
-  });
-
+  // Search input
   document.getElementById('search-input').addEventListener('input', (ev) => {
     state.search = ev.target.value || '';
     renderSessions();
@@ -2672,12 +3321,12 @@ export function renderDashboardHtml(): string {
           }),
         });
         if (!res.ok) throw new Error('HTTP ' + res.status);
-        toast(nextEnabled ? '已开启该会话保活' : '已暂停该会话保活');
+        toast(nextEnabled ? 'Keepalive enabled' : 'Keepalive paused');
         await load(false);
       } catch (err) {
         sw.setAttribute('aria-checked', nextEnabled ? 'false' : 'true');
         sw.disabled = false;
-        toast('更新保活开关失败：' + (err && err.message ? err.message : String(err)), true);
+        toast('Failed to update keepalive: ' + (err && err.message ? err.message : String(err)), true);
       }
       return;
     }
@@ -2693,8 +3342,23 @@ export function renderDashboardHtml(): string {
     if (!state.data || !state.fetchedAt) return;
     const elapsed = Date.now() - state.fetchedAt;
     const baseUptime = Number((state.data.daemon && state.data.daemon.uptimeMs) || 0);
-    document.getElementById('meta-uptime').textContent = '运行 ' + fmtDuration(baseUptime + elapsed);
+    document.getElementById('meta-uptime').textContent = 'Up ' + fmtDuration(baseUptime + elapsed);
 
+    const updatedEl = document.getElementById('topbar-updated');
+    if (updatedEl) {
+      const stale = elapsed > 15000;
+      updatedEl.textContent = 'Updated ' + fmtAgo(state.fetchedAt);
+      updatedEl.classList.toggle('stale', stale);
+      const badge = document.getElementById('daemon-badge');
+      if (badge && !badge.classList.contains('offline')) {
+        badge.classList.toggle('stale', stale);
+      }
+    }
+
+    document.querySelectorAll('[data-elapsed-since]').forEach((el) => {
+      const ts = Number(el.dataset.elapsedSince || 0);
+      if (ts > 0) el.textContent = fmtSessionDuration(ts);
+    });
     document.querySelectorAll('[data-countdown-ts]').forEach((el) => {
       const ts = Number(el.dataset.countdownTs || 0);
       if (ts > 0) el.textContent = fmtCountdown(ts);
@@ -2706,7 +3370,7 @@ export function renderDashboardHtml(): string {
     document.querySelectorAll('[data-ago-ts]').forEach((el) => {
       const ts = Number(el.dataset.agoTs || 0);
       if (ts > 0) {
-        el.textContent = el.id === 'quota-checked' ? fmtAgo(ts) + '更新' : fmtAgo(ts);
+        el.textContent = el.id === 'quota-checked' ? 'Checked ' + fmtAgo(ts) : fmtAgo(ts);
       }
     });
   }, 1000);

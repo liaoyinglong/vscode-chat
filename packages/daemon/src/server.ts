@@ -582,6 +582,7 @@ export class DaemonServer {
           paused: s.paused,
           globalPaused: wsPaused,
           keepaliveEnabled: !ws.keepalive.isSessionPaused(s.agentId, s.sessionId),
+          createdAt: ws.getSessionCreatedAt(s.agentId, s.sessionId),
           idleSince: s.idleSince,
           lastPingAt: s.lastPingAt,
           nextPingAt: s.nextPingAt,

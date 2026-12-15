@@ -160,7 +160,7 @@ describe('DaemonServer HTTP & WS', () => {
       const htmlRes = await fetch(`${base}/dashboard`);
       expect(htmlRes.status).toBe(200);
       expect(htmlRes.headers.get('content-type')).toContain('text/html');
-      expect(await htmlRes.text()).toContain('Dune 控制台');
+      expect(await htmlRes.text()).toContain('<title>Dune</title>');
 
       const apiRes = await fetch(`${base}/api/dashboard`);
       expect(apiRes.status).toBe(200);

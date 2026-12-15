@@ -414,6 +414,21 @@ export class WorkspaceRuntime {
     return found?.title?.trim() || null;
   }
 
+  public getSessionCreatedAt(agentId: AgentId, sessionId: string): number | null {
+    const live = this.runtimes[agentId].store
+      .getSessionSummaries()
+      .find((item) => item.id === sessionId);
+    if (live && Number.isFinite(live.createdAt) && live.createdAt > 0) {
+      return live.createdAt;
+    }
+    const persisted = this.persistedState.sessionSummaries[agentId]?.find(
+      (item) => item.id === sessionId
+    );
+    return persisted && Number.isFinite(persisted.createdAt) && persisted.createdAt > 0
+      ? persisted.createdAt
+      : null;
+  }
+
   public async getSlashCommands(agentId: AgentId): Promise<SlashCommandItem[]> {
     const rt = this.runtimes[agentId];
     const now = Date.now();
