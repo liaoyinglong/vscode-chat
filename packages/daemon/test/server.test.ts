@@ -407,4 +407,83 @@ describe('DaemonServer HTTP & WS', () => {
       await server.close();
     }
   });
+
+  it('omits empty loaded New Thread sessions from /api/dashboard active sessions', async () => {
+    const homeDir = makeTempDir();
+    const workspaceDir = makeTempDir();
+    const server = new DaemonServer({
+      host: '127.0.0.1',
+      port: 0,
+      token: 'ws-empty-test',
+      homeDir,
+    });
+    const info = await server.start();
+    const base = `http://${info.host}:${info.port}`;
+
+    try {
+      const ws = new WebSocket(`ws://${info.host}:${info.port}/ws?token=${info.token}`);
+      await new Promise<void>((resolve, reject) => {
+        ws.once('open', () => resolve());
+        ws.once('error', reject);
+      });
+
+      const initAck = new Promise<{ ok: boolean }>((resolve) => {
+        ws.on('message', (raw) => {
+          const msg = JSON.parse(raw.toString()) as { type: string; id?: string; ok: boolean };
+          if (msg.type === 'res' && msg.id === 'init-empty') {
+            resolve(msg);
+          }
+        });
+      });
+
+      ws.send(
+        JSON.stringify({
+          type: 'req',
+          id: 'init-empty',
+          method: 'git/branch',
+          params: { cwd: workspaceDir },
+        })
+      );
+      expect((await initAck).ok).toBe(true);
+
+      const wm = (server as unknown as {
+        workspaceManager: {
+          list: () => Array<{
+            getRuntime: (agentId: 'agy') => {
+              store: {
+                ensureSession: (id: string) => void;
+              };
+            };
+          }>;
+        };
+      }).workspaceManager;
+      const runtime = wm.list()[0]!.getRuntime('agy');
+      runtime.store.ensureSession('empty-new-thread');
+
+      ws.send(
+        JSON.stringify({
+          type: 'subscribe',
+          clientPanelId: 'panel-empty',
+          cwd: workspaceDir,
+          agentId: 'agy',
+          sessionId: 'empty-new-thread',
+          unreadCount: 0,
+        })
+      );
+
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      const apiRes = await fetch(`${base}/api/dashboard`);
+      expect(apiRes.status).toBe(200);
+      const payload = (await apiRes.json()) as {
+        sessions: Array<{ sessionId: string }>;
+      };
+      expect(payload.sessions).toHaveLength(0);
+
+      ws.close();
+      await new Promise<void>((resolve) => ws.once('close', () => resolve()));
+    } finally {
+      await server.close();
+    }
+  });
 });

@@ -454,7 +454,6 @@ export class DaemonServer {
 
       for (const s of merged) {
         const compositeKey = `${ws.workspaceKey}:${s.agentId}:${s.sessionId}`;
-        activeSessionKeys.add(compositeKey);
         const usage = todayUsageMap.get(compositeKey) ?? {
           inputTokens: 0,
           outputTokens: 0,
@@ -468,6 +467,28 @@ export class DaemonServer {
         const cfg = ws.getSessionConfig(s.agentId, s.sessionId);
         const ctx = ws.getSessionUsage(s.agentId, s.sessionId);
         const reply = ws.getSessionReplyState(s.agentId, s.sessionId);
+        const hasTodayUsage =
+          usage.inputTokens + usage.outputTokens + usage.cacheReadTokens > 0;
+        const hasPeriodUsage =
+          pUsage.inputTokens + pUsage.outputTokens + pUsage.cacheReadTokens > 0;
+        const rt = ws.getRuntime(s.agentId);
+        const liveSession = rt.store.getSessions().find((item) => item.id === s.sessionId);
+        const isEmptyLoadedThread =
+          Boolean(liveSession) &&
+          rt.store.isLoaded(s.sessionId) &&
+          liveSession!.turns.length === 0;
+        if (
+          !s.hasActivity &&
+          !s.lastError &&
+          s.unreadCount === 0 &&
+          reply.state === 'idle' &&
+          !hasTodayUsage &&
+          !hasPeriodUsage &&
+          isEmptyLoadedThread
+        ) {
+          continue;
+        }
+        activeSessionKeys.add(compositeKey);
         const contextUsage = ctx
           ? {
               usedTokens: ctx.usedTokens,
