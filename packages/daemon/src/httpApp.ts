@@ -6,6 +6,8 @@ import { zValidator } from '@hono/zod-validator';
 import type {
   DaemonConfigPayload,
   DaemonHealthResponse,
+  PairingTokenRecord,
+  PairingTokenSummary,
 } from '@vscode-chat/shared/daemonProtocol';
 import type { AgentId } from '@vscode-chat/shared/protocol';
 import { Hono } from 'hono';
@@ -43,8 +45,25 @@ export interface HonoBindings {
   incoming?: http.IncomingMessage;
 }
 
+export interface LanInfoPayload {
+  lanEnabled: boolean;
+  bindHost: string;
+  port: number;
+  addresses: string[];
+  urls: string[];
+}
+
+export interface KnownWorkspacePayload {
+  cwd: string;
+  workspaceKey: string;
+  name: string;
+  isActive: boolean;
+  sessionCount: number;
+}
+
 export interface DaemonHttpDeps {
   isLoopbackAddress: (remoteAddress?: string) => boolean;
+  isLanEnabled: () => boolean;
   isValidToken: (token: string | null) => boolean;
   getHealth: () => DaemonHealthResponse;
   getDashboardPayload: (range: DashboardUsageRange) => unknown;
@@ -59,6 +78,13 @@ export interface DaemonHttpDeps {
   setAllSessionsKeepaliveEnabled: (enabled: boolean) => number;
   getConfig: () => DaemonConfig;
   updateConfig: (patch: Partial<DaemonConfigPayload>) => DaemonConfig;
+  getLanInfo: () => LanInfoPayload;
+  listPairingTokens: () => PairingTokenSummary[];
+  createPairingToken: (label?: string) => PairingTokenRecord;
+  revokePairingToken: (id: string) => boolean;
+  listKnownWorkspaces: () => KnownWorkspacePayload[];
+  addKnownWorkspace: (cwd: string) => { cwd: string; workspaceKey: string; name: string };
+  removeKnownWorkspace: (cwd: string) => boolean;
   refreshQuotas: () => Promise<unknown>;
   requestShutdown: () => void;
 }
@@ -89,6 +115,21 @@ const dashboardConfigPatchSchema = z.object({
   keepaliveIntervalSeconds: z.number().finite().optional(),
   keepaliveMaxDurationMinutes: z.number().finite().optional(),
 });
+const lanToggleBodySchema = z.object({
+  enabled: z.boolean(),
+});
+const pairingTokenCreateBodySchema = z.object({
+  label: z.string().trim().max(40).optional(),
+});
+const pairAuthBodySchema = z.object({
+  token: z.string().trim().min(1),
+});
+const workspacePathBodySchema = z.object({
+  cwd: z.string().trim().min(1),
+});
+
+const TOKEN_COOKIE_NAME = 'dune_token';
+const TOKEN_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 
 function extractBearer(authHeader: string | undefined): string | null {
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -97,12 +138,53 @@ function extractBearer(authHeader: string | undefined): string | null {
   return authHeader.slice('Bearer '.length).trim();
 }
 
+function extractCookieToken(cookieHeader: string | undefined): string | null {
+  if (!cookieHeader) {
+    return null;
+  }
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) {
+      continue;
+    }
+    const name = part.slice(0, idx).trim();
+    if (name === TOKEN_COOKIE_NAME) {
+      const raw = part.slice(idx + 1).trim();
+      try {
+        return decodeURIComponent(raw) || null;
+      } catch {
+        return raw || null;
+      }
+    }
+  }
+  return null;
+}
+
+function buildTokenCookieHeader(token: string, maxAgeSeconds = TOKEN_COOKIE_MAX_AGE_SECONDS): string {
+  return `${TOKEN_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}`;
+}
+
 export function createDaemonHttpApp(deps: DaemonHttpDeps) {
   const isLoopback = (incoming: http.IncomingMessage | undefined) =>
     deps.isLoopbackAddress(incoming?.socket?.remoteAddress);
 
-  const isAuthorizedDashboard = (incoming: http.IncomingMessage | undefined, auth: string | undefined) =>
-    isLoopback(incoming) || deps.isValidToken(extractBearer(auth));
+  const isAuthorizedDashboard = (
+    incoming: http.IncomingMessage | undefined,
+    auth: string | undefined,
+    cookieHeader?: string
+  ) => {
+    if (isLoopback(incoming)) {
+      return true;
+    }
+    if (!deps.isLanEnabled()) {
+      return false;
+    }
+    const candidate = extractBearer(auth) ?? extractCookieToken(cookieHeader);
+    return deps.isValidToken(candidate);
+  };
+
+  const canServeDashboardPage = (incoming: http.IncomingMessage | undefined) =>
+    isLoopback(incoming) || deps.isLanEnabled();
 
   const serveDashboardFile = (relPath: string) => {
     const dashboardDir = resolveDashboardDir();
@@ -134,23 +216,227 @@ export function createDaemonHttpApp(deps: DaemonHttpDeps) {
     .notFound((c) => c.json({ error: 'Not Found' }, 404))
     .get('/health', (c) => c.json(deps.getHealth(), 200))
     .get('/dashboard', (c) => {
-      if (!isLoopback(c.env.incoming)) {
+      if (!canServeDashboardPage(c.env.incoming)) {
         return c.json({ error: 'Dashboard is only accessible from localhost' }, 403);
+      }
+      const queryToken = c.req.query('token');
+      if (queryToken && deps.isValidToken(queryToken)) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: '/dashboard',
+            'Set-Cookie': buildTokenCookieHeader(queryToken),
+            'Cache-Control': 'no-store',
+          },
+        });
       }
       return serveDashboardFile('index.html') ?? c.json({ error: 'Dashboard asset not found' }, 404);
     })
     .get('/dashboard/*', (c) => {
-      if (!isLoopback(c.env.incoming)) {
+      if (!canServeDashboardPage(c.env.incoming)) {
         return c.json({ error: 'Dashboard is only accessible from localhost' }, 403);
       }
       const rawPath = c.req.path.slice('/dashboard/'.length);
+      const queryToken = c.req.query('token');
+      if (queryToken && deps.isValidToken(queryToken)) {
+        const cleanLocation = rawPath ? `/dashboard/${rawPath}` : '/dashboard';
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: cleanLocation,
+            'Set-Cookie': buildTokenCookieHeader(queryToken),
+            'Cache-Control': 'no-store',
+          },
+        });
+      }
       const rel = rawPath || 'index.html';
-      return serveDashboardFile(rel) ?? c.json({ error: 'Dashboard asset not found' }, 404);
+      const asset = serveDashboardFile(rel);
+      if (asset) {
+        return asset;
+      }
+      // SPA fallback for client-side routes without a file extension
+      if (!path.extname(rel)) {
+        return serveDashboardFile('index.html') ?? c.json({ error: 'Dashboard asset not found' }, 404);
+      }
+      return c.json({ error: 'Dashboard asset not found' }, 404);
     })
+    .get('/api/auth/me', (c) => {
+      const loopback = isLoopback(c.env.incoming);
+      const lanEnabled = deps.isLanEnabled();
+      const authorized = isAuthorizedDashboard(
+        c.env.incoming,
+        c.req.header('authorization'),
+        c.req.header('cookie')
+      );
+      return c.json({ authorized, isLoopback: loopback, lanEnabled }, 200);
+    })
+    .post('/api/auth/pair', zValidator('json', pairAuthBodySchema), (c) => {
+      if (!canServeDashboardPage(c.env.incoming)) {
+        return c.json({ error: 'LAN access is disabled' }, 403);
+      }
+      const { token } = c.req.valid('json');
+      if (!deps.isValidToken(token)) {
+        return c.json({ error: 'Invalid or revoked pairing token' }, 401);
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Set-Cookie': buildTokenCookieHeader(token),
+          'Cache-Control': 'no-store',
+        },
+      });
+    })
+    .post('/api/auth/logout', () => {
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Set-Cookie': buildTokenCookieHeader('', 0),
+          'Cache-Control': 'no-store',
+        },
+      });
+    })
+    .get('/api/pairing', (c) => {
+      if (!isLoopback(c.env.incoming)) {
+        return c.json({ error: 'Pairing administration is only accessible from localhost' }, 403);
+      }
+      return c.json(
+        {
+          lan: deps.getLanInfo(),
+          tokens: deps.listPairingTokens(),
+        },
+        200
+      );
+    })
+    .post(
+      '/api/pairing/lan',
+      (c, next) => {
+        if (!isLoopback(c.env.incoming)) {
+          return c.json({ error: 'Pairing administration is only accessible from localhost' }, 403);
+        }
+        return next();
+      },
+      zValidator('json', lanToggleBodySchema),
+      (c) => {
+        const { enabled } = c.req.valid('json');
+        deps.updateConfig({ lanEnabled: enabled });
+        return c.json({ ok: true, lan: deps.getLanInfo() }, 200);
+      }
+    )
+    .post(
+      '/api/pairing/tokens',
+      (c, next) => {
+        if (!isLoopback(c.env.incoming)) {
+          return c.json({ error: 'Pairing administration is only accessible from localhost' }, 403);
+        }
+        return next();
+      },
+      zValidator('json', pairingTokenCreateBodySchema),
+      (c) => {
+        const { label } = c.req.valid('json');
+        const created = deps.createPairingToken(label);
+        const lan = deps.getLanInfo();
+        const pairingUrls = lan.urls.map(
+          (url) => `${url}?token=${encodeURIComponent(created.token)}`
+        );
+        return c.json(
+          {
+            ok: true,
+            token: created,
+            summary: {
+              id: created.id,
+              label: created.label,
+              createdAt: created.createdAt,
+              lastUsedAt: created.lastUsedAt,
+              tokenPrefix: created.token.slice(0, 6),
+            },
+            pairingUrls,
+            localhostUrl: `http://127.0.0.1:${lan.port}/dashboard?token=${encodeURIComponent(created.token)}`,
+          },
+          200
+        );
+      }
+    )
+    .delete('/api/pairing/tokens/:id', (c) => {
+      if (!isLoopback(c.env.incoming)) {
+        return c.json({ error: 'Pairing administration is only accessible from localhost' }, 403);
+      }
+      const id = c.req.param('id');
+      const removed = deps.revokePairingToken(id);
+      if (!removed) {
+        return c.json({ error: 'Token not found' }, 404);
+      }
+      return c.json({ ok: true, id }, 200);
+    })
+    .get('/api/workspaces', (c) => {
+      if (
+        !isAuthorizedDashboard(
+          c.env.incoming,
+          c.req.header('authorization'),
+          c.req.header('cookie')
+        )
+      ) {
+        return c.json({ error: 'Unauthorized' }, 401);
+      }
+      return c.json({ workspaces: deps.listKnownWorkspaces() }, 200);
+    })
+    .post(
+      '/api/workspaces',
+      async (c, next) => {
+        if (
+          !isAuthorizedDashboard(
+            c.env.incoming,
+            c.req.header('authorization'),
+            c.req.header('cookie')
+          )
+        ) {
+          return c.json({ error: 'Unauthorized' }, 401);
+        }
+        await next();
+      },
+      zValidator('json', workspacePathBodySchema),
+      (c) => {
+        const { cwd } = c.req.valid('json');
+        try {
+          const workspace = deps.addKnownWorkspace(cwd);
+          return c.json({ ok: true, workspace }, 200);
+        } catch (err) {
+          return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+        }
+      }
+    )
+    .delete(
+      '/api/workspaces',
+      async (c, next) => {
+        if (
+          !isAuthorizedDashboard(
+            c.env.incoming,
+            c.req.header('authorization'),
+            c.req.header('cookie')
+          )
+        ) {
+          return c.json({ error: 'Unauthorized' }, 401);
+        }
+        await next();
+      },
+      zValidator('json', workspacePathBodySchema),
+      (c) => {
+        const { cwd } = c.req.valid('json');
+        const removed = deps.removeKnownWorkspace(cwd);
+        return c.json({ ok: true, removed }, 200);
+      }
+    )
     .get(
       '/api/dashboard',
       async (c, next) => {
-        if (!isAuthorizedDashboard(c.env.incoming, c.req.header('authorization'))) {
+        if (
+          !isAuthorizedDashboard(
+            c.env.incoming,
+            c.req.header('authorization'),
+            c.req.header('cookie')
+          )
+        ) {
           return c.json({ error: 'Unauthorized' }, 401);
         }
         await next();
@@ -164,7 +450,13 @@ export function createDaemonHttpApp(deps: DaemonHttpDeps) {
     .post(
       '/api/dashboard/focus',
       async (c, next) => {
-        if (!isAuthorizedDashboard(c.env.incoming, c.req.header('authorization'))) {
+        if (
+          !isAuthorizedDashboard(
+            c.env.incoming,
+            c.req.header('authorization'),
+            c.req.header('cookie')
+          )
+        ) {
           return c.json({ error: 'Unauthorized' }, 401);
         }
         await next();
@@ -179,7 +471,13 @@ export function createDaemonHttpApp(deps: DaemonHttpDeps) {
     .post(
       '/api/keepalive/session',
       async (c, next) => {
-        if (!isAuthorizedDashboard(c.env.incoming, c.req.header('authorization'))) {
+        if (
+          !isAuthorizedDashboard(
+            c.env.incoming,
+            c.req.header('authorization'),
+            c.req.header('cookie')
+          )
+        ) {
           return c.json({ error: 'Unauthorized' }, 401);
         }
         await next();
@@ -194,7 +492,13 @@ export function createDaemonHttpApp(deps: DaemonHttpDeps) {
     .post(
       '/api/keepalive/pause',
       async (c, next) => {
-        if (!isAuthorizedDashboard(c.env.incoming, c.req.header('authorization'))) {
+        if (
+          !isAuthorizedDashboard(
+            c.env.incoming,
+            c.req.header('authorization'),
+            c.req.header('cookie')
+          )
+        ) {
           return c.json({ error: 'Unauthorized' }, 401);
         }
         await next();
@@ -209,7 +513,13 @@ export function createDaemonHttpApp(deps: DaemonHttpDeps) {
     .post(
       '/api/keepalive/bulk',
       async (c, next) => {
-        if (!isAuthorizedDashboard(c.env.incoming, c.req.header('authorization'))) {
+        if (
+          !isAuthorizedDashboard(
+            c.env.incoming,
+            c.req.header('authorization'),
+            c.req.header('cookie')
+          )
+        ) {
           return c.json({ error: 'Unauthorized' }, 401);
         }
         await next();
@@ -224,7 +534,13 @@ export function createDaemonHttpApp(deps: DaemonHttpDeps) {
     .patch(
       '/api/dashboard/config',
       async (c, next) => {
-        if (!isAuthorizedDashboard(c.env.incoming, c.req.header('authorization'))) {
+        if (
+          !isAuthorizedDashboard(
+            c.env.incoming,
+            c.req.header('authorization'),
+            c.req.header('cookie')
+          )
+        ) {
           return c.json({ error: 'Unauthorized' }, 401);
         }
         await next();
@@ -249,7 +565,13 @@ export function createDaemonHttpApp(deps: DaemonHttpDeps) {
     .post(
       '/api/quotas/refresh',
       async (c, next) => {
-        if (!isAuthorizedDashboard(c.env.incoming, c.req.header('authorization'))) {
+        if (
+          !isAuthorizedDashboard(
+            c.env.incoming,
+            c.req.header('authorization'),
+            c.req.header('cookie')
+          )
+        ) {
           return c.json({ error: 'Unauthorized' }, 401);
         }
         await next();

@@ -1,18 +1,17 @@
 import * as stylex from '@stylexjs/stylex';
+import { useNavigate } from '@solidjs/router';
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import type { ArchivedSession, DashboardSession, UsageRange } from '../types';
 import {
   RANGE_META,
   archivedTotal,
   basename,
-  buildVscodeOpenUrl,
   fmtCompact,
   fmtCountdown,
   fmtExact,
   fmtSessionDuration,
   fmtTime,
   fmtUsd,
-  focusSessionInVsCode,
   getItemUsage,
   getReplyStateMeta,
   getSessionState,
@@ -467,6 +466,7 @@ function SessionGlyph(props: { cls: string }) {
 }
 
 export function SessionsSection(props: SessionsSectionProps) {
+  const navigate = useNavigate();
   const [search, setSearch] = createSignal('');
   const [menuOpen, setMenuOpen] = createSignal(false);
   const [archiveOpen, setArchiveOpen] = createSignal(false);
@@ -633,16 +633,18 @@ export function SessionsSection(props: SessionsSectionProps) {
           </span>
           <a
             {...stylex.props(styles.openLink)}
-            href={buildVscodeOpenUrl(s)}
-            aria-label="Open in VS Code"
-            title="Open in VS Code"
+            href={`/dashboard/chats?workspace=${encodeURIComponent(s.workspaceKey)}&agentId=${encodeURIComponent(s.agentId)}&sessionId=${encodeURIComponent(s.sessionId)}`}
+            aria-label="Open chat"
+            title="Open chat"
             onClick={(ev) => {
               ev.preventDefault();
               ev.stopPropagation();
-              focusSessionInVsCode(s);
+              navigate(
+                `/chats?workspace=${encodeURIComponent(s.workspaceKey)}&agentId=${encodeURIComponent(s.agentId)}&sessionId=${encodeURIComponent(s.sessionId)}`
+              );
             }}
           >
-            Open ↗
+            Open
           </a>
         </span>
         <span {...stylex.props(styles.rowTok, totalTok === 0 && styles.rowTokEmpty)}>

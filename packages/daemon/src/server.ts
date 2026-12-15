@@ -1,5 +1,7 @@
 import * as crypto from 'node:crypto';
+import * as fs from 'node:fs';
 import * as http from 'node:http';
+import * as path from 'node:path';
 import { getRequestListener } from '@hono/node-server';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 import type {
@@ -11,11 +13,15 @@ import type {
   DaemonRpcRequestMap,
   DaemonRpcResponseMap,
   DaemonServerMessage,
+  PairingTokenRecord,
+  PairingTokenSummary,
 } from '@vscode-chat/shared/daemonProtocol';
 import type { AgentId } from '@vscode-chat/shared/protocol';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   type DaemonConfig,
+  generatePairingTokenRecord,
+  listLanAddresses,
   loadDaemonConfig,
   normalizeWorkspacePath,
   saveDaemonConfig,
@@ -130,6 +136,7 @@ export class DaemonServer {
 
     const httpApp = createDaemonHttpApp({
       isLoopbackAddress: (remoteAddress) => this.isLoopbackAddress(remoteAddress),
+      isLanEnabled: () => this.config.lanEnabled,
       isValidToken: (token) => this.isValidToken(token),
       getHealth: () => {
         let totalSubs = 0;
@@ -192,6 +199,13 @@ export class DaemonServer {
         }
         return updated;
       },
+      getLanInfo: () => this.getLanInfo(),
+      listPairingTokens: () => this.listPairingTokenSummaries(),
+      createPairingToken: (label) => this.createPairingToken(label),
+      revokePairingToken: (id) => this.revokePairingToken(id),
+      listKnownWorkspaces: () => this.listKnownWorkspaces(),
+      addKnownWorkspace: (cwd) => this.addKnownWorkspace(cwd),
+      removeKnownWorkspace: (cwd) => this.removeKnownWorkspace(cwd),
       refreshQuotas: () => this.quotaCache.getAll({ force: true }),
       requestShutdown: () => {
         setImmediate(() => {
@@ -211,8 +225,17 @@ export class DaemonServer {
         socket.destroy();
         return;
       }
-      const token = url.searchParams.get('token') ?? this.extractBearerToken(req);
-      if (!this.isValidToken(token)) {
+      const token =
+        url.searchParams.get('token') ??
+        this.extractBearerToken(req) ??
+        this.extractCookieToken(req.headers.cookie);
+      const isLoopbackWs = this.isLoopbackAddress(req.socket?.remoteAddress);
+      if (!isLoopbackWs && !this.config.lanEnabled) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      if ((!isLoopbackWs || token !== null) && !this.isValidToken(token)) {
         socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
         socket.destroy();
         return;
@@ -325,11 +348,192 @@ export class DaemonServer {
     return match ? match[1] : null;
   }
 
-  private isValidToken(candidate: string | null): boolean {
-    if (!candidate || candidate.length !== this.token.length) {
+  private extractCookieToken(cookieHeader: string | undefined): string | null {
+    if (!cookieHeader) {
+      return null;
+    }
+    for (const part of cookieHeader.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx === -1) {
+        continue;
+      }
+      const name = part.slice(0, idx).trim();
+      if (name === 'dune_token') {
+        const raw = part.slice(idx + 1).trim();
+        try {
+          return decodeURIComponent(raw) || null;
+        } catch {
+          return raw || null;
+        }
+      }
+    }
+    return null;
+  }
+
+  private safeEqualString(a: string, b: string): boolean {
+    const aBuf = Buffer.from(a);
+    const bBuf = Buffer.from(b);
+    if (aBuf.length !== bBuf.length) {
       return false;
     }
-    return crypto.timingSafeEqual(Buffer.from(candidate), Buffer.from(this.token));
+    return crypto.timingSafeEqual(aBuf, bBuf);
+  }
+
+  private isValidToken(candidate: string | null): boolean {
+    if (!candidate) {
+      return false;
+    }
+    if (this.safeEqualString(candidate, this.token)) {
+      return true;
+    }
+    if (!this.config.lanEnabled) {
+      return false;
+    }
+    const matched = this.config.pairingTokens.find((item) =>
+      this.safeEqualString(candidate, item.token)
+    );
+    if (!matched) {
+      return false;
+    }
+    const now = Date.now();
+    if (!matched.lastUsedAt || now - matched.lastUsedAt > 30_000) {
+      matched.lastUsedAt = now;
+      this.config = saveDaemonConfig({ pairingTokens: this.config.pairingTokens }, this.homeDir);
+    }
+    return true;
+  }
+
+  private listPairingTokenSummaries(): PairingTokenSummary[] {
+    return this.config.pairingTokens.map((item) => ({
+      id: item.id,
+      label: item.label,
+      createdAt: item.createdAt,
+      lastUsedAt: item.lastUsedAt,
+      tokenPrefix: item.token.slice(0, 6),
+    }));
+  }
+
+  private createPairingToken(label?: string): PairingTokenRecord {
+    const record = generatePairingTokenRecord(label);
+    const nextTokens = [record, ...this.config.pairingTokens];
+    this.config = saveDaemonConfig({ pairingTokens: nextTokens }, this.homeDir);
+    return record;
+  }
+
+  private revokePairingToken(id: string): boolean {
+    const nextTokens = this.config.pairingTokens.filter((item) => item.id !== id);
+    if (nextTokens.length === this.config.pairingTokens.length) {
+      return false;
+    }
+    this.config = saveDaemonConfig({ pairingTokens: nextTokens }, this.homeDir);
+    return true;
+  }
+
+  private getLanInfo() {
+    const addresses = listLanAddresses();
+    return {
+      lanEnabled: this.config.lanEnabled,
+      bindHost: this.host,
+      port: this.actualPort,
+      addresses,
+      urls: addresses.map((ip) => `http://${ip}:${this.actualPort}/dashboard`),
+    };
+  }
+
+  private rememberWorkspace(rawPath: string): void {
+    const resolved = path.resolve(rawPath);
+    const key = normalizeWorkspacePath(resolved);
+    if (this.config.knownWorkspaces.some((item) => normalizeWorkspacePath(item) === key)) {
+      return;
+    }
+    this.config = saveDaemonConfig(
+      { knownWorkspaces: [...this.config.knownWorkspaces, resolved] },
+      this.homeDir
+    );
+  }
+
+  private listKnownWorkspaces(): Array<{
+    cwd: string;
+    workspaceKey: string;
+    name: string;
+    isActive: boolean;
+    sessionCount: number;
+  }> {
+    const activeMap = new Map<string, WorkspaceRuntime>();
+    for (const ws of this.workspaceManager.list()) {
+      activeMap.set(ws.workspaceKey, ws);
+    }
+    const seen = new Set<string>();
+    const results: Array<{
+      cwd: string;
+      workspaceKey: string;
+      name: string;
+      isActive: boolean;
+      sessionCount: number;
+    }> = [];
+    for (const ws of this.workspaceManager.list()) {
+      seen.add(ws.workspaceKey);
+      const sessionCount =
+        ws.getRuntime('agy').store.getSessions().length +
+        ws.getRuntime('pi').store.getSessions().length;
+      results.push({
+        cwd: ws.cwd,
+        workspaceKey: ws.workspaceKey,
+        name: path.basename(ws.cwd) || ws.cwd,
+        isActive: true,
+        sessionCount,
+      });
+    }
+    for (const cwd of this.config.knownWorkspaces) {
+      const workspaceKey = normalizeWorkspacePath(cwd);
+      if (seen.has(workspaceKey)) {
+        continue;
+      }
+      seen.add(workspaceKey);
+      results.push({
+        cwd,
+        workspaceKey,
+        name: path.basename(cwd) || cwd,
+        isActive: activeMap.has(workspaceKey),
+        sessionCount: 0,
+      });
+    }
+    return results;
+  }
+
+  private addKnownWorkspace(rawPath: string): { cwd: string; workspaceKey: string; name: string } {
+    const trimmed = rawPath.trim();
+    if (!trimmed) {
+      throw new Error('Workspace path is required');
+    }
+    const resolved = path.resolve(trimmed);
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(resolved);
+    } catch {
+      throw new Error(`Directory does not exist: ${resolved}`);
+    }
+    if (!stat.isDirectory()) {
+      throw new Error(`Path is not a directory: ${resolved}`);
+    }
+    this.rememberWorkspace(resolved);
+    return {
+      cwd: resolved,
+      workspaceKey: normalizeWorkspacePath(resolved),
+      name: path.basename(resolved) || resolved,
+    };
+  }
+
+  private removeKnownWorkspace(rawPath: string): boolean {
+    const key = normalizeWorkspacePath(rawPath);
+    const next = this.config.knownWorkspaces.filter(
+      (item) => normalizeWorkspacePath(item) !== key
+    );
+    if (next.length === this.config.knownWorkspaces.length) {
+      return false;
+    }
+    this.config = saveDaemonConfig({ knownWorkspaces: next }, this.homeDir);
+    return true;
   }
 
   private isLoopbackAddress(remoteAddress?: string): boolean {
@@ -881,6 +1085,7 @@ export class DaemonServer {
       case 'workspace/init': {
         const params = rawParams as DaemonRpcRequestMap['workspace/init'];
         const ws = this.workspaceManager.getOrCreate(params.cwd);
+        this.rememberWorkspace(ws.cwd);
         const agentId: AgentId = params.agentId ?? this.config.defaultAgent;
         const rt = ws.getRuntime(agentId);
         const [slashCommands, gitBranch] = await Promise.all([
@@ -905,6 +1110,7 @@ export class DaemonServer {
       case 'sessions/sync': {
         const params = rawParams as DaemonRpcRequestMap['sessions/sync'];
         const ws = this.workspaceManager.getOrCreate(params.cwd);
+        this.rememberWorkspace(ws.cwd);
         const sessions = await ws.syncSessions(params.agentId);
         this.broadcastToWorkspace(ws.workspaceKey, params.agentId, {
           type: 'daemon/sessionsUpdated',
@@ -916,6 +1122,7 @@ export class DaemonServer {
       case 'sessions/create': {
         const params = rawParams as DaemonRpcRequestMap['sessions/create'];
         const ws = this.workspaceManager.getOrCreate(params.cwd);
+        this.rememberWorkspace(ws.cwd);
         const session = await ws.createSession(params.agentId);
         const slashCommands = await ws.getSlashCommands(params.agentId);
         this.broadcastToWorkspace(ws.workspaceKey, params.agentId, {
@@ -932,6 +1139,7 @@ export class DaemonServer {
       case 'sessions/load': {
         const params = rawParams as DaemonRpcRequestMap['sessions/load'];
         const ws = this.workspaceManager.getOrCreate(params.cwd);
+        this.rememberWorkspace(ws.cwd);
         const session = await ws.ensureSessionLoaded(params.agentId, params.sessionId);
         const slashCommands = await ws.getSlashCommands(params.agentId);
         return {

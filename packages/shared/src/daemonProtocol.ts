@@ -13,6 +13,22 @@ import type {
   UsageQuotaState,
 } from './protocol.js';
 
+export interface PairingTokenRecord {
+  id: string;
+  label: string;
+  token: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
+export interface PairingTokenSummary {
+  id: string;
+  label: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+  tokenPrefix: string;
+}
+
 export interface DaemonConfigPayload {
   defaultAgent: AgentId;
   agyCommand: string;
@@ -22,6 +38,8 @@ export interface DaemonConfigPayload {
   keepaliveAgents: AgentId[];
   keepaliveIntervalSeconds: number;
   keepaliveMaxDurationMinutes: number;
+  lanEnabled?: boolean;
+  knownWorkspaces?: string[];
 }
 
 export interface DaemonStateFile {

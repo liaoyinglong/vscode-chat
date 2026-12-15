@@ -1,7 +1,15 @@
 import * as stylex from '@stylexjs/stylex';
 import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import { api } from './api';
-import type { AgentId, DashboardPayload, DashboardSession, UsageRange } from './types';
+import { A, Route, Router, useLocation, useNavigate, useSearchParams } from '@solidjs/router';
+import type {
+  AgentId,
+  AuthState,
+  DashboardPayload,
+  DashboardSession,
+  KnownWorkspaceItem,
+  UsageRange,
+} from './types';
 import {
   fmtAgo,
   fmtCompact,
@@ -16,6 +24,9 @@ import { QuotaHero } from './components/QuotaHero';
 import { SessionsSection } from './components/SessionsSection';
 import { SessionDrawer } from './components/SessionDrawer';
 import { SettingsPopover } from './components/SettingsPopover';
+import { AuthGate } from './components/AuthGate';
+import { ChatsView } from './components/ChatsView';
+import { PairingView } from './components/PairingView';
 
 const POLL_MS = 5000;
 
@@ -24,6 +35,7 @@ const styles = stylex.create({
     position: 'sticky',
     top: 0,
     zIndex: 20,
+    paddingTop: 'env(safe-area-inset-top, 0px)',
     backgroundColor: 'var(--bg)',
     borderBottomWidth: 1,
     borderBottomStyle: 'solid',
@@ -246,9 +258,106 @@ const styles = stylex.create({
     borderColor: 'color-mix(in srgb, var(--danger) 40%, var(--line))',
     color: 'var(--danger)',
   },
+  desktopNav: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 2,
+    marginLeft: 8,
+    '@media (max-width: 720px)': {
+      display: 'none',
+    },
+  },
+  navBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    height: 28,
+    paddingInline: 10,
+    borderRadius: 6,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    color: 'var(--muted)',
+    fontSize: 12,
+    fontWeight: 500,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+    textDecoration: 'none',
+  },
+  navBtnActive: {
+    backgroundColor: 'var(--active)',
+    color: 'var(--text)',
+  },
+  mobileNav: {
+    display: 'none',
+    '@media (max-width: 720px)': {
+      display: 'grid',
+      gridTemplateColumns: 'repeat(3, 1fr)',
+      position: 'fixed',
+      left: 0,
+      right: 0,
+      bottom: 0,
+      zIndex: 30,
+      backgroundColor: 'var(--surface)',
+      borderTopWidth: 1,
+      borderTopStyle: 'solid',
+      borderTopColor: 'var(--line)',
+      paddingTop: 6,
+      paddingBottom: 'calc(6px + env(safe-area-inset-bottom, 0px))',
+      paddingInline: 8,
+    },
+  },
+  mobileNavBtn: {
+    height: 40,
+    borderRadius: 8,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    color: 'var(--muted)',
+    fontSize: 12,
+    fontWeight: 500,
+    cursor: 'pointer',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    textDecoration: 'none',
+    ':active': {
+      backgroundColor: 'var(--active)',
+    },
+  },
+  mobileNavBtnActive: {
+    color: 'var(--accent)',
+    fontWeight: 600,
+  },
+  shellMobilePad: {
+    '@media (max-width: 720px)': {
+      paddingBottom: 'calc(68px + env(safe-area-inset-bottom, 0px))',
+    },
+  },
+  hideOnMobile: {
+    '@media (max-width: 720px)': {
+      display: 'none',
+    },
+  },
 });
 
 export function App() {
+  return (
+    <Router base="/dashboard">
+      <Route path="/*" component={AppShell} />
+    </Router>
+  );
+}
+
+function AppShell() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const currentPage = createMemo<'dashboard' | 'chats' | 'pairing'>(() => {
+    const raw = location.pathname.replace(/\/+$/, '') || '/';
+    const p = raw === '/dashboard' ? '/' : raw.startsWith('/dashboard/') ? raw.slice('/dashboard'.length) : raw;
+    if (p === '/chats' || p.startsWith('/chats/')) return 'chats';
+    if (p === '/pairing') return 'pairing';
+    return 'dashboard';
+  });
+
   const [data, setData] = createSignal<DashboardPayload | null>(null);
   const [fetchedAt, setFetchedAt] = createSignal<number>(0);
   const [now, setNow] = createSignal<number>(Date.now());
@@ -258,6 +367,33 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = createSignal(false);
   const [refreshingQuota, setRefreshingQuota] = createSignal(false);
   const [toastState, setToastState] = createSignal<{ text: string; isError: boolean } | null>(null);
+  const [auth, setAuth] = createSignal<AuthState | null>(null);
+  const [workspaces, setWorkspaces] = createSignal<KnownWorkspaceItem[]>([]);
+
+  const loadAuth = async () => {
+    try {
+      const res = await fetch('/api/auth/me', { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const state = (await res.json()) as AuthState;
+      setAuth(state);
+      return state;
+    } catch {
+      const fallback: AuthState = { authorized: false, isLoopback: false, lanEnabled: false };
+      setAuth(fallback);
+      return fallback;
+    }
+  };
+
+  const loadWorkspaces = async () => {
+    try {
+      const res = await fetch('/api/workspaces', { cache: 'no-store' });
+      if (!res.ok) return;
+      const body = (await res.json()) as { workspaces: KnownWorkspaceItem[] };
+      setWorkspaces(body.workspaces ?? []);
+    } catch {
+      // ignore transient errors
+    }
+  };
 
   let settingsBtnRef: HTMLButtonElement | undefined;
   let toastTimer: number | undefined;
@@ -430,12 +566,27 @@ export function App() {
   });
 
   onMount(() => {
-    void load();
-    const pollTimer = window.setInterval(() => void load(), POLL_MS);
+    void loadAuth().then((state) => {
+      if (state.authorized) {
+        void load();
+        void loadWorkspaces();
+      }
+    });
+    const pollTimer = window.setInterval(() => {
+      if (auth()?.authorized) {
+        void load();
+      }
+    }, POLL_MS);
     const tickTimer = window.setInterval(() => setNow(Date.now()), 1000);
-    const onFocus = () => void load();
+    const onFocus = () => {
+      if (auth()?.authorized) {
+        void load();
+      }
+    };
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') void load();
+      if (document.visibilityState === 'visible' && auth()?.authorized) {
+        void load();
+      }
     };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);
@@ -449,11 +600,47 @@ export function App() {
   });
 
   return (
-    <>
+    <Show
+      when={!auth() || auth()?.authorized}
+      fallback={
+        <AuthGate
+          lanEnabled={auth()?.lanEnabled ?? false}
+          onPaired={() => {
+            void loadAuth().then((state) => {
+              if (state.authorized) {
+                void load();
+                void loadWorkspaces();
+              }
+            });
+          }}
+        />
+      }
+    >
       <div {...stylex.props(styles.topbarWrap)}>
         <header {...stylex.props(styles.topbar)}>
           <div {...stylex.props(styles.brand)}>
             <h1 {...stylex.props(styles.wordmark)}>Dune</h1>
+            <nav {...stylex.props(styles.desktopNav)} aria-label="Primary">
+              <A
+                href="/"
+                end
+                {...stylex.props(styles.navBtn, currentPage() === 'dashboard' && styles.navBtnActive)}
+              >
+                Dashboard
+              </A>
+              <A
+                href="/chats"
+                {...stylex.props(styles.navBtn, currentPage() === 'chats' && styles.navBtnActive)}
+              >
+                Chats
+              </A>
+              <A
+                href="/pairing"
+                {...stylex.props(styles.navBtn, currentPage() === 'pairing' && styles.navBtnActive)}
+              >
+                Pairing
+              </A>
+            </nav>
             <span {...stylex.props(styles.connStatus)}>
               <span
                 {...stylex.props(
@@ -464,21 +651,23 @@ export function App() {
               />
               <span>{errorMsg() ? 'Offline' : isStale() ? 'Stale' : data() ? 'Live' : 'Connecting'}</span>
             </span>
-            <span {...stylex.props(styles.sep)}>·</span>
-            <span {...stylex.props(styles.updatedAgo, isStale() && styles.updatedAgoStale)}>
+            <span {...stylex.props(styles.sep, styles.hideOnMobile)}>·</span>
+            <span {...stylex.props(styles.updatedAgo, styles.hideOnMobile, isStale() && styles.updatedAgoStale)}>
               {fetchedAt() ? `Updated ${fmtAgo(fetchedAt(), now())}` : 'Updated —'}
             </span>
           </div>
 
           <div {...stylex.props(styles.topbarActions)}>
-            <button
-              {...stylex.props(styles.keepaliveBtn, globalPaused() && styles.keepaliveBtnPaused)}
-              type="button"
-              onClick={() => void toggleGlobalPause(!globalPaused())}
-            >
-              <span {...stylex.props(styles.kaDot, globalPaused() && styles.kaDotPaused)} />
-              <span>{globalPaused() ? 'Keepalive: Paused' : 'Keepalive: On'}</span>
-            </button>
+            <Show when={currentPage() === 'dashboard'}>
+              <button
+                {...stylex.props(styles.keepaliveBtn, globalPaused() && styles.keepaliveBtnPaused)}
+                type="button"
+                onClick={() => void toggleGlobalPause(!globalPaused())}
+              >
+                <span {...stylex.props(styles.kaDot, globalPaused() && styles.kaDotPaused)} />
+                <span>{globalPaused() ? 'Keepalive: Paused' : 'Keepalive: On'}</span>
+              </button>
+            </Show>
             <div {...stylex.props(styles.settingsAnchor)}>
               <button
                 ref={settingsBtnRef}
@@ -520,76 +709,134 @@ export function App() {
         </header>
       </div>
 
-      <main {...stylex.props(styles.shell)}>
-        <Show when={errorMsg()}>
-          <div {...stylex.props(styles.banner, styles.bannerErr)} role="alert">
-            <div {...stylex.props(styles.bannerLeft)}>
-              <span>{errorMsg()}</span>
-            </div>
-          </div>
-        </Show>
-
-        <Show when={globalPaused()}>
-          <div {...stylex.props(styles.banner, styles.bannerWarn)} role="status">
-            <div {...stylex.props(styles.bannerLeft)}>
-              <svg
-                width="15"
-                height="15"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="8" cy="8" r="6.2" />
-                <path d="M6.4 5.6v4.8M9.6 5.6v4.8" />
-              </svg>
-              <span>Keepalive is paused. Session caches may expire.</span>
-            </div>
-            <button
-              {...stylex.props(styles.resumeBtn)}
-              type="button"
-              onClick={() => void toggleGlobalPause(false)}
-            >
-              Resume
-            </button>
-          </div>
-        </Show>
-
-        <section {...stylex.props(styles.heroGrid)} aria-label="Token usage and quota">
-          <UsageHero data={data()} range={range()} onRangeChange={handleRangeChange} />
-          <QuotaHero
-            data={data()}
-            now={now()}
-            refreshing={refreshingQuota()}
-            onRefresh={() => void refreshQuota()}
+      <main {...stylex.props(styles.shell, styles.shellMobilePad)}>
+        <Show when={currentPage() === 'chats'}>
+          <ChatsView
+            workspaces={workspaces()}
+            initialWorkspace={typeof searchParams.workspace === 'string' ? searchParams.workspace : undefined}
+            initialAgentId={searchParams.agentId === 'pi' ? 'pi' : searchParams.agentId === 'agy' ? 'agy' : undefined}
+            initialSessionId={typeof searchParams.sessionId === 'string' ? searchParams.sessionId : undefined}
+            onRefreshWorkspaces={loadWorkspaces}
+            onRouteSync={(workspace, agentId, sessionId) =>
+              setSearchParams(
+                {
+                  workspace: workspace || undefined,
+                  agentId: agentId || undefined,
+                  sessionId: sessionId || undefined,
+                },
+                { replace: true }
+              )
+            }
+            onNotify={toast}
           />
-        </section>
+        </Show>
 
-        <SessionsSection
-          sessions={data()?.sessions ?? []}
-          archivedSessions={data()?.archivedSessions ?? []}
-          range={range()}
-          now={now()}
-          selectedKey={selectedKey()}
-          onSelectSession={(key) => setSelectedKey(key)}
-          onToggleKeepalive={toggleSessionKeepalive}
-          onBulkToggle={bulkToggle}
-        />
+        <Show when={currentPage() === 'pairing' && auth()}>
+          {(authState) => (
+            <PairingView
+              auth={authState()}
+              workspaces={workspaces()}
+              onRefreshWorkspaces={loadWorkspaces}
+              onNotify={toast}
+              onCopy={copyText}
+              onOpenWorkspaceChat={(cwd) => navigate(`/chats?workspace=${encodeURIComponent(cwd)}`)}
+            />
+          )}
+        </Show>
 
-        <footer {...stylex.props(styles.footer)}>
-          <span>
-            PID {data()?.daemon.pid ?? '—'} · :{data()?.daemon.port ?? '—'} ·{' '}
-            {data()?.daemon.activeClients ?? 0} clients · {data()?.daemon.workspaceCount ?? 0} workspaces · Up{' '}
-            {liveUptime()}
-          </span>
-          <span>
-            {fetchedAt() ? `Last updated ${fmtAgo(fetchedAt(), now())}` : 'Waiting for first sync…'} · Synced every 5s · Local only
-          </span>
-        </footer>
+        <Show when={currentPage() === 'dashboard'}>
+          <Show when={errorMsg()}>
+            <div {...stylex.props(styles.banner, styles.bannerErr)} role="alert">
+              <div {...stylex.props(styles.bannerLeft)}>
+                <span>{errorMsg()}</span>
+              </div>
+            </div>
+          </Show>
+
+          <Show when={globalPaused()}>
+            <div {...stylex.props(styles.banner, styles.bannerWarn)} role="status">
+              <div {...stylex.props(styles.bannerLeft)}>
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="8" cy="8" r="6.2" />
+                  <path d="M6.4 5.6v4.8M9.6 5.6v4.8" />
+                </svg>
+                <span>Keepalive is paused. Session caches may expire.</span>
+              </div>
+              <button
+                {...stylex.props(styles.resumeBtn)}
+                type="button"
+                onClick={() => void toggleGlobalPause(false)}
+              >
+                Resume
+              </button>
+            </div>
+          </Show>
+
+          <section {...stylex.props(styles.heroGrid)} aria-label="Token usage and quota">
+            <UsageHero data={data()} range={range()} onRangeChange={handleRangeChange} />
+            <QuotaHero
+              data={data()}
+              now={now()}
+              refreshing={refreshingQuota()}
+              onRefresh={() => void refreshQuota()}
+            />
+          </section>
+
+          <SessionsSection
+            sessions={data()?.sessions ?? []}
+            archivedSessions={data()?.archivedSessions ?? []}
+            range={range()}
+            now={now()}
+            selectedKey={selectedKey()}
+            onSelectSession={(key) => setSelectedKey(key)}
+            onToggleKeepalive={toggleSessionKeepalive}
+            onBulkToggle={bulkToggle}
+          />
+
+          <footer {...stylex.props(styles.footer)}>
+            <span>
+              PID {data()?.daemon.pid ?? '—'} · :{data()?.daemon.port ?? '—'} ·{' '}
+              {data()?.daemon.activeClients ?? 0} clients · {data()?.daemon.workspaceCount ?? 0} workspaces · Up{' '}
+              {liveUptime()}
+            </span>
+            <span>
+              {fetchedAt() ? `Last updated ${fmtAgo(fetchedAt(), now())}` : 'Waiting for first sync…'} · Synced every 5s
+            </span>
+          </footer>
+        </Show>
       </main>
+
+      <nav {...stylex.props(styles.mobileNav)} aria-label="Primary mobile navigation">
+        <A
+          href="/"
+          end
+          {...stylex.props(styles.mobileNavBtn, currentPage() === 'dashboard' && styles.mobileNavBtnActive)}
+        >
+          Dashboard
+        </A>
+        <A
+          href="/chats"
+          {...stylex.props(styles.mobileNavBtn, currentPage() === 'chats' && styles.mobileNavBtnActive)}
+        >
+          Chats
+        </A>
+        <A
+          href="/pairing"
+          {...stylex.props(styles.mobileNavBtn, currentPage() === 'pairing' && styles.mobileNavBtnActive)}
+        >
+          Pairing
+        </A>
+      </nav>
 
       <SessionDrawer
         session={selectedSession()}
@@ -608,6 +855,6 @@ export function App() {
           )}
         </Show>
       </div>
-    </>
+    </Show>
   );
 }

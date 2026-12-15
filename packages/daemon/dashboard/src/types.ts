@@ -122,3 +122,92 @@ export interface DashboardPayload {
   sessions: DashboardSession[];
   archivedSessions: ArchivedSession[];
 }
+
+export interface KnownWorkspaceItem {
+  cwd: string;
+  workspaceKey: string;
+  name: string;
+  isActive: boolean;
+  sessionCount: number;
+}
+
+export interface AuthState {
+  authorized: boolean;
+  isLoopback: boolean;
+  lanEnabled: boolean;
+}
+
+export interface PairingLanInfo {
+  lanEnabled: boolean;
+  bindHost: string;
+  port: number;
+  addresses: string[];
+  urls: string[];
+}
+
+export interface PairingTokenSummary {
+  id: string;
+  label: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+  tokenPrefix: string;
+}
+
+export interface PairingOverview {
+  lan: PairingLanInfo;
+  tokens: PairingTokenSummary[];
+}
+
+export interface SlashCommandItem {
+  name: string;
+  displayName?: string;
+  description?: string;
+  kind?: 'command' | 'skill';
+  filePath?: string;
+}
+
+export interface PersistedTurnSkillRef {
+  name: string;
+  filePath: string;
+  description?: string;
+}
+
+export interface ChatToolCall {
+  id: string;
+  title: string;
+  kind?: string;
+  status?: string;
+  output?: string;
+}
+
+export interface ChatTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  thought?: string;
+  timestamp: number;
+  toolCalls?: ChatToolCall[];
+  skillRefs?: PersistedTurnSkillRef[];
+  error?: string;
+  isStreaming?: boolean;
+}
+
+export interface ChatSessionSummary {
+  id: string;
+  title: string;
+  createdAt?: number;
+  updatedAt?: number;
+  turns?: ChatTurn[];
+}
+
+export interface SessionConfigOption {
+  id: string;
+  name: string;
+  category?: string;
+  currentValue?: string;
+  options?: Array<{ value: string; name: string; description?: string }>;
+}
+
+export interface SessionConfigState {
+  configOptions?: SessionConfigOption[];
+}

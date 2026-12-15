@@ -2,6 +2,7 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import type { PairingTokenRecord } from '@vscode-chat/shared/daemonProtocol';
 import type { AgentId } from '@vscode-chat/shared/protocol';
 import {
   clampKeepaliveConfig,
@@ -20,6 +21,9 @@ export interface DaemonConfig {
   keepaliveAgents: AgentId[];
   keepaliveIntervalSeconds: number;
   keepaliveMaxDurationMinutes: number;
+  lanEnabled: boolean;
+  pairingTokens: PairingTokenRecord[];
+  knownWorkspaces: string[];
 }
 
 export const DEFAULT_DAEMON_CONFIG: DaemonConfig = {
@@ -31,6 +35,9 @@ export const DEFAULT_DAEMON_CONFIG: DaemonConfig = {
   keepaliveAgents: [...DEFAULT_KEEPALIVE_AGENTS],
   keepaliveIntervalSeconds: DEFAULT_KEEPALIVE_INTERVAL_SECONDS,
   keepaliveMaxDurationMinutes: DEFAULT_KEEPALIVE_MAX_DURATION_MINUTES,
+  lanEnabled: false,
+  pairingTokens: [],
+  knownWorkspaces: [],
 };
 
 export interface LastUsedAgentConfig {
@@ -81,6 +88,60 @@ function parseAgentId(value: unknown): AgentId {
   return value === 'pi' ? 'pi' : 'agy';
 }
 
+function normalizePairingTokens(raw: unknown): PairingTokenRecord[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const seenIds = new Set<string>();
+  const out: PairingTokenRecord[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+    const rec = item as Partial<PairingTokenRecord>;
+    if (
+      typeof rec.id !== 'string' ||
+      !rec.id.trim() ||
+      typeof rec.token !== 'string' ||
+      rec.token.trim().length < 8 ||
+      seenIds.has(rec.id)
+    ) {
+      continue;
+    }
+    seenIds.add(rec.id);
+    out.push({
+      id: rec.id.trim(),
+      label: typeof rec.label === 'string' && rec.label.trim() ? rec.label.trim() : 'Phone',
+      token: rec.token.trim(),
+      createdAt: typeof rec.createdAt === 'number' && Number.isFinite(rec.createdAt) ? rec.createdAt : Date.now(),
+      lastUsedAt:
+        typeof rec.lastUsedAt === 'number' && Number.isFinite(rec.lastUsedAt) ? rec.lastUsedAt : null,
+    });
+  }
+  return out;
+}
+
+function normalizeKnownWorkspaces(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string' || !item.trim()) {
+      continue;
+    }
+    const resolved = path.resolve(item.trim());
+    const key = normalizeWorkspacePath(resolved);
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    out.push(resolved);
+  }
+  return out;
+}
+
 export function normalizeDaemonConfig(raw: Partial<DaemonConfig> | null | undefined): DaemonConfig {
   const input = raw && typeof raw === 'object' ? raw : {};
   const keepalive = clampKeepaliveConfig({
@@ -97,7 +158,40 @@ export function normalizeDaemonConfig(raw: Partial<DaemonConfig> | null | undefi
     keepaliveAgents: keepalive.enabledAgents,
     keepaliveIntervalSeconds: keepalive.intervalSeconds,
     keepaliveMaxDurationMinutes: keepalive.maxDurationMinutes,
+    lanEnabled: input.lanEnabled === true,
+    pairingTokens: normalizePairingTokens(input.pairingTokens),
+    knownWorkspaces: normalizeKnownWorkspaces(input.knownWorkspaces),
   };
+}
+
+export function generatePairingTokenRecord(label?: string): PairingTokenRecord {
+  const safeLabel = typeof label === 'string' && label.trim() ? label.trim().slice(0, 40) : 'Phone';
+  return {
+    id: crypto.randomBytes(6).toString('hex'),
+    label: safeLabel,
+    token: crypto.randomBytes(24).toString('base64url'),
+    createdAt: Date.now(),
+    lastUsedAt: null,
+  };
+}
+
+export function listLanAddresses(): string[] {
+  const interfaces = os.networkInterfaces();
+  const addresses: string[] = [];
+  for (const entries of Object.values(interfaces)) {
+    if (!entries) {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.family !== 'IPv4' || entry.internal) {
+        continue;
+      }
+      if (!addresses.includes(entry.address)) {
+        addresses.push(entry.address);
+      }
+    }
+  }
+  return addresses;
 }
 
 function atomicWriteJson(filePath: string, data: unknown): void {
@@ -112,13 +206,23 @@ export function loadDaemonConfig(homeDir?: string): DaemonConfig {
   const configPath = getDaemonConfigPath(homeDir);
   try {
     if (!fs.existsSync(configPath)) {
-      return { ...DEFAULT_DAEMON_CONFIG, keepaliveAgents: [...DEFAULT_DAEMON_CONFIG.keepaliveAgents] };
+      return {
+        ...DEFAULT_DAEMON_CONFIG,
+        keepaliveAgents: [...DEFAULT_DAEMON_CONFIG.keepaliveAgents],
+        pairingTokens: [],
+        knownWorkspaces: [],
+      };
     }
     const text = fs.readFileSync(configPath, 'utf8');
     const parsed = JSON.parse(text) as Partial<DaemonConfig>;
     return normalizeDaemonConfig(parsed);
   } catch {
-    return { ...DEFAULT_DAEMON_CONFIG, keepaliveAgents: [...DEFAULT_DAEMON_CONFIG.keepaliveAgents] };
+    return {
+      ...DEFAULT_DAEMON_CONFIG,
+      keepaliveAgents: [...DEFAULT_DAEMON_CONFIG.keepaliveAgents],
+      pairingTokens: [],
+      knownWorkspaces: [],
+    };
   }
 }
 
