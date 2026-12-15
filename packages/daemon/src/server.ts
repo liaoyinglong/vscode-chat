@@ -35,6 +35,7 @@ interface PanelSubscription {
   cwd: string;
   agentId: AgentId;
   sessionId: string | null;
+  unreadCount: number;
 }
 
 export interface DaemonServerOptions {
@@ -617,7 +618,10 @@ export class DaemonServer {
     const activeSessionKeys = new Set<string>();
     const sessions = [];
     const workspaces = this.workspaceManager.list();
-    const openByWorkspace = new Map<string, Map<string, { agentId: AgentId; sessionId: string }>>();
+    const openByWorkspace = new Map<
+      string,
+      Map<string, { agentId: AgentId; sessionId: string; unreadCount: number }>
+    >();
     for (const panels of this.clientSubs.values()) {
       for (const sub of panels.values()) {
         if (!sub.sessionId) {
@@ -629,8 +633,15 @@ export class DaemonServer {
           openByWorkspace.set(sub.workspaceKey, wsOpen);
         }
         const key = `${sub.agentId}:${sub.sessionId}`;
-        if (!wsOpen.has(key)) {
-          wsOpen.set(key, { agentId: sub.agentId, sessionId: sub.sessionId });
+        const existingOpen = wsOpen.get(key);
+        if (existingOpen) {
+          existingOpen.unreadCount = Math.max(existingOpen.unreadCount, sub.unreadCount);
+        } else {
+          wsOpen.set(key, {
+            agentId: sub.agentId,
+            sessionId: sub.sessionId,
+            unreadCount: sub.unreadCount,
+          });
         }
       }
     }
@@ -639,10 +650,14 @@ export class DaemonServer {
       const wsPaused = ws.keepalive.isPaused();
       const wsOpen = openByWorkspace.get(ws.workspaceKey) ?? new Map();
       const keepaliveSessions = ws.keepalive.listSessions();
-      const merged = keepaliveSessions.map((s) => ({
-        ...s,
-        isOpen: wsOpen.has(`${s.agentId}:${s.sessionId}`),
-      }));
+      const merged = keepaliveSessions.map((s) => {
+        const openInfo = wsOpen.get(`${s.agentId}:${s.sessionId}`);
+        return {
+          ...s,
+          isOpen: Boolean(openInfo),
+          unreadCount: openInfo?.unreadCount ?? 0,
+        };
+      });
       const seenKeys = new Set(keepaliveSessions.map((s) => `${s.agentId}:${s.sessionId}`));
       const defaultMaxCount = ws.keepalive.getMaxCount();
       for (const [key, open] of wsOpen.entries()) {
@@ -666,6 +681,7 @@ export class DaemonServer {
           sending: false,
           lastError: null,
           isOpen: true,
+          unreadCount: open.unreadCount,
         });
       }
 
@@ -726,6 +742,8 @@ export class DaemonServer {
           replyState: reply.state,
           activeTool: reply.activeTool,
           lastTurnError: reply.lastTurnError,
+          unreadCount: s.unreadCount,
+          needsAttention: s.unreadCount > 0 || reply.state === 'error',
           todayUsage: usage,
           periodUsage: pUsage,
         });
@@ -843,6 +861,10 @@ export class DaemonServer {
           cwd: msg.cwd,
           agentId: msg.agentId,
           sessionId: msg.sessionId,
+          unreadCount:
+            typeof msg.unreadCount === 'number' && Number.isFinite(msg.unreadCount) && msg.unreadCount > 0
+              ? Math.floor(msg.unreadCount)
+              : 0,
         });
         this.syncKeepaliveForWorkspace(workspaceKey);
         if (prev && prev.workspaceKey !== workspaceKey) {

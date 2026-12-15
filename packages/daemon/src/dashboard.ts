@@ -2169,6 +2169,47 @@ export function renderDashboardHtml(): string {
     animation: reply-pulse 1.4s ease-in-out infinite;
   }
 
+  .s-row.needs-attention {
+    box-shadow: inset 2px 0 0 var(--accent);
+    background: color-mix(in srgb, var(--accent) 5%, transparent);
+  }
+
+  .s-row.needs-attention:hover {
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+  }
+
+  .attention-group {
+    margin-bottom: 12px;
+    border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  .attention-header {
+    padding: 6px 10px;
+    font-size: 11px;
+    line-height: 16px;
+    font-weight: 600;
+    color: var(--text);
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--accent) 20%, var(--line));
+    letter-spacing: 0.01em;
+  }
+
+  .attention-group .s-row:first-of-type {
+    border-top: 0;
+  }
+
+  .reply-badge.unread {
+    color: var(--text);
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+
+  .reply-badge.unread .reply-dot {
+    background: var(--accent);
+  }
+
   .reply-badge.error {
     color: var(--danger);
     border-color: color-mix(in srgb, var(--danger) 35%, transparent);
@@ -2812,6 +2853,8 @@ export function renderDashboardHtml(): string {
     return { state: 'idle', cls: '', text: 'Idle', detail: '' };
   };
 
+  const isNeedsAttention = (s) => Boolean(s && (s.needsAttention || Number(s.unreadCount || 0) > 0 || s.replyState === 'error'));
+
   const updateTabTitle = () => {
     const data = state.data;
     if (!data) {
@@ -2831,9 +2874,9 @@ export function renderDashboardHtml(): string {
       }
     }
     const sessions = Array.isArray(data.sessions) ? data.sessions : [];
+    const attentionCount = sessions.filter(isNeedsAttention).length;
     const hasResponding = sessions.some((s) => s.replyState === 'responding' || s.replyState === 'running_tool');
-    const hasTurnError = !hasResponding && sessions.some((s) => s.replyState === 'error');
-    const prefix = hasResponding ? '● ' : (hasTurnError ? '! ' : '');
+    const prefix = attentionCount > 0 ? '✦' + attentionCount + ' ' : (hasResponding ? '● ' : '');
     const tokPart = fmtNum(totalAll).toUpperCase().replace(/K$/, 'K');
     document.title = prefix + (tightestLeft !== null
       ? tokPart + ' · ' + tightestLeft + '% left — Dune'
@@ -3227,13 +3270,16 @@ export function renderDashboardHtml(): string {
       metrics.push(durationHtml);
     }
 
+    const unreadCount = Number(s.unreadCount || 0);
+    const attention = isNeedsAttention(s);
     const replyBadgeHtml = reply.state !== 'idle'
       ? '<span class="reply-badge ' + reply.cls + '" title="' + esc(reply.detail || reply.text) + '"><span class="reply-dot"></span>' + esc(reply.text) + '</span>'
-      : '';
-
+      : (unreadCount > 0
+          ? '<span class="reply-badge unread" title="Reply finished while panel was hidden"><span class="reply-dot"></span>' + (unreadCount > 1 ? 'Unread ' + unreadCount : 'Unread') + '</span>'
+          : '');
     const openUrl = buildVscodeOpenUrl(s);
 
-    return '<div class="s-row session-row ' + (state.selectedKey === key ? 'selected' : '') + '" data-row-key="' + esc(key) + '" title="' + esc(tip) + '">' +
+    return '<div class="s-row session-row ' + (state.selectedKey === key ? 'selected' : '') + (attention ? ' needs-attention' : '') + '" data-row-key="' + esc(key) + '" title="' + esc(tip) + '">' +
       '<span class="s-glyph">' + renderGlyph(s, st) + '</span>' +
       '<span class="s-row-title"><span class="s-row-title-text">' + esc(s.title || 'Untitled session') + '</span>' + replyBadgeHtml + '</span>' +
       '<span class="s-row-meta"><span>' + esc(basename(s.workspaceKey)) + ' · ' + esc(s.agentId) + '</span>' +
@@ -3285,6 +3331,19 @@ export function renderDashboardHtml(): string {
 
     if (sorted.length === 0) {
       body.innerHTML = '<div class="empty-line">No matching sessions.</div>';
+      return;
+    }
+
+    const waiting = sorted.filter(isNeedsAttention);
+    const rest = sorted.filter((s) => !isNeedsAttention(s));
+
+    if (waiting.length > 0) {
+      body.innerHTML =
+        '<div class="attention-group">' +
+          '<div class="attention-header">Waiting for you <span class="num">· ' + waiting.length + '</span></div>' +
+          waiting.map(renderSessionRowHtml).join('') +
+        '</div>' +
+        rest.map(renderSessionRowHtml).join('');
       return;
     }
 

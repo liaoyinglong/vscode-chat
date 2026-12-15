@@ -320,6 +320,13 @@ export function activate(context: vscode.ExtensionContext): void {
     for (const view of webviewStates.values()) {
       if (view.agentId === agentId && view.activeSessionId === sessionId && !view.isVisible()) {
         view.unreadCount += 1;
+        daemon.subscribePanel({
+          clientPanelId: view.panelId,
+          cwd: workspaceCwd,
+          agentId: view.agentId,
+          sessionId: view.activeSessionId,
+          unreadCount: view.unreadCount,
+        });
       }
     }
   };
@@ -331,6 +338,13 @@ export function activate(context: vscode.ExtensionContext): void {
     }
     if (visible && view.unreadCount > 0) {
       view.unreadCount = 0;
+      daemon.subscribePanel({
+        clientPanelId: view.panelId,
+        cwd: workspaceCwd,
+        agentId: view.agentId,
+        sessionId: view.activeSessionId,
+        unreadCount: 0,
+      });
       syncAttentionIndicators();
     }
   };
@@ -697,6 +711,7 @@ export function activate(context: vscode.ExtensionContext): void {
         cwd: workspaceCwd,
         agentId,
         sessionId,
+        unreadCount: viewState.unreadCount,
       });
       syncAttentionIndicators();
     }

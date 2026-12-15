@@ -174,6 +174,7 @@ export type DaemonClientMessage =
       cwd: string;
       agentId: AgentId;
       sessionId: string | null;
+      unreadCount?: number;
     }
   | {
       type: 'unsubscribe';

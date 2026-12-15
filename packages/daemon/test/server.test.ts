@@ -372,6 +372,7 @@ describe('DaemonServer HTTP & WS', () => {
           cwd: workspaceDir,
           agentId: 'agy',
           sessionId: 'resumed-sess-1',
+          unreadCount: 2,
         })
       );
 
@@ -381,7 +382,14 @@ describe('DaemonServer HTTP & WS', () => {
       const apiRes = await fetch(`${base}/api/dashboard`);
       expect(apiRes.status).toBe(200);
       const payload = (await apiRes.json()) as {
-        sessions: Array<{ sessionId: string; isOpen: boolean; hasActivity: boolean; replyState: string }>;
+        sessions: Array<{
+          sessionId: string;
+          isOpen: boolean;
+          hasActivity: boolean;
+          replyState: string;
+          unreadCount: number;
+          needsAttention: boolean;
+        }>;
       };
       expect(payload.sessions).toHaveLength(1);
       expect(payload.sessions[0]).toMatchObject({
@@ -389,6 +397,8 @@ describe('DaemonServer HTTP & WS', () => {
         isOpen: true,
         hasActivity: false,
         replyState: 'idle',
+        unreadCount: 2,
+        needsAttention: true,
       });
 
       ws.close();

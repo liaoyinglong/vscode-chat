@@ -27,6 +27,7 @@ export interface PanelSubscriptionState {
   cwd: string;
   agentId: AgentId;
   sessionId: string | null;
+  unreadCount?: number;
 }
 
 interface PendingRpc {
@@ -134,6 +135,7 @@ export class DaemonClient {
         cwd: sub.cwd,
         agentId: sub.agentId,
         sessionId: sub.sessionId,
+        unreadCount: sub.unreadCount ?? 0,
       });
     }
 
@@ -217,6 +219,7 @@ export class DaemonClient {
         cwd: sub.cwd,
         agentId: sub.agentId,
         sessionId: sub.sessionId,
+        unreadCount: sub.unreadCount ?? 0,
       });
     } else if (!this.disposed) {
       void this.connect().catch(() => {});
