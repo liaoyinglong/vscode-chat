@@ -1,5 +1,6 @@
 import * as crypto from 'node:crypto';
 import * as http from 'node:http';
+import { getRequestListener } from '@hono/node-server';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 import type {
   DaemonBroadcastEvent,
@@ -19,7 +20,7 @@ import {
   normalizeWorkspacePath,
   saveDaemonConfig,
 } from './config.js';
-import { renderDashboardHtml } from './dashboard.js';
+import { createDaemonHttpApp } from './httpApp.js';
 import { formatKeepalivePrompt, type OpenSessionDescriptor } from './keepalive.js';
 import { type DashboardUsageRange, resolveUsageRange } from './sqliteStore.js';
 import { DaemonQuotaCache } from './usageService.js';
@@ -28,7 +29,6 @@ import { type WorkspaceRuntime, WorkspaceRuntimeManager } from './workspaceRunti
 export const DAEMON_VERSION = '0.1.0';
 export const DEFAULT_DAEMON_PORT = 53827;
 const KEEPALIVE_TICK_MS = 10_000;
-
 interface PanelSubscription {
   clientPanelId: string;
   workspaceKey: string;
@@ -118,9 +118,80 @@ export class DaemonServer {
       },
     });
 
-    this.httpServer = http.createServer((req, res) => {
-      void this.handleHttpRequest(req, res);
+    const httpApp = createDaemonHttpApp({
+      isLoopbackAddress: (remoteAddress) => this.isLoopbackAddress(remoteAddress),
+      isValidToken: (token) => this.isValidToken(token),
+      getHealth: () => {
+        let totalSubs = 0;
+        for (const panels of this.clientSubs.values()) {
+          totalSubs += panels.size;
+        }
+        return {
+          ok: true,
+          version: DAEMON_VERSION,
+          pid: process.pid,
+          port: this.actualPort,
+          uptimeMs: Date.now() - this.startedAt,
+          activeClients: this.clientSubs.size,
+          activeSubscriptions: totalSubs,
+          workspaces: this.workspaceManager.list().map((w) => w.workspaceKey),
+        };
+      },
+      getDashboardPayload: (range) => this.buildDashboardPayload(range),
+      focusSession: (workspaceKey, agentId, sessionId) =>
+        this.broadcastToWorkspace(normalizeWorkspacePath(workspaceKey), agentId, {
+          type: 'daemon/focusSession',
+          payload: { agentId, sessionId },
+        }),
+      setSessionKeepaliveEnabled: (workspaceKey, agentId, sessionId, enabled) => {
+        const applied = this.workspaceManager.setSessionKeepaliveEnabled(
+          workspaceKey,
+          agentId,
+          sessionId,
+          enabled
+        );
+        if (applied) {
+          const ws = this.findWorkspaceByKey(workspaceKey);
+          const status = ws?.getKeepaliveStatus(agentId, sessionId) ?? null;
+          if (status) {
+            this.broadcastToWorkspace(workspaceKey, agentId, {
+              type: 'daemon/keepaliveStatus',
+              payload: { sessionId, status },
+            });
+          }
+        }
+      },
+      setGlobalKeepalivePaused: (paused) => {
+        this.workspaceManager.setGlobalKeepalivePaused(paused);
+        for (const ws of this.workspaceManager.list()) {
+          this.broadcastKeepaliveStatusesForWorkspace(ws);
+        }
+      },
+      setAllSessionsKeepaliveEnabled: (enabled) => {
+        const updatedCount = this.workspaceManager.setAllSessionsKeepaliveEnabled(enabled);
+        for (const ws of this.workspaceManager.list()) {
+          this.broadcastKeepaliveStatusesForWorkspace(ws);
+        }
+        return updatedCount;
+      },
+      getConfig: () => this.config,
+      updateConfig: (patch) => {
+        const updated = this.updateConfig(patch);
+        for (const ws of this.workspaceManager.list()) {
+          this.broadcastKeepaliveStatusesForWorkspace(ws);
+        }
+        return updated;
+      },
+      refreshQuotas: () => this.quotaCache.getAll({ force: true }),
+      requestShutdown: () => {
+        setImmediate(() => {
+          this.onShutdownRequested?.();
+          void this.close();
+        });
+      },
     });
+    const listener = getRequestListener(httpApp.fetch);
+    this.httpServer = http.createServer(listener);
 
     this.wss = new WebSocketServer({ noServer: true });
     this.httpServer.on('upgrade', (req, socket, head) => {
@@ -249,310 +320,6 @@ export class DaemonServer {
       return false;
     }
     return crypto.timingSafeEqual(Buffer.from(candidate), Buffer.from(this.token));
-  }
-
-  private writeJson(res: http.ServerResponse, status: number, body: unknown): void {
-    const payload = JSON.stringify(body);
-    res.writeHead(status, {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Content-Length': Buffer.byteLength(payload),
-    });
-    res.end(payload);
-  }
-
-  private async readJsonBody(req: http.IncomingMessage): Promise<unknown> {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    for await (const chunk of req) {
-      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      total += buf.length;
-      if (total > 1024 * 1024) {
-        throw new Error('Request body too large');
-      }
-      chunks.push(buf);
-    }
-    if (chunks.length === 0) {
-      return {};
-    }
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  }
-
-  private async handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    const method = req.method ?? 'GET';
-    const url = new URL(req.url ?? '/', `http://${this.host}`);
-
-    if (method === 'GET' && url.pathname === '/health') {
-      let totalSubs = 0;
-      for (const panels of this.clientSubs.values()) {
-        totalSubs += panels.size;
-      }
-      const health: DaemonHealthResponse = {
-        ok: true,
-        pid: process.pid,
-        version: DAEMON_VERSION,
-        uptimeMs: Date.now() - this.startedAt,
-        workspaces: this.workspaceManager.list().map((w) => w.workspaceKey),
-        activeClients: this.clientSubs.size,
-        activeSubscriptions: totalSubs,
-      };
-      this.writeJson(res, 200, health);
-      return;
-    }
-
-    const isLoopback = this.isLoopbackAddress(req.socket.remoteAddress);
-
-    if (method === 'GET' && url.pathname === '/dashboard') {
-      if (!isLoopback) {
-        this.writeJson(res, 403, { error: 'Dashboard is only accessible from localhost' });
-        return;
-      }
-      const html = renderDashboardHtml();
-      res.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-store',
-        'Content-Length': Buffer.byteLength(html),
-      });
-      res.end(html);
-      return;
-    }
-
-    if (method === 'GET' && url.pathname === '/api/dashboard') {
-      if (!isLoopback && !this.isValidToken(this.extractBearerToken(req))) {
-        this.writeJson(res, 401, { error: 'Unauthorized' });
-        return;
-      }
-      const rawRange = url.searchParams.get('range');
-      const range: DashboardUsageRange =
-        rawRange === 'week' || rawRange === 'month' ? rawRange : 'day';
-      this.writeJson(res, 200, this.buildDashboardPayload(range));
-      return;
-    }
-
-    if (method === 'POST' && url.pathname === '/api/dashboard/focus') {
-      if (!isLoopback && !this.isValidToken(this.extractBearerToken(req))) {
-        this.writeJson(res, 401, { error: 'Unauthorized' });
-        return;
-      }
-      try {
-        const body = (await this.readJsonBody(req)) as {
-          workspaceKey?: unknown;
-          agentId?: unknown;
-          sessionId?: unknown;
-        };
-        if (
-          typeof body.workspaceKey !== 'string' ||
-          (body.agentId !== 'agy' && body.agentId !== 'pi') ||
-          typeof body.sessionId !== 'string' ||
-          !body.sessionId.trim()
-        ) {
-          this.writeJson(res, 400, {
-            error: 'Invalid payload: expected workspaceKey, agentId, sessionId',
-          });
-          return;
-        }
-        const normalizedWorkspace = normalizeWorkspacePath(body.workspaceKey);
-        const delivered = this.broadcastToWorkspace(normalizedWorkspace, body.agentId, {
-          type: 'daemon/focusSession',
-          payload: {
-            agentId: body.agentId,
-            sessionId: body.sessionId.trim(),
-          },
-        });
-        this.writeJson(res, 200, { ok: true, delivered });
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        this.writeJson(res, 500, { error: message });
-      }
-      return;
-    }
-
-    if (method === 'POST' && url.pathname === '/api/keepalive/session') {
-      if (!isLoopback && !this.isValidToken(this.extractBearerToken(req))) {
-        this.writeJson(res, 401, { error: 'Unauthorized' });
-        return;
-      }
-      try {
-        const body = (await this.readJsonBody(req)) as {
-          workspaceKey?: unknown;
-          agentId?: unknown;
-          sessionId?: unknown;
-          enabled?: unknown;
-        };
-        if (
-          typeof body.workspaceKey !== 'string' ||
-          !body.workspaceKey ||
-          (body.agentId !== 'agy' && body.agentId !== 'pi') ||
-          typeof body.sessionId !== 'string' ||
-          !body.sessionId ||
-          typeof body.enabled !== 'boolean'
-        ) {
-          this.writeJson(res, 400, {
-            error: 'Invalid payload: expected workspaceKey, agentId, sessionId, enabled',
-          });
-          return;
-        }
-        const applied = this.workspaceManager.setSessionKeepaliveEnabled(
-          body.workspaceKey,
-          body.agentId,
-          body.sessionId,
-          body.enabled
-        );
-        if (applied) {
-          const ws = this.findWorkspaceByKey(body.workspaceKey);
-          const status = ws?.getKeepaliveStatus(body.agentId, body.sessionId) ?? null;
-          if (status) {
-            this.broadcastToWorkspace(body.workspaceKey, body.agentId, {
-              type: 'daemon/keepaliveStatus',
-              payload: { sessionId: body.sessionId, status },
-            });
-          }
-        }
-        this.writeJson(res, 200, { ok: true, enabled: body.enabled });
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        this.writeJson(res, 500, { error: message });
-      }
-      return;
-    }
-
-    if (method === 'POST' && url.pathname === '/api/keepalive/pause') {
-      if (!isLoopback && !this.isValidToken(this.extractBearerToken(req))) {
-        this.writeJson(res, 401, { error: 'Unauthorized' });
-        return;
-      }
-      try {
-        const body = (await this.readJsonBody(req)) as { paused?: unknown };
-        if (typeof body.paused !== 'boolean') {
-          this.writeJson(res, 400, { error: 'Invalid payload: expected paused (boolean)' });
-          return;
-        }
-        this.workspaceManager.setGlobalKeepalivePaused(body.paused);
-        for (const ws of this.workspaceManager.list()) {
-          this.broadcastKeepaliveStatusesForWorkspace(ws);
-        }
-        this.writeJson(res, 200, { ok: true, paused: body.paused });
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        this.writeJson(res, 500, { error: message });
-      }
-      return;
-    }
-
-    if (method === 'POST' && url.pathname === '/api/keepalive/bulk') {
-      if (!isLoopback && !this.isValidToken(this.extractBearerToken(req))) {
-        this.writeJson(res, 401, { error: 'Unauthorized' });
-        return;
-      }
-      try {
-        const body = (await this.readJsonBody(req)) as { enabled?: unknown };
-        if (typeof body.enabled !== 'boolean') {
-          this.writeJson(res, 400, { error: 'Invalid payload: expected enabled (boolean)' });
-          return;
-        }
-        const updatedCount = this.workspaceManager.setAllSessionsKeepaliveEnabled(body.enabled);
-        for (const ws of this.workspaceManager.list()) {
-          this.broadcastKeepaliveStatusesForWorkspace(ws);
-        }
-        this.writeJson(res, 200, { ok: true, enabled: body.enabled, updatedCount });
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        this.writeJson(res, 500, { error: message });
-      }
-      return;
-    }
-
-    if (method === 'PATCH' && url.pathname === '/api/dashboard/config') {
-      if (!isLoopback && !this.isValidToken(this.extractBearerToken(req))) {
-        this.writeJson(res, 401, { error: 'Unauthorized' });
-        return;
-      }
-      try {
-        const body = (await this.readJsonBody(req)) as {
-          keepaliveAgents?: unknown;
-          keepaliveIntervalSeconds?: unknown;
-          keepaliveMaxDurationMinutes?: unknown;
-        };
-        const patch: Partial<DaemonConfigPayload> = {};
-        if (Array.isArray(body.keepaliveAgents)) {
-          patch.keepaliveAgents = body.keepaliveAgents.filter(
-            (a): a is AgentId => a === 'agy' || a === 'pi'
-          );
-        }
-        if (typeof body.keepaliveIntervalSeconds === 'number' && Number.isFinite(body.keepaliveIntervalSeconds)) {
-          patch.keepaliveIntervalSeconds = body.keepaliveIntervalSeconds;
-        }
-        if (
-          typeof body.keepaliveMaxDurationMinutes === 'number' &&
-          Number.isFinite(body.keepaliveMaxDurationMinutes)
-        ) {
-          patch.keepaliveMaxDurationMinutes = body.keepaliveMaxDurationMinutes;
-        }
-        const updated = this.updateConfig(patch);
-        for (const ws of this.workspaceManager.list()) {
-          this.broadcastKeepaliveStatusesForWorkspace(ws);
-        }
-        this.writeJson(res, 200, {
-          ok: true,
-          keepaliveConfig: {
-            enabledAgents: updated.keepaliveAgents,
-            intervalSeconds: updated.keepaliveIntervalSeconds,
-            maxDurationMinutes: updated.keepaliveMaxDurationMinutes,
-          },
-        });
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        this.writeJson(res, 500, { error: message });
-      }
-      return;
-    }
-
-    if (method === 'POST' && url.pathname === '/api/quotas/refresh') {
-      if (!isLoopback && !this.isValidToken(this.extractBearerToken(req))) {
-        this.writeJson(res, 401, { error: 'Unauthorized' });
-        return;
-      }
-      try {
-        const quotas = await this.quotaCache.getAll({ force: true });
-        this.writeJson(res, 200, { ok: true, quotas });
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        this.writeJson(res, 500, { error: message });
-      }
-      return;
-    }
-
-    if (!this.isValidToken(this.extractBearerToken(req))) {
-      this.writeJson(res, 401, { error: 'Unauthorized' });
-      return;
-    }
-
-    try {
-      if (method === 'GET' && url.pathname === '/api/config') {
-        this.writeJson(res, 200, this.config);
-        return;
-      }
-
-      if (method === 'PATCH' && url.pathname === '/api/config') {
-        const patch = (await this.readJsonBody(req)) as Partial<DaemonConfigPayload>;
-        const updated = this.updateConfig(patch);
-        this.writeJson(res, 200, updated);
-        return;
-      }
-
-      if (method === 'POST' && url.pathname === '/api/shutdown') {
-        this.writeJson(res, 200, { ok: true });
-        setImmediate(() => {
-          this.onShutdownRequested?.();
-          void this.close();
-        });
-        return;
-      }
-
-      this.writeJson(res, 404, { error: 'Not Found' });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      this.writeJson(res, 500, { error: message });
-    }
   }
 
   private isLoopbackAddress(remoteAddress?: string): boolean {

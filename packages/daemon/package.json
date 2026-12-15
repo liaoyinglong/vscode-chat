@@ -9,17 +9,28 @@
     "duneagent": "./dist/cli.js"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build:dashboard": "vite build --config vite.config.dashboard.mts",
+    "build": "tsc -p tsconfig.json && pnpm run build:dashboard",
+    "watch:dashboard": "vite build --config vite.config.dashboard.mts --watch",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p dashboard/tsconfig.json",
     "test": "vitest run test"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.14.0",
+    "@hono/node-server": "^2.1.11",
+    "@hono/zod-validator": "^0.9.1",
     "@vscode-chat/shared": "workspace:*",
+    "hono": "^5.0.2",
     "rxjs": "^7.8.2",
-    "ws": "^8.23.2"
+    "ws": "^8.23.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/ws": "^8.18.2"
+    "@stylexjs/stylex": "^0.19.2",
+    "@stylexjs/unplugin": "^0.19.2",
+    "@types/ws": "^8.18.2",
+    "solid-js": "^1.9.20",
+    "vite": "^8.4.2",
+    "vite-plugin-solid": "^2.11.17"
   }
 }

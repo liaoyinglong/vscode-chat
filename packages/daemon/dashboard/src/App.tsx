@@ -1,0 +1,613 @@
+import * as stylex from '@stylexjs/stylex';
+import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { api } from './api';
+import type { AgentId, DashboardPayload, DashboardSession, UsageRange } from './types';
+import {
+  fmtAgo,
+  fmtCompact,
+  fmtDuration,
+  isNeedsAttention,
+  loadSavedRange,
+  saveRange,
+  sessionCompositeKey,
+} from './utils';
+import { UsageHero } from './components/UsageHero';
+import { QuotaHero } from './components/QuotaHero';
+import { SessionsSection } from './components/SessionsSection';
+import { SessionDrawer } from './components/SessionDrawer';
+import { SettingsPopover } from './components/SettingsPopover';
+
+const POLL_MS = 5000;
+
+const styles = stylex.create({
+  topbarWrap: {
+    position: 'sticky',
+    top: 0,
+    zIndex: 20,
+    backgroundColor: 'var(--bg)',
+    borderBottomWidth: 1,
+    borderBottomStyle: 'solid',
+    borderBottomColor: 'var(--line)',
+  },
+  topbar: {
+    maxWidth: 960,
+    marginInline: 'auto',
+    height: 48,
+    paddingInline: 24,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  brand: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 10,
+    minWidth: 0,
+  },
+  wordmark: {
+    fontSize: 14,
+    fontWeight: 600,
+    letterSpacing: '-0.01em',
+    color: 'var(--text)',
+  },
+  connStatus: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 6,
+    fontSize: 12,
+    color: 'var(--muted)',
+  },
+  connDot: {
+    width: 7,
+    height: 7,
+    borderRadius: '50%',
+    backgroundColor: 'var(--accent)',
+    flexShrink: 0,
+  },
+  connDotStale: {
+    backgroundColor: 'var(--warn)',
+  },
+  connDotOffline: {
+    backgroundColor: 'var(--danger)',
+  },
+  sep: {
+    color: 'var(--faint)',
+    fontSize: 12,
+  },
+  updatedAgo: {
+    fontSize: 12,
+    color: 'var(--faint)',
+    fontVariantNumeric: 'tabular-nums',
+    whiteSpace: 'nowrap',
+  },
+  updatedAgoStale: {
+    color: 'var(--warn)',
+  },
+  topbarActions: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
+  },
+  keepaliveBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 7,
+    height: 28,
+    paddingInline: 10,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: 'var(--line)',
+    backgroundColor: 'transparent',
+    color: 'var(--text)',
+    fontSize: 12,
+    fontWeight: 500,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+    ':hover': {
+      backgroundColor: 'var(--hover)',
+    },
+  },
+  keepaliveBtnPaused: {
+    borderColor: 'color-mix(in srgb, var(--warn) 40%, var(--line))',
+    color: 'var(--warn)',
+  },
+  kaDot: {
+    width: 6,
+    height: 6,
+    borderRadius: '50%',
+    backgroundColor: 'var(--accent)',
+    flexShrink: 0,
+  },
+  kaDotPaused: {
+    backgroundColor: 'var(--warn)',
+  },
+  settingsAnchor: {
+    position: 'relative',
+  },
+  iconBtn: {
+    width: 28,
+    height: 28,
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 6,
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    color: 'var(--muted)',
+    cursor: 'pointer',
+    ':hover': {
+      backgroundColor: 'var(--hover)',
+      color: 'var(--text)',
+    },
+  },
+  shell: {
+    maxWidth: 960,
+    marginInline: 'auto',
+    paddingBlock: 24,
+    paddingInline: 24,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 32,
+  },
+  banner: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingBlock: 9,
+    paddingInline: 12,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    fontSize: 12,
+  },
+  bannerErr: {
+    borderColor: 'color-mix(in srgb, var(--danger) 35%, var(--line))',
+    backgroundColor: 'color-mix(in srgb, var(--danger) 7%, transparent)',
+    color: 'var(--danger)',
+  },
+  bannerWarn: {
+    borderColor: 'color-mix(in srgb, var(--warn) 35%, var(--line))',
+    backgroundColor: 'color-mix(in srgb, var(--warn) 7%, transparent)',
+    color: 'var(--warn)',
+  },
+  bannerLeft: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+  },
+  resumeBtn: {
+    height: 24,
+    paddingInline: 10,
+    borderRadius: 5,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--warn) 45%, transparent)',
+    backgroundColor: 'transparent',
+    color: 'var(--warn)',
+    fontSize: 12,
+    fontWeight: 500,
+    cursor: 'pointer',
+    ':hover': {
+      backgroundColor: 'color-mix(in srgb, var(--warn) 12%, transparent)',
+    },
+  },
+  heroGrid: {
+    display: 'grid',
+    gridTemplateColumns: {
+      default: '1fr 1fr',
+      '@media (max-width: 720px)': '1fr',
+    },
+    gap: 32,
+    paddingBottom: 28,
+    borderBottomWidth: 1,
+    borderBottomStyle: 'solid',
+    borderBottomColor: 'var(--line)',
+  },
+  footer: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 12,
+    paddingTop: 16,
+    borderTopWidth: 1,
+    borderTopStyle: 'solid',
+    borderTopColor: 'var(--line)',
+    fontSize: 12,
+    color: 'var(--faint)',
+    fontVariantNumeric: 'tabular-nums',
+  },
+  toastHost: {
+    position: 'fixed',
+    bottom: 20,
+    left: '50%',
+    transform: 'translateX(-50%)',
+    zIndex: 60,
+    pointerEvents: 'none',
+  },
+  toast: {
+    paddingBlock: 7,
+    paddingInline: 12,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: 'var(--line)',
+    backgroundColor: 'var(--surface)',
+    color: 'var(--text)',
+    fontSize: 12,
+    fontWeight: 500,
+    boxShadow: '0 4px 16px rgba(0, 0, 0, 0.12)',
+  },
+  toastErr: {
+    borderColor: 'color-mix(in srgb, var(--danger) 40%, var(--line))',
+    color: 'var(--danger)',
+  },
+});
+
+export function App() {
+  const [data, setData] = createSignal<DashboardPayload | null>(null);
+  const [fetchedAt, setFetchedAt] = createSignal<number>(0);
+  const [now, setNow] = createSignal<number>(Date.now());
+  const [range, setRange] = createSignal<UsageRange>(loadSavedRange());
+  const [errorMsg, setErrorMsg] = createSignal<string>('');
+  const [selectedKey, setSelectedKey] = createSignal<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = createSignal(false);
+  const [refreshingQuota, setRefreshingQuota] = createSignal(false);
+  const [toastState, setToastState] = createSignal<{ text: string; isError: boolean } | null>(null);
+
+  let settingsBtnRef: HTMLButtonElement | undefined;
+  let toastTimer: number | undefined;
+  let inFlight = false;
+  let pendingReload = false;
+
+  const toast = (text: string, isError = false) => {
+    setToastState({ text, isError });
+    if (toastTimer !== undefined) window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => setToastState(null), 2600);
+  };
+
+  const load = async (targetRange?: UsageRange) => {
+    const requestedRange = targetRange ?? range();
+    if (inFlight) {
+      pendingReload = true;
+      return;
+    }
+    inFlight = true;
+    try {
+      const res = await api.api.dashboard.$get(
+        { query: { range: requestedRange } },
+        { init: { cache: 'no-store' } }
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const payload = (await res.json()) as unknown as DashboardPayload;
+      setData(payload);
+      setFetchedAt(Date.now());
+      setErrorMsg('');
+    } catch {
+      setErrorMsg("Can't reach daemon. Retrying…");
+    } finally {
+      inFlight = false;
+      if (pendingReload) {
+        pendingReload = false;
+        void load();
+      }
+    }
+  };
+
+  const handleRangeChange = (next: UsageRange) => {
+    if (next === range()) return;
+    setRange(next);
+    saveRange(next);
+    void load(next);
+  };
+
+  const toggleGlobalPause = async (paused: boolean) => {
+    try {
+      const res = await api.api.keepalive.pause.$post({ json: { paused } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      toast(paused ? 'Keepalive paused' : 'Keepalive resumed');
+      await load();
+    } catch (err) {
+      toast(`Failed to update keepalive: ${err instanceof Error ? err.message : String(err)}`, true);
+    }
+  };
+
+  const toggleSessionKeepalive = async (s: DashboardSession, nextEnabled: boolean) => {
+    try {
+      const res = await api.api.keepalive.session.$post({
+        json: {
+          workspaceKey: s.workspaceKey,
+          agentId: s.agentId,
+          sessionId: s.sessionId,
+          enabled: nextEnabled,
+        },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      toast(nextEnabled ? 'Keepalive enabled' : 'Keepalive paused');
+      await load();
+    } catch (err) {
+      toast(`Failed to update keepalive: ${err instanceof Error ? err.message : String(err)}`, true);
+    }
+  };
+
+  const bulkToggle = async (enabled: boolean) => {
+    try {
+      const res = await api.api.keepalive.bulk.$post({ json: { enabled } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      toast(enabled ? 'Turned all on' : 'Turned all off');
+      await load();
+    } catch (err) {
+      toast(`Bulk update failed: ${err instanceof Error ? err.message : String(err)}`, true);
+    }
+  };
+
+  const refreshQuota = async () => {
+    setRefreshingQuota(true);
+    try {
+      const res = await api.api.quotas.refresh.$post();
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await load();
+      toast('Quota refreshed');
+    } catch (err) {
+      toast(`Quota refresh failed: ${err instanceof Error ? err.message : String(err)}`, true);
+    } finally {
+      setRefreshingQuota(false);
+    }
+  };
+
+  const saveSettings = async (patch: {
+    keepaliveAgents: AgentId[];
+    keepaliveIntervalSeconds: number;
+    keepaliveMaxDurationMinutes: number;
+  }): Promise<boolean> => {
+    try {
+      const res = await api.api.dashboard.config.$patch({ json: patch });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      toast('Settings saved');
+      await load();
+      return true;
+    } catch (err) {
+      toast(`Save failed: ${err instanceof Error ? err.message : String(err)}`, true);
+      return false;
+    }
+  };
+
+  const copyText = (text: string) => {
+    if (!navigator.clipboard) {
+      toast('Clipboard unavailable', true);
+      return;
+    }
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => toast('Copied'))
+      .catch(() => toast('Copy failed', true));
+  };
+
+  createEffect(() => {
+    const d = data();
+    if (!d) {
+      document.title = 'Dune';
+      return;
+    }
+    const u = d.todayUsage;
+    const totalAll = Number(u.inputTokens || 0) + Number(u.outputTokens || 0) + Number(u.cacheReadTokens || 0);
+    let tightestLeft: number | null = null;
+    for (const q of Object.values(d.quotas ?? {})) {
+      if (!q || !Array.isArray(q.windows)) continue;
+      for (const w of q.windows) {
+        const used = Math.max(0, Math.min(100, Number(w.usedPercent || 0)));
+        const left = Math.round(100 - used);
+        if (tightestLeft === null || left < tightestLeft) tightestLeft = left;
+      }
+    }
+    const attentionCount = d.sessions.filter(isNeedsAttention).length;
+    const hasResponding = d.sessions.some(
+      (s) => s.replyState === 'responding' || s.replyState === 'running_tool'
+    );
+    const prefix = attentionCount > 0 ? `✦${attentionCount} ` : hasResponding ? '● ' : '';
+    const tokPart = fmtCompact(totalAll);
+    document.title =
+      prefix + (tightestLeft !== null ? `${tokPart} · ${tightestLeft}% left — Dune` : `${tokPart} — Dune`);
+  });
+
+  const selectedSession = createMemo(() => {
+    const key = selectedKey();
+    const d = data();
+    if (!key || !d) return null;
+    return d.sessions.find((s) => sessionCompositeKey(s) === key) ?? null;
+  });
+
+  const isStale = createMemo(() => fetchedAt() > 0 && now() - fetchedAt() > 15_000);
+  const globalPaused = createMemo(() => Boolean(data()?.daemon.globalKeepalivePaused));
+  const liveUptime = createMemo(() => {
+    const d = data();
+    if (!d) return '—';
+    return fmtDuration(Number(d.daemon.uptimeMs || 0) + Math.max(0, now() - fetchedAt()));
+  });
+
+  onMount(() => {
+    void load();
+    const pollTimer = window.setInterval(() => void load(), POLL_MS);
+    const tickTimer = window.setInterval(() => setNow(Date.now()), 1000);
+    const onFocus = () => void load();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void load();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    onCleanup(() => {
+      window.clearInterval(pollTimer);
+      window.clearInterval(tickTimer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (toastTimer !== undefined) window.clearTimeout(toastTimer);
+    });
+  });
+
+  return (
+    <>
+      <div {...stylex.props(styles.topbarWrap)}>
+        <header {...stylex.props(styles.topbar)}>
+          <div {...stylex.props(styles.brand)}>
+            <h1 {...stylex.props(styles.wordmark)}>Dune</h1>
+            <span {...stylex.props(styles.connStatus)}>
+              <span
+                {...stylex.props(
+                  styles.connDot,
+                  Boolean(errorMsg()) && styles.connDotOffline,
+                  !errorMsg() && isStale() && styles.connDotStale
+                )}
+              />
+              <span>{errorMsg() ? 'Offline' : isStale() ? 'Stale' : data() ? 'Live' : 'Connecting'}</span>
+            </span>
+            <span {...stylex.props(styles.sep)}>·</span>
+            <span {...stylex.props(styles.updatedAgo, isStale() && styles.updatedAgoStale)}>
+              {fetchedAt() ? `Updated ${fmtAgo(fetchedAt(), now())}` : 'Updated —'}
+            </span>
+          </div>
+
+          <div {...stylex.props(styles.topbarActions)}>
+            <button
+              {...stylex.props(styles.keepaliveBtn, globalPaused() && styles.keepaliveBtnPaused)}
+              type="button"
+              onClick={() => void toggleGlobalPause(!globalPaused())}
+            >
+              <span {...stylex.props(styles.kaDot, globalPaused() && styles.kaDotPaused)} />
+              <span>{globalPaused() ? 'Keepalive: Paused' : 'Keepalive: On'}</span>
+            </button>
+            <div {...stylex.props(styles.settingsAnchor)}>
+              <button
+                ref={settingsBtnRef}
+                {...stylex.props(styles.iconBtn)}
+                type="button"
+                aria-label="Settings"
+                title="Settings"
+                aria-haspopup="dialog"
+                aria-expanded={settingsOpen()}
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  setSettingsOpen(!settingsOpen());
+                }}
+              >
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="8" cy="8" r="2.3" />
+                  <path d="M13.2 8a5.2 5.2 0 0 0-.08-.9l1.45-1.13-1.35-2.34-1.76.6a5.2 5.2 0 0 0-1.56-.9L9.6 1.5H6.4l-.3 1.83a5.2 5.2 0 0 0-1.56.9l-1.76-.6L1.43 5.97 2.88 7.1a5.2 5.2 0 0 0 0 1.8l-1.45 1.13 1.35 2.34 1.76-.6c.48.38 1 .68 1.56.9l.3 1.83h3.2l.3-1.83c.56-.22 1.08-.52 1.56-.9l1.76.6 1.35-2.34-1.45-1.13c.05-.3.08-.6.08-.9Z" />
+                </svg>
+              </button>
+              <SettingsPopover
+                open={settingsOpen()}
+                config={data()?.keepaliveConfig ?? null}
+                anchorEl={settingsBtnRef}
+                onClose={() => setSettingsOpen(false)}
+                onSave={saveSettings}
+              />
+            </div>
+          </div>
+        </header>
+      </div>
+
+      <main {...stylex.props(styles.shell)}>
+        <Show when={errorMsg()}>
+          <div {...stylex.props(styles.banner, styles.bannerErr)} role="alert">
+            <div {...stylex.props(styles.bannerLeft)}>
+              <span>{errorMsg()}</span>
+            </div>
+          </div>
+        </Show>
+
+        <Show when={globalPaused()}>
+          <div {...stylex.props(styles.banner, styles.bannerWarn)} role="status">
+            <div {...stylex.props(styles.bannerLeft)}>
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="8" cy="8" r="6.2" />
+                <path d="M6.4 5.6v4.8M9.6 5.6v4.8" />
+              </svg>
+              <span>Keepalive is paused. Session caches may expire.</span>
+            </div>
+            <button
+              {...stylex.props(styles.resumeBtn)}
+              type="button"
+              onClick={() => void toggleGlobalPause(false)}
+            >
+              Resume
+            </button>
+          </div>
+        </Show>
+
+        <section {...stylex.props(styles.heroGrid)} aria-label="Token usage and quota">
+          <UsageHero data={data()} range={range()} onRangeChange={handleRangeChange} />
+          <QuotaHero
+            data={data()}
+            now={now()}
+            refreshing={refreshingQuota()}
+            onRefresh={() => void refreshQuota()}
+          />
+        </section>
+
+        <SessionsSection
+          sessions={data()?.sessions ?? []}
+          archivedSessions={data()?.archivedSessions ?? []}
+          range={range()}
+          now={now()}
+          selectedKey={selectedKey()}
+          onSelectSession={(key) => setSelectedKey(key)}
+          onToggleKeepalive={toggleSessionKeepalive}
+          onBulkToggle={bulkToggle}
+        />
+
+        <footer {...stylex.props(styles.footer)}>
+          <span>
+            PID {data()?.daemon.pid ?? '—'} · :{data()?.daemon.port ?? '—'} ·{' '}
+            {data()?.daemon.activeClients ?? 0} clients · {data()?.daemon.workspaceCount ?? 0} workspaces · Up{' '}
+            {liveUptime()}
+          </span>
+          <span>
+            {fetchedAt() ? `Last updated ${fmtAgo(fetchedAt(), now())}` : 'Waiting for first sync…'} · Synced every 5s · Local only
+          </span>
+        </footer>
+      </main>
+
+      <SessionDrawer
+        session={selectedSession()}
+        range={range()}
+        now={now()}
+        onClose={() => setSelectedKey(null)}
+        onCopy={copyText}
+      />
+
+      <div {...stylex.props(styles.toastHost)} aria-live="polite">
+        <Show when={toastState()}>
+          {(t) => (
+            <div {...stylex.props(styles.toast, t().isError && styles.toastErr)} role="status">
+              {t().text}
+            </div>
+          )}
+        </Show>
+      </div>
+    </>
+  );
+}
