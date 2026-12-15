@@ -21,11 +21,6 @@ export default defineConfig({
     sourcemap: true,
     rollupOptions: {
       input: path.resolve(__dirname, 'index.html'),
-      output: {
-        entryFileNames: 'dashboard.js',
-        chunkFileNames: 'chunks/[name].js',
-        assetFileNames: 'assets/[name]-[hash][extname]',
-      },
     },
   },
   server: {
