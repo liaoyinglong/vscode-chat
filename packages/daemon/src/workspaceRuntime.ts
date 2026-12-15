@@ -28,6 +28,8 @@ import {
   type DailySessionUsageRow,
   type DailyUsageTotals,
   DuneSqliteStore,
+  type SessionRangeUsageRow,
+  type UsageRangeTotals,
 } from './sqliteStore.js';
 import { readGitBranch } from './usageService.js';
 
@@ -619,6 +621,18 @@ export class WorkspaceRuntimeManager {
 
   public getDailyUsageHistory(days = 14): DailyUsageTotals[] {
     return this.sqliteStore.getDailyUsageHistory(days);
+  }
+
+  public getUsageSummaryByRange(startDate: string, endDate: string): UsageRangeTotals {
+    return this.sqliteStore.getUsageSummaryByRange(startDate, endDate);
+  }
+
+  public getUsageBySessionByRange(startDate: string, endDate: string): SessionRangeUsageRow[] {
+    return this.sqliteStore.getUsageBySessionByRange(startDate, endDate);
+  }
+
+  public getDailyUsageSeriesByRange(startDate: string, endDate: string): DailyUsageTotals[] {
+    return this.sqliteStore.getDailyUsageSeriesByRange(startDate, endDate);
   }
 
   public isGlobalKeepalivePaused(): boolean {

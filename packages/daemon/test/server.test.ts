@@ -167,18 +167,49 @@ describe('DaemonServer HTTP & WS', () => {
       const payload = (await apiRes.json()) as {
         daemon: { port: number; workspaceCount: number; globalKeepalivePaused: boolean };
         keepaliveConfig: { enabledAgents: string[]; intervalSeconds: number; maxDurationMinutes: number };
+        range: string;
         todayUsage: { inputTokens: number; outputTokens: number; cacheReadTokens: number };
         usageHistory: unknown[];
+        periodUsage: { inputTokens: number; outputTokens: number; cacheReadTokens: number };
+        periodSeries: unknown[];
+        previousPeriodTotal: number;
+        previousPeriodLabel: string;
         sessions: unknown[];
         archivedSessions: unknown[];
       };
       expect(payload.daemon.port).toBe(info.port);
       expect(payload.daemon.globalKeepalivePaused).toBe(false);
       expect(payload.keepaliveConfig.intervalSeconds).toBeGreaterThan(0);
+      expect(payload.range).toBe('day');
       expect(payload.todayUsage.inputTokens).toBe(0);
       expect(payload.usageHistory).toHaveLength(14);
+      expect(payload.periodUsage.inputTokens).toBe(0);
+      expect(payload.periodSeries).toHaveLength(14);
+      expect(payload.previousPeriodLabel).toBe('vs 7-day avg');
       expect(payload.sessions).toEqual([]);
       expect(payload.archivedSessions).toEqual([]);
+
+      const weekRes = await fetch(`${base}/api/dashboard?range=week`);
+      expect(weekRes.status).toBe(200);
+      const weekPayload = (await weekRes.json()) as {
+        range: string;
+        periodSeries: unknown[];
+        previousPeriodLabel: string;
+      };
+      expect(weekPayload.range).toBe('week');
+      expect(weekPayload.periodSeries).toHaveLength(7);
+      expect(weekPayload.previousPeriodLabel).toBe('vs last week');
+
+      const monthRes = await fetch(`${base}/api/dashboard?range=month`);
+      expect(monthRes.status).toBe(200);
+      const monthPayload = (await monthRes.json()) as {
+        range: string;
+        periodSeries: unknown[];
+        previousPeriodLabel: string;
+      };
+      expect(monthPayload.range).toBe('month');
+      expect(monthPayload.periodSeries.length).toBeGreaterThanOrEqual(28);
+      expect(monthPayload.previousPeriodLabel).toBe('vs last month');
 
       const pauseRes = await fetch(`${base}/api/keepalive/pause`, {
         method: 'POST',

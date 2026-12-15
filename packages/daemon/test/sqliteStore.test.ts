@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { DuneSqliteStore } from '../src/sqliteStore.js';
+import { DuneSqliteStore, resolveUsageRange } from '../src/sqliteStore.js';
 
 const PNG_1X1_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
@@ -245,6 +245,89 @@ describe('DuneSqliteStore', () => {
       }
     } finally {
       store2.close();
+    }
+  });
+
+  it('resolves calendar day/week/month ranges and aggregates usage across dates', () => {
+    const wednesday = new Date(2026, 11, 16); // Wed Dec 16, 2026
+    expect(resolveUsageRange('day', wednesday)).toMatchObject({
+      range: 'day',
+      startDate: '2026-12-16',
+      endDate: '2026-12-16',
+      prevKind: 'avg',
+      prevLabel: 'vs 7-day avg',
+    });
+    expect(resolveUsageRange('week', wednesday)).toMatchObject({
+      range: 'week',
+      startDate: '2026-12-14',
+      endDate: '2026-12-16',
+      seriesStartDate: '2026-12-14',
+      seriesEndDate: '2026-12-20',
+      prevStartDate: '2026-12-07',
+      prevEndDate: '2026-12-13',
+      prevKind: 'total',
+      prevLabel: 'vs last week',
+    });
+    expect(resolveUsageRange('month', wednesday)).toMatchObject({
+      range: 'month',
+      startDate: '2026-12-01',
+      endDate: '2026-12-16',
+      seriesStartDate: '2026-12-01',
+      seriesEndDate: '2026-12-31',
+      prevStartDate: '2026-11-01',
+      prevEndDate: '2026-11-30',
+      prevKind: 'total',
+      prevLabel: 'vs last month',
+    });
+
+    const homeDir = makeTempDir();
+    const store = new DuneSqliteStore({ homeDir, gcIntervalMs: 0 });
+    try {
+      store.addDailyUsage({
+        date: '2026-12-14',
+        workspaceKey: '/repo-a',
+        agentId: 'agy',
+        sessionId: 's1',
+        title: 'Early',
+        inputTokens: 100,
+        outputTokens: 20,
+        cacheReadTokens: 300,
+      });
+      store.addDailyUsage({
+        date: '2026-12-16',
+        workspaceKey: '/repo-a',
+        agentId: 'agy',
+        sessionId: 's1',
+        title: 'Latest',
+        inputTokens: 50,
+        outputTokens: 10,
+        cacheReadTokens: 200,
+      });
+      expect(store.getUsageSummaryByRange('2026-12-14', '2026-12-16')).toEqual({
+        startDate: '2026-12-14',
+        endDate: '2026-12-16',
+        inputTokens: 150,
+        outputTokens: 30,
+        cacheReadTokens: 500,
+      });
+      const rows = store.getUsageBySessionByRange('2026-12-14', '2026-12-16');
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        workspaceKey: '/repo-a',
+        agentId: 'agy',
+        sessionId: 's1',
+        title: 'Latest',
+        inputTokens: 150,
+        outputTokens: 30,
+        cacheReadTokens: 500,
+      });
+      const series = store.getDailyUsageSeriesByRange('2026-12-14', '2026-12-20');
+      expect(series).toHaveLength(7);
+      expect(series[0].inputTokens).toBe(100);
+      expect(series[1].inputTokens).toBe(0);
+      expect(series[2].inputTokens).toBe(50);
+    } finally {
+      store.close();
     }
   });
 });

@@ -71,12 +71,15 @@ Below 720px the two hero halves stack: Today first, then Quota.
 - Right: `Keepalive: On` / `Keepalive: Paused` text button (toggles global pause), `⚙` icon button (opens Settings popover). Theme follows OS; no theme toggle.
 - Removed from top bar: PID, port, clients, workspaces, uptime → footer. Manual refresh button → removed (5s poll + re-focus refresh is enough).
 
-### 4.2 Hero — Today
+### 4.2 Hero — Usage (`Today` / `Week` / `Month`)
 
-- Big number: total tokens, compact format (`1.24M`, `312K`), 48px, weight 600, tabular.
+- Header row pairs the section label (`TODAY` / `THIS WEEK` / `THIS MONTH`) with a compact segmented switcher: `Today` / `Week` / `Month` (persisted in `localStorage`).
+- Calendar ranges use local time: `Today` (today), `Week` (ISO Mon–Sun), `Month` (1st to last day of month).
+- Big number: total tokens for the selected range, compact format (`1.24M`, `312K`), 48px, weight 600, tabular.
 - One sub line: `82% cached · 214K in · 18K out`. No stacked bar, no legend grid.
-- 14-day sparkline, 120×24px, no axes, today's bar in accent. Hover shows `Dec 12 · 980K`. Replaces the `Today / 7d / 14d` segmented control and the bar chart.
-- Delta vs 7-day average: `+12% vs 7-day avg`, muted. No green/red; it is information, not judgement.
+- Sparkline: 14-day bars for `Today`, 7 Mon–Sun bars for `Week`, daily month bars for `Month`; today's bar in accent, future days muted. Hover shows `Dec 12 · 980K`.
+- Delta: `+12% vs 7-day avg` (`Today`), `vs last week` (`Week`), or `vs last month` (`Month`), muted. No green/red; it is information, not judgement.
+- Active session token counts/sorting, drawer token section, and closed sessions list all follow the selected period. Browser tab title (`document.title`) always keeps today's tokens + tightest quota.
 
 ### 4.3 Hero — Quota
 
@@ -147,7 +150,7 @@ Only two, full width under the top bar, one line each:
 | Manual refresh | Remove; poll + refresh on tab focus |
 | Token ledger hero (cache hit rate as main number) | Replace: total tokens is the main number, hit rate goes to the sub line |
 | Stacked bar + legend grid | Remove; one sub line |
-| `Today / 7d / 14d` tabs + bar chart | Replace with 14-day sparkline |
+| `Today / 7d / 14d` tabs + bar chart | Replace with calendar `Today / Week / Month` switcher + sparkline |
 | Quota windows card | Promote to hero; show remaining |
 | Keepalive stats row (total / on / capped / errors) | Remove; glyphs in the session list cover it |
 | Sessions: list/workspace view, filter tabs, sort select | Remove |

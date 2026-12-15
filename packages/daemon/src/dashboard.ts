@@ -1655,6 +1655,58 @@ export function renderDashboardHtml(): string {
     margin-bottom: 12px;
   }
 
+  .usage-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .usage-header .section-label {
+    margin-bottom: 0;
+  }
+
+  .range-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: transparent;
+  }
+
+  .range-tab {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    padding: 2px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: background 120ms ease-out, color 120ms ease-out;
+  }
+
+  .range-tab:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  .range-tab.active {
+    background: var(--active);
+    color: var(--text);
+  }
+
+  .range-tab:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
   .today-hero-num {
     font-size: 48px;
     line-height: 52px;
@@ -1694,7 +1746,8 @@ export function renderDashboardHtml(): string {
     display: inline-flex;
     align-items: flex-end;
     gap: 2px;
-    width: 120px;
+    min-width: 84px;
+    max-width: 180px;
     height: 24px;
   }
 
@@ -1704,6 +1757,14 @@ export function renderDashboardHtml(): string {
     background: var(--bar-past);
     transition: background 120ms ease-out;
     cursor: default;
+  }
+
+  .sparkline.month-mode .spark-bar {
+    width: 4px;
+  }
+
+  .spark-bar.future {
+    opacity: 0.35;
   }
 
   .spark-bar.today {
@@ -2393,15 +2454,22 @@ export function renderDashboardHtml(): string {
       <button class="btn btn-sm btn-warn" id="btn-resume-banner" type="button">Resume</button>
     </div>
 
-    <!-- Hero: Today + Quota -->
-    <section class="hero-grid telemetry" aria-label="Today tokens and quota">
+    <!-- Hero: Usage + Quota -->
+    <section class="hero-grid telemetry" aria-label="Token usage and quota">
       <div class="hero-col hero-today">
-        <div class="section-label">Today</div>
+        <div class="usage-header">
+          <div class="section-label" id="usage-period-label">Today</div>
+          <div class="range-tabs" id="range-tabs" role="tablist" aria-label="Usage period">
+            <button class="range-tab active" type="button" role="tab" aria-selected="true" data-range="day">Today</button>
+            <button class="range-tab" type="button" role="tab" aria-selected="false" data-range="week">Week</button>
+            <button class="range-tab" type="button" role="tab" aria-selected="false" data-range="month">Month</button>
+          </div>
+        </div>
         <div class="today-hero-num num" id="stat-total" title="0 tokens">—</div>
         <div class="today-hero-unit">tokens</div>
         <div class="today-subline num" id="today-subline">—</div>
         <div class="sparkline-row">
-          <div class="sparkline" id="sparkline" aria-label="14-day token sparkline">
+          <div class="sparkline" id="sparkline" aria-label="Token usage sparkline">
             <div class="sparkline-tip num" id="sparkline-tip" role="tooltip"></div>
           </div>
           <span class="sparkline-delta num" id="sparkline-delta"></span>
@@ -2568,10 +2636,26 @@ export function renderDashboardHtml(): string {
   };
 
   // ── State ──────────────────────────────────────────────
+  const RANGE_STORAGE_KEY = 'dune.dashboard.range';
+  const loadSavedRange = () => {
+    try {
+      const v = window.localStorage.getItem(RANGE_STORAGE_KEY);
+      if (v === 'week' || v === 'month' || v === 'day') return v;
+    } catch {}
+    return 'day';
+  };
+  const RANGE_META = {
+    day: { label: 'Today', closedSuffix: 'closed today', drawerTitle: 'Today tokens' },
+    week: { label: 'This week', closedSuffix: 'closed this week', drawerTitle: 'This week tokens' },
+    month: { label: 'This month', closedSuffix: 'closed this month', drawerTitle: 'This month tokens' },
+  };
+  const getRangeMeta = (r) => RANGE_META[r] || RANGE_META.day;
+  const getItemUsage = (item) => (item && (item.periodUsage || item.todayUsage)) || { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
+
   const state = {
     data: null,
     fetchedAt: 0,
-    range: 'today',
+    range: loadSavedRange(),
     view: 'list',
     filter: 'all',
     sort: 'usage',
@@ -2581,6 +2665,7 @@ export function renderDashboardHtml(): string {
     configDirty: false,
     archiveOpen: false,
     inFlight: false,
+    pendingReload: false,
   };
 
   const sessionCompositeKey = (s) => s.workspaceKey + ':' + s.agentId + ':' + s.sessionId;
@@ -2774,10 +2859,22 @@ export function renderDashboardHtml(): string {
   };
 
   // ── Render Usage & Sparkline ───────────────────────────
+  const syncRangeTabs = () => {
+    const labelEl = document.getElementById('usage-period-label');
+    if (labelEl) labelEl.textContent = getRangeMeta(state.range).label;
+    document.querySelectorAll('#range-tabs .range-tab').forEach((btn) => {
+      const active = btn.dataset.range === state.range;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+  };
+
   const renderUsage = () => {
+    syncRangeTabs();
     const data = state.data;
     if (!data) return;
-    const u = data.todayUsage || { date: '—', inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
+    const todayKey = (data.todayUsage && data.todayUsage.date) || '';
+    const u = data.periodUsage || data.todayUsage || { date: '—', inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
     const inTok = Number(u.inputTokens || 0);
     const outTok = Number(u.outputTokens || 0);
     const cacheTok = Number(u.cacheReadTokens || 0);
@@ -2796,21 +2893,29 @@ export function renderDashboardHtml(): string {
     sub.push(fmtCompact(outTok) + ' out');
     document.getElementById('today-subline').textContent = sub.join(' · ');
 
-    const history = Array.isArray(data.usageHistory) ? data.usageHistory.slice(-14) : [];
+    const rawSeries = Array.isArray(data.periodSeries)
+      ? data.periodSeries
+      : (Array.isArray(data.usageHistory) ? data.usageHistory.slice(-14) : []);
     const spark = document.getElementById('sparkline');
     const tipEl = document.getElementById('sparkline-tip');
     const deltaEl = document.getElementById('sparkline-delta');
+    spark.classList.toggle('month-mode', state.range === 'month');
 
-    const bars = history.map((d, idx) => {
+    const bars = rawSeries.map((d, idx) => {
       const tot = Number(d.inputTokens || 0) + Number(d.outputTokens || 0) + Number(d.cacheReadTokens || 0);
-      return { date: d.date, total: tot, isToday: d.date === u.date || idx === history.length - 1 };
+      const isToday = todayKey ? d.date === todayKey : idx === rawSeries.length - 1;
+      const isFuture = todayKey && d.date > todayKey;
+      return { date: d.date, total: tot, isToday, isFuture };
     });
     const maxDay = bars.reduce((m, b) => (b.total > m ? b.total : m), 0);
     spark.querySelectorAll('.spark-bar').forEach((el) => el.remove());
     bars.forEach((b) => {
       const div = document.createElement('div');
       const hPx = maxDay > 0 && b.total > 0 ? Math.max(2, Math.round((b.total / maxDay) * 24)) : 1;
-      div.className = 'spark-bar' + (b.isToday ? ' today' : '') + (b.total === 0 ? ' zero' : '');
+      div.className = 'spark-bar'
+        + (b.isToday ? ' today' : '')
+        + (b.isFuture ? ' future' : '')
+        + (b.total === 0 ? ' zero' : '');
       div.style.height = hPx + 'px';
       div.dataset.date = b.date || '';
       div.dataset.total = String(b.total);
@@ -2818,9 +2923,14 @@ export function renderDashboardHtml(): string {
     });
     if (tipEl && !spark.contains(tipEl)) spark.appendChild(tipEl);
 
-    const prior7 = bars.slice(Math.max(0, bars.length - 8), Math.max(0, bars.length - 1));
-    if (prior7.length > 0) {
-      const avg7 = prior7.reduce((s, b) => s + b.total, 0) / prior7.length;
+    const prevTotal = typeof data.previousPeriodTotal === 'number' ? data.previousPeriodTotal : null;
+    const prevLabel = data.previousPeriodLabel || 'vs 7-day avg';
+    if (prevTotal !== null && prevTotal > 0) {
+      const delta = Math.round(((totalAll - prevTotal) / prevTotal) * 100);
+      deltaEl.textContent = (delta >= 0 ? '+' : '') + delta + '% ' + prevLabel;
+    } else if (state.range === 'day') {
+      const prior7 = bars.slice(Math.max(0, bars.length - 8), Math.max(0, bars.length - 1));
+      const avg7 = prior7.length > 0 ? prior7.reduce((s, b) => s + b.total, 0) / prior7.length : 0;
       if (avg7 > 0) {
         const delta = Math.round(((totalAll - avg7) / avg7) * 100);
         deltaEl.textContent = (delta >= 0 ? '+' : '') + delta + '% vs 7-day avg';
@@ -2831,6 +2941,20 @@ export function renderDashboardHtml(): string {
       deltaEl.textContent = '';
     }
   };
+
+  document.getElementById('range-tabs').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('.range-tab');
+    if (!btn) return;
+    const nextRange = btn.dataset.range;
+    if (nextRange !== 'day' && nextRange !== 'week' && nextRange !== 'month') return;
+    if (nextRange === state.range) return;
+    state.range = nextRange;
+    try {
+      window.localStorage.setItem(RANGE_STORAGE_KEY, nextRange);
+    } catch {}
+    syncRangeTabs();
+    void load();
+  });
 
   document.getElementById('sparkline').addEventListener('mouseover', (ev) => {
     const bar = ev.target.closest('.spark-bar');
@@ -2931,7 +3055,7 @@ export function renderDashboardHtml(): string {
   const renderSessionRowHtml = (s) => {
     const key = sessionCompositeKey(s);
     const st = getSessionState(s);
-    const su = s.todayUsage || { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
+    const su = getItemUsage(s);
     const cacheTok = Number(su.cacheReadTokens || 0);
     const inTok = Number(su.inputTokens || 0);
     const outTok = Number(su.outputTokens || 0);
@@ -3000,8 +3124,10 @@ export function renderDashboardHtml(): string {
       : sessions;
 
     const sorted = filtered.slice().sort((a, b) => {
-      const ua = a.todayUsage ? (a.todayUsage.inputTokens + a.todayUsage.outputTokens + a.todayUsage.cacheReadTokens) : 0;
-      const ub = b.todayUsage ? (b.todayUsage.inputTokens + b.todayUsage.outputTokens + b.todayUsage.cacheReadTokens) : 0;
+      const pa = getItemUsage(a);
+      const pb = getItemUsage(b);
+      const ua = pa.inputTokens + pa.outputTokens + pa.cacheReadTokens;
+      const ub = pb.inputTokens + pb.outputTokens + pb.cacheReadTokens;
       if (ub !== ua) return ub - ua;
       return getSessionState(a).rank - getSessionState(b).rank;
     });
@@ -3029,19 +3155,24 @@ export function renderDashboardHtml(): string {
     }
     card.style.display = 'block';
     const sorted = list.slice().sort((a, b) => {
-      const ta = a.todayUsage.inputTokens + a.todayUsage.outputTokens + a.todayUsage.cacheReadTokens;
-      const tb = b.todayUsage.inputTokens + b.todayUsage.outputTokens + b.todayUsage.cacheReadTokens;
+      const ua = getItemUsage(a);
+      const ub = getItemUsage(b);
+      const ta = ua.inputTokens + ua.outputTokens + ua.cacheReadTokens;
+      const tb = ub.inputTokens + ub.outputTokens + ub.cacheReadTokens;
       return tb - ta;
     });
     const sum = sorted.reduce(
-      (acc, item) => acc + item.todayUsage.inputTokens + item.todayUsage.outputTokens + item.todayUsage.cacheReadTokens,
+      (acc, item) => {
+        const u = getItemUsage(item);
+        return acc + u.inputTokens + u.outputTokens + u.cacheReadTokens;
+      },
       0
     );
     document.getElementById('archive-summary').textContent =
-      sorted.length + ' closed today · ' + fmtCompact(sum) + ' tokens';
+      sorted.length + ' ' + getRangeMeta(state.range).closedSuffix + ' · ' + fmtCompact(sum) + ' tokens';
 
     document.getElementById('archive-body').innerHTML = sorted.map((item) => {
-      const u = item.todayUsage;
+      const u = getItemUsage(item);
       const cacheTok = Number(u.cacheReadTokens || 0);
       const inTok = Number(u.inputTokens || 0);
       const outTok = Number(u.outputTokens || 0);
@@ -3099,7 +3230,7 @@ export function renderDashboardHtml(): string {
       return;
     }
     const st = getSessionState(s);
-    const su = s.todayUsage || { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
+    const su = getItemUsage(s);
     const tot = su.inputTokens + su.outputTokens + su.cacheReadTokens;
     const promptTot = su.inputTokens + su.cacheReadTokens;
     const hitRate = promptTot > 0 ? ((su.cacheReadTokens / promptTot) * 100).toFixed(1) + '%' : '—';
@@ -3139,7 +3270,7 @@ export function renderDashboardHtml(): string {
       '</div></div>';
     }
 
-    html += '<div class="drawer-section"><div class="drawer-section-title">Today tokens</div><div class="kv-list">' +
+    html += '<div class="drawer-section"><div class="drawer-section-title">' + esc(getRangeMeta(state.range).drawerTitle) + '</div><div class="kv-list">' +
       '<div class="kv-row"><span class="kv-k">Total</span><span class="kv-v num">' + esc(fmtExact(tot)) + '</span></div>' +
       '<div class="kv-row"><span class="kv-k">Cache hit</span><span class="kv-v num">' + esc(hitRate) + '</span></div>' +
       '<div class="kv-row"><span class="kv-k">cached</span><span class="kv-v num">' + esc(fmtExact(su.cacheReadTokens)) + '</span></div>' +
@@ -3218,12 +3349,21 @@ export function renderDashboardHtml(): string {
 
   // ── Data Fetch & Mutations ─────────────────────────────
   const load = async () => {
-    if (state.inFlight) return;
+    if (state.inFlight) {
+      state.pendingReload = true;
+      return;
+    }
     state.inFlight = true;
+    const requestedRange = state.range;
     try {
-      const res = await fetch('/api/dashboard', { cache: 'no-store' });
+      const res = await fetch('/api/dashboard?range=' + encodeURIComponent(requestedRange), { cache: 'no-store' });
       if (!res.ok) throw new Error('HTTP ' + res.status);
-      state.data = await res.json();
+      const nextData = await res.json();
+      if (requestedRange !== state.range) {
+        state.pendingReload = true;
+        return;
+      }
+      state.data = nextData;
       state.fetchedAt = Date.now();
       showError('');
       renderAll();
@@ -3231,6 +3371,10 @@ export function renderDashboardHtml(): string {
       showError('Can\u2019t reach daemon. Retrying\u2026 (' + (err && err.message ? err.message : String(err)) + ')');
     } finally {
       state.inFlight = false;
+      if (state.pendingReload) {
+        state.pendingReload = false;
+        void load();
+      }
     }
   };
 

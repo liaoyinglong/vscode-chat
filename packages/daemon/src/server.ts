@@ -21,6 +21,7 @@ import {
 } from './config.js';
 import { renderDashboardHtml } from './dashboard.js';
 import { formatKeepalivePrompt, type OpenSessionDescriptor } from './keepalive.js';
+import { type DashboardUsageRange, resolveUsageRange } from './sqliteStore.js';
 import { DaemonQuotaCache } from './usageService.js';
 import { type WorkspaceRuntime, WorkspaceRuntimeManager } from './workspaceRuntime.js';
 
@@ -319,7 +320,10 @@ export class DaemonServer {
         this.writeJson(res, 401, { error: 'Unauthorized' });
         return;
       }
-      this.writeJson(res, 200, this.buildDashboardPayload());
+      const rawRange = url.searchParams.get('range');
+      const range: DashboardUsageRange =
+        rawRange === 'week' || rawRange === 'month' ? rawRange : 'day';
+      this.writeJson(res, 200, this.buildDashboardPayload(range));
       return;
     }
 
@@ -523,18 +527,54 @@ export class DaemonServer {
     );
   }
 
-  private buildDashboardPayload() {
+  private buildDashboardPayload(range: DashboardUsageRange = 'day') {
+    const resolved = resolveUsageRange(range);
     const todayUsage = this.workspaceManager.getDailyUsageSummary();
     const usageHistory = this.workspaceManager.getDailyUsageHistory(14);
-    const sessionUsageRows = this.workspaceManager.getDailyUsageBySession(todayUsage.date);
-    const usageMap = new Map<string, { inputTokens: number; outputTokens: number; cacheReadTokens: number }>();
-    for (const row of sessionUsageRows) {
-      usageMap.set(`${row.workspaceKey}:${row.agentId}:${row.sessionId}`, {
+    const todaySessionRows = this.workspaceManager.getDailyUsageBySession(todayUsage.date);
+    const todayUsageMap = new Map<string, { inputTokens: number; outputTokens: number; cacheReadTokens: number }>();
+    for (const row of todaySessionRows) {
+      todayUsageMap.set(`${row.workspaceKey}:${row.agentId}:${row.sessionId}`, {
         inputTokens: row.inputTokens,
         outputTokens: row.outputTokens,
         cacheReadTokens: row.cacheReadTokens,
       });
     }
+
+    const periodUsage =
+      range === 'day'
+        ? {
+            startDate: todayUsage.date,
+            endDate: todayUsage.date,
+            inputTokens: todayUsage.inputTokens,
+            outputTokens: todayUsage.outputTokens,
+            cacheReadTokens: todayUsage.cacheReadTokens,
+          }
+        : this.workspaceManager.getUsageSummaryByRange(resolved.startDate, resolved.endDate);
+    const periodSeries =
+      range === 'day'
+        ? usageHistory
+        : this.workspaceManager.getDailyUsageSeriesByRange(resolved.seriesStartDate, resolved.seriesEndDate);
+    const periodSessionRows =
+      range === 'day'
+        ? todaySessionRows.map((row) => ({
+            ...row,
+            startDate: row.date,
+            endDate: row.date,
+          }))
+        : this.workspaceManager.getUsageBySessionByRange(resolved.startDate, resolved.endDate);
+    const periodUsageMap = new Map<string, { inputTokens: number; outputTokens: number; cacheReadTokens: number }>();
+    for (const row of periodSessionRows) {
+      periodUsageMap.set(`${row.workspaceKey}:${row.agentId}:${row.sessionId}`, {
+        inputTokens: row.inputTokens,
+        outputTokens: row.outputTokens,
+        cacheReadTokens: row.cacheReadTokens,
+      });
+    }
+
+    const prevSummary = this.workspaceManager.getUsageSummaryByRange(resolved.prevStartDate, resolved.prevEndDate);
+    const prevSumTotal = prevSummary.inputTokens + prevSummary.outputTokens + prevSummary.cacheReadTokens;
+    const previousPeriodTotal = resolved.prevKind === 'avg' ? prevSumTotal / 7 : prevSumTotal;
 
     const activeSessionKeys = new Set<string>();
     const sessions = [];
@@ -544,7 +584,12 @@ export class DaemonServer {
       for (const s of ws.keepalive.listSessions()) {
         const compositeKey = `${ws.workspaceKey}:${s.agentId}:${s.sessionId}`;
         activeSessionKeys.add(compositeKey);
-        const usage = usageMap.get(compositeKey) ?? {
+        const usage = todayUsageMap.get(compositeKey) ?? {
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+        };
+        const pUsage = periodUsageMap.get(compositeKey) ?? {
           inputTokens: 0,
           outputTokens: 0,
           cacheReadTokens: 0,
@@ -589,12 +634,13 @@ export class DaemonServer {
           sending: s.sending,
           lastError: s.lastError,
           todayUsage: usage,
+          periodUsage: pUsage,
         });
       }
     }
 
     const archivedSessions = [];
-    for (const row of sessionUsageRows) {
+    for (const row of periodSessionRows) {
       const compositeKey = `${row.workspaceKey}:${row.agentId}:${row.sessionId}`;
       if (activeSessionKeys.has(compositeKey)) {
         continue;
@@ -604,6 +650,11 @@ export class DaemonServer {
         continue;
       }
       const ws = this.findWorkspaceByKey(row.workspaceKey);
+      const tUsage = todayUsageMap.get(compositeKey) ?? {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+      };
       archivedSessions.push({
         workspaceKey: row.workspaceKey,
         agentId: row.agentId,
@@ -611,7 +662,8 @@ export class DaemonServer {
         title: ws?.getSessionTitle(row.agentId, row.sessionId) ?? row.title ?? null,
         createdAt: ws?.getSessionCreatedAt(row.agentId, row.sessionId) ?? null,
         updatedAt: row.updatedAt,
-        todayUsage: {
+        todayUsage: tUsage,
+        periodUsage: {
           inputTokens: row.inputTokens,
           outputTokens: row.outputTokens,
           cacheReadTokens: row.cacheReadTokens,
@@ -635,8 +687,13 @@ export class DaemonServer {
         intervalSeconds: this.config.keepaliveIntervalSeconds,
         maxDurationMinutes: this.config.keepaliveMaxDurationMinutes,
       },
+      range: resolved.range,
       todayUsage,
       usageHistory,
+      periodUsage,
+      periodSeries,
+      previousPeriodTotal,
+      previousPeriodLabel: resolved.prevLabel,
       quotas: this.quotaCache.getCached(),
       sessions,
       archivedSessions,

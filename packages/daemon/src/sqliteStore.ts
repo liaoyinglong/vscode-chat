@@ -24,8 +24,32 @@ export interface GcSummary {
   freedBytes: number;
 }
 
+export type DashboardUsageRange = 'day' | 'week' | 'month';
+
+export interface ResolvedUsageRange {
+  range: DashboardUsageRange;
+  startDate: string;
+  endDate: string;
+  /** End date for sparkline series (full calendar week/month for week/month, today for day). */
+  seriesStartDate: string;
+  seriesEndDate: string;
+  /** Date window used for delta comparison against the current period. */
+  prevStartDate: string;
+  prevEndDate: string;
+  prevKind: 'avg' | 'total';
+  prevLabel: string;
+}
+
 export interface DailyUsageTotals {
   date: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+}
+
+export interface UsageRangeTotals {
+  startDate: string;
+  endDate: string;
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
@@ -39,12 +63,79 @@ export interface DailySessionUsageRow extends DailyUsageTotals {
   updatedAt: number;
 }
 
+export interface SessionRangeUsageRow extends UsageRangeTotals {
+  workspaceKey: string;
+  agentId: AgentId;
+  sessionId: string;
+  title: string | null;
+  updatedAt: number;
+}
+
 export function formatLocalDateKey(now = Date.now()): string {
   const d = new Date(now);
   const year = d.getFullYear();
   const month = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+export function resolveUsageRange(range: DashboardUsageRange, now = new Date()): ResolvedUsageRange {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const todayKey = formatLocalDateKey(today.getTime());
+
+  if (range === 'week') {
+    // ISO calendar week: Monday = 0 .. Sunday = 6
+    const offsetFromMonday = (today.getDay() + 6) % 7;
+    const weekStart = new Date(today.getFullYear(), today.getMonth(), today.getDate() - offsetFromMonday);
+    const weekEnd = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + 6);
+    const prevWeekStart = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() - 7);
+    const prevWeekEnd = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() - 1);
+    return {
+      range,
+      startDate: formatLocalDateKey(weekStart.getTime()),
+      endDate: todayKey,
+      seriesStartDate: formatLocalDateKey(weekStart.getTime()),
+      seriesEndDate: formatLocalDateKey(weekEnd.getTime()),
+      prevStartDate: formatLocalDateKey(prevWeekStart.getTime()),
+      prevEndDate: formatLocalDateKey(prevWeekEnd.getTime()),
+      prevKind: 'total',
+      prevLabel: 'vs last week',
+    };
+  }
+
+  if (range === 'month') {
+    const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
+    const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+    const prevMonthStart = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+    const prevMonthEnd = new Date(today.getFullYear(), today.getMonth(), 0);
+    return {
+      range,
+      startDate: formatLocalDateKey(monthStart.getTime()),
+      endDate: todayKey,
+      seriesStartDate: formatLocalDateKey(monthStart.getTime()),
+      seriesEndDate: formatLocalDateKey(monthEnd.getTime()),
+      prevStartDate: formatLocalDateKey(prevMonthStart.getTime()),
+      prevEndDate: formatLocalDateKey(prevMonthEnd.getTime()),
+      prevKind: 'total',
+      prevLabel: 'vs last month',
+    };
+  }
+
+  // Default: 'day' (14-day sparkline ending today, delta vs prior 7-day avg)
+  const seriesStart = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 13);
+  const prevStart = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 7);
+  const prevEnd = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  return {
+    range: 'day',
+    startDate: todayKey,
+    endDate: todayKey,
+    seriesStartDate: formatLocalDateKey(seriesStart.getTime()),
+    seriesEndDate: todayKey,
+    prevStartDate: formatLocalDateKey(prevStart.getTime()),
+    prevEndDate: formatLocalDateKey(prevEnd.getTime()),
+    prevKind: 'avg',
+    prevLabel: 'vs 7-day avg',
+  };
 }
 
 export interface DuneSqliteStoreOptions {
@@ -496,6 +587,137 @@ export class DuneSqliteStore {
       cacheReadTokens: Number(row.cacheReadTokens ?? 0),
       updatedAt: Number(row.updatedAt ?? 0),
     }));
+  }
+
+  public getUsageSummaryByRange(startDate: string, endDate: string): UsageRangeTotals {
+    if (this.closed) {
+      return { startDate, endDate, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 };
+    }
+    const row = this.db
+      .prepare(
+        `
+        SELECT
+          COALESCE(SUM(input_tokens), 0) AS inputTokens,
+          COALESCE(SUM(output_tokens), 0) AS outputTokens,
+          COALESCE(SUM(cache_read_tokens), 0) AS cacheReadTokens
+        FROM daily_usage
+        WHERE date >= ? AND date <= ?
+        `
+      )
+      .get(startDate, endDate) as { inputTokens: number; outputTokens: number; cacheReadTokens: number } | undefined;
+    return {
+      startDate,
+      endDate,
+      inputTokens: Number(row?.inputTokens ?? 0),
+      outputTokens: Number(row?.outputTokens ?? 0),
+      cacheReadTokens: Number(row?.cacheReadTokens ?? 0),
+    };
+  }
+
+  public getUsageBySessionByRange(startDate: string, endDate: string): SessionRangeUsageRow[] {
+    if (this.closed) {
+      return [];
+    }
+    const rows = this.db
+      .prepare(
+        `
+        SELECT
+          workspace_key AS workspaceKey,
+          agent_id AS agentId,
+          session_id AS sessionId,
+          COALESCE(
+            (
+              SELECT du2.title
+              FROM daily_usage du2
+              WHERE du2.workspace_key = daily_usage.workspace_key
+                AND du2.agent_id = daily_usage.agent_id
+                AND du2.session_id = daily_usage.session_id
+                AND du2.date >= ? AND du2.date <= ?
+                AND du2.title IS NOT NULL
+              ORDER BY du2.date DESC, du2.updated_at DESC
+              LIMIT 1
+            ),
+            NULL
+          ) AS title,
+          COALESCE(SUM(input_tokens), 0) AS inputTokens,
+          COALESCE(SUM(output_tokens), 0) AS outputTokens,
+          COALESCE(SUM(cache_read_tokens), 0) AS cacheReadTokens,
+          MAX(updated_at) AS updatedAt
+        FROM daily_usage
+        WHERE date >= ? AND date <= ?
+        GROUP BY workspace_key, agent_id, session_id
+        ORDER BY updatedAt DESC
+        `
+      )
+      .all(startDate, endDate, startDate, endDate) as Array<{
+      workspaceKey: string;
+      agentId: string;
+      sessionId: string;
+      title: string | null;
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens: number;
+      updatedAt: number;
+    }>;
+    return rows.map((row) => ({
+      startDate,
+      endDate,
+      workspaceKey: row.workspaceKey,
+      agentId: row.agentId === 'pi' ? 'pi' : 'agy',
+      sessionId: row.sessionId,
+      title: row.title ?? null,
+      inputTokens: Number(row.inputTokens ?? 0),
+      outputTokens: Number(row.outputTokens ?? 0),
+      cacheReadTokens: Number(row.cacheReadTokens ?? 0),
+      updatedAt: Number(row.updatedAt ?? 0),
+    }));
+  }
+
+  public getDailyUsageSeriesByRange(startDate: string, endDate: string): DailyUsageTotals[] {
+    const start = new Date(`${startDate}T00:00:00`);
+    const end = new Date(`${endDate}T00:00:00`);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start.getTime() > end.getTime()) {
+      return [];
+    }
+    const dates: string[] = [];
+    const cursor = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    while (cursor.getTime() <= end.getTime() && dates.length < 120) {
+      dates.push(formatLocalDateKey(cursor.getTime()));
+      cursor.setDate(cursor.getDate() + 1);
+    }
+    if (this.closed || dates.length === 0) {
+      return dates.map((date) => ({ date, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 }));
+    }
+    const rows = this.db
+      .prepare(
+        `
+        SELECT
+          date,
+          COALESCE(SUM(input_tokens), 0) AS inputTokens,
+          COALESCE(SUM(output_tokens), 0) AS outputTokens,
+          COALESCE(SUM(cache_read_tokens), 0) AS cacheReadTokens
+        FROM daily_usage
+        WHERE date >= ? AND date <= ?
+        GROUP BY date
+        ORDER BY date ASC
+        `
+      )
+      .all(dates[0], dates[dates.length - 1]) as Array<{
+      date: string;
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens: number;
+    }>;
+    const byDate = new Map(rows.map((r) => [r.date, r]));
+    return dates.map((date) => {
+      const row = byDate.get(date);
+      return {
+        date,
+        inputTokens: Number(row?.inputTokens ?? 0),
+        outputTokens: Number(row?.outputTokens ?? 0),
+        cacheReadTokens: Number(row?.cacheReadTokens ?? 0),
+      };
+    });
   }
 
   public getDailyUsageHistory(days = 14): DailyUsageTotals[] {
