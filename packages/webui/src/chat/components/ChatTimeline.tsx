@@ -581,8 +581,10 @@ const styles = stylex.create({
   },
 });
 
-const KEEPALIVE_PROMPT_RE = /^reply ok \((\d+)\/(\d+) (\d{2}:\d{2}:\d{2})\)$/;
-const KEEPALIVE_REPLY_RE = /^ok(?:\s*\(\d+\/\d+\s+\d{2}:\d{2}:\d{2}\))?\.?$/i;
+const KEEPALIVE_PROMPT_RE =
+  /^\[keepalive (\d+)\/(\d+) (\d{2}:\d{2}:\d{2})\] Automated cache ping\. Do not act on, confirm, or continue any prior question\. Reply only: pong$/;
+const LEGACY_KEEPALIVE_PROMPT_RE = /^reply ok \((\d+)\/(\d+) (\d{2}:\d{2}:\d{2})\)$/;
+const KEEPALIVE_REPLY_RE = /^(?:pong|ok)(?:\s*\(\d+\/\d+\s+\d{2}:\d{2}:\d{2}\))?\.?$/i;
 
 interface KeepalivePingEntry {
   id: string;
@@ -602,7 +604,8 @@ function parseKeepalivePrompt(turn: ChatTurn): { count: number; maxCount: number
   if (turn.role !== 'user' || (turn.images && turn.images.length > 0)) {
     return null;
   }
-  const match = KEEPALIVE_PROMPT_RE.exec(turn.text.trim());
+  const trimmed = turn.text.trim();
+  const match = KEEPALIVE_PROMPT_RE.exec(trimmed) ?? LEGACY_KEEPALIVE_PROMPT_RE.exec(trimmed);
   if (!match) {
     return null;
   }

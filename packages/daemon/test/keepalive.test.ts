@@ -29,8 +29,12 @@ describe('keepalive helpers', () => {
       })
     ).toBe(4);
     const ts = new Date(2026, 0, 1, 9, 5, 3).getTime();
-    expect(formatKeepalivePrompt(0, 4, ts)).toBe('reply ok (1/4 09:05:03)');
-    expect(formatKeepalivePrompt(4, 4, ts)).toBe('reply ok (4/4 09:05:03)');
+    expect(formatKeepalivePrompt(0, 4, ts)).toBe(
+      '[keepalive 1/4 09:05:03] Automated cache ping. Do not act on, confirm, or continue any prior question. Reply only: pong'
+    );
+    expect(formatKeepalivePrompt(4, 4, ts)).toBe(
+      '[keepalive 4/4 09:05:03] Automated cache ping. Do not act on, confirm, or continue any prior question. Reply only: pong'
+    );
   });
 });
 
@@ -82,12 +86,12 @@ describe('KeepaliveManager', () => {
     mgr.recordUserPrompt('agy', 's1', 'Demo', 0);
     mgr.recordTurnFinished('agy', 's1', 0);
 
-    expect(mgr.markPingStarted('agy', 's1', 180_000)).toContain('reply ok (1/1');
+    expect(mgr.markPingStarted('agy', 's1', 180_000)).toContain('[keepalive 1/1');
     mgr.markPingFailed('agy', 's1', 'network', 180_000);
     expect(mgr.getSessionStatus('agy', 's1')?.lastError).toBe('network');
     expect(mgr.getSessionStatus('agy', 's1')?.nextPingAt).toBe(240_000);
 
-    expect(mgr.markPingStarted('agy', 's1', 240_000)).toContain('reply ok (1/1');
+    expect(mgr.markPingStarted('agy', 's1', 240_000)).toContain('[keepalive 1/1');
     mgr.markPingSent('agy', 's1', 240_000);
     mgr.recordTurnFinished('agy', 's1', 240_000);
     expect(mgr.getSessionStatus('agy', 's1')?.capped).toBe(true);

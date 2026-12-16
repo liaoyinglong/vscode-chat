@@ -77,7 +77,7 @@ export function formatKeepalivePrompt(count: number, maxCount: number, now = Dat
   const d = new Date(now);
   const pad = (n: number) => String(n).padStart(2, '0');
   const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-  return `reply ok (${nextCount}/${maxCount} ${time})`;
+  return `[keepalive ${nextCount}/${maxCount} ${time}] Automated cache ping. Do not act on, confirm, or continue any prior question. Reply only: pong`;
 }
 
 export class KeepaliveManager {
