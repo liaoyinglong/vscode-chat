@@ -4,6 +4,7 @@ export const URI_DRAG_TYPES = [
   'application/vnd.code.uri-list',
   'resourceurls',
   'codefiles',
+  'codeeditors',
 ] as const;
 
 export interface DragTypeLike {
@@ -73,6 +74,59 @@ export function parseUriListPayload(raw: string): string[] {
     .filter((line) => line.length > 0 && !line.startsWith('#'));
 }
 
+function extractUriFromUnknown(value: unknown): string | null {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed || null;
+  }
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const obj = value as Record<string, unknown>;
+  for (const key of ['external', 'fsPath', 'path']) {
+    const candidate = obj[key];
+    if (typeof candidate === 'string' && candidate.trim()) {
+      return candidate.trim();
+    }
+  }
+  return null;
+}
+
+export function parseCodeEditorsPayload(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(trimmed);
+    const items = Array.isArray(parsed) ? parsed : [parsed];
+    const uris: string[] = [];
+    for (const item of items) {
+      if (typeof item === 'string') {
+        const direct = item.trim();
+        if (direct) {
+          uris.push(direct);
+        }
+        continue;
+      }
+      if (!item || typeof item !== 'object') {
+        continue;
+      }
+      const record = item as Record<string, unknown>;
+      const primary =
+        extractUriFromUnknown(record.resource) ??
+        extractUriFromUnknown(record.modified) ??
+        extractUriFromUnknown(record.original);
+      if (primary) {
+        uris.push(primary);
+      }
+    }
+    return uris;
+  } catch {
+    return [];
+  }
+}
+
 export function extractDroppedUris(dt: DataTransferLike | null): string[] {
   if (!dt) {
     return [];
@@ -98,6 +152,13 @@ export function extractDroppedUris(dt: DataTransferLike | null): string[] {
       for (const uri of parseUriListPayload(raw)) {
         add(uri);
       }
+    }
+  }
+
+  const codeEditorsRaw = getDragDataCaseInsensitive(dt, 'codeeditors');
+  if (codeEditorsRaw) {
+    for (const uri of parseCodeEditorsPayload(codeEditorsRaw)) {
+      add(uri);
     }
   }
 

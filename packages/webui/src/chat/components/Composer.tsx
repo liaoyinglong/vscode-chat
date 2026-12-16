@@ -1152,10 +1152,8 @@ export function Composer(props: {
         setPickerOpen(false);
       }
     };
-    let dragDepth = 0;
     let isInternalDrag = false;
     const resetDrag = () => {
-      dragDepth = 0;
       isInternalDrag = false;
       setIsDragging(false);
     };
@@ -1171,7 +1169,6 @@ export function Composer(props: {
       if (e.dataTransfer) {
         e.dataTransfer.dropEffect = 'copy';
       }
-      dragDepth += 1;
       setIsDragging(true);
     };
     const onWindowDragOver = (e: DragEvent) => {
@@ -1185,12 +1182,17 @@ export function Composer(props: {
       }
       setIsDragging(true);
     };
-    const onWindowDragLeave = () => {
-      if (isInternalDrag || dragDepth === 0) {
+    const onWindowDragLeave = (e: DragEvent) => {
+      if (isInternalDrag) {
         return;
       }
-      dragDepth = Math.max(0, dragDepth - 1);
-      if (dragDepth === 0) {
+      const leftViewport =
+        e.relatedTarget === null ||
+        e.clientX <= 0 ||
+        e.clientY <= 0 ||
+        e.clientX >= window.innerWidth ||
+        e.clientY >= window.innerHeight;
+      if (leftViewport) {
         resetDrag();
       }
     };
@@ -1210,6 +1212,7 @@ export function Composer(props: {
     window.addEventListener('dragleave', onWindowDragLeave, true);
     window.addEventListener('drop', onWindowDrop, true);
     window.addEventListener('dragend', resetDrag, true);
+    window.addEventListener('blur', resetDrag);
     window.addEventListener('pointerdown', resetDrag, true);
     onCleanup(() => {
       document.removeEventListener('pointerdown', onPointerDown);
@@ -1220,6 +1223,7 @@ export function Composer(props: {
       window.removeEventListener('dragleave', onWindowDragLeave, true);
       window.removeEventListener('drop', onWindowDrop, true);
       window.removeEventListener('dragend', resetDrag, true);
+      window.removeEventListener('blur', resetDrag);
       window.removeEventListener('pointerdown', resetDrag, true);
     });
   });

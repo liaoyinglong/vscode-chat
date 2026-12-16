@@ -5,6 +5,7 @@ import {
   hasMentionToken,
   isFileOrUriDrag,
   looksLikePathOrUri,
+  parseCodeEditorsPayload,
   parseUriListPayload,
   syncImageChips,
   syncMentionChips,
@@ -37,6 +38,7 @@ describe('composerDnd', () => {
       expect(isFileOrUriDrag(makeDt({ 'application/vnd.code.uri-list': '' }))).toBe(true);
       expect(isFileOrUriDrag(makeDt({ Files: '' }))).toBe(true);
       expect(isFileOrUriDrag(makeDt({ codefiles: '' }))).toBe(true);
+      expect(isFileOrUriDrag(makeDt({ codeeditors: '[]' }))).toBe(true);
       expect(isFileOrUriDrag(makeDt({ 'text/plain': 'hello' }))).toBe(false);
       expect(isFileOrUriDrag(null)).toBe(false);
     });
@@ -110,6 +112,36 @@ describe('composerDnd', () => {
         { type: 'text/plain' },
       ]);
       expect(extractDroppedUris(dt)).toEqual(['/repo/notes.md']);
+    });
+
+    it('extracts URIs from VS Code codeeditors payloads (string resource, URI object, and diff editor)', () => {
+      const payload = JSON.stringify([
+        { resource: 'file:///repo/AGENTS.md', encoding: 'utf8' },
+        {
+          resource: {
+            $mid: 1,
+            fsPath: '/repo/src/index.ts',
+            external: 'file:///repo/src/index.ts',
+            path: '/repo/src/index.ts',
+            scheme: 'file',
+          },
+        },
+        {
+          original: 'git:///repo/old.ts',
+          modified: 'file:///repo/new.ts',
+        },
+      ]);
+      expect(parseCodeEditorsPayload(payload)).toEqual([
+        'file:///repo/AGENTS.md',
+        'file:///repo/src/index.ts',
+        'file:///repo/new.ts',
+      ]);
+      expect(extractDroppedUris(makeDt({ codeeditors: payload }))).toEqual([
+        'file:///repo/AGENTS.md',
+        'file:///repo/src/index.ts',
+        'file:///repo/new.ts',
+      ]);
+      expect(parseCodeEditorsPayload('not-json')).toEqual([]);
     });
 
     it('returns empty array for null DataTransfer', () => {
