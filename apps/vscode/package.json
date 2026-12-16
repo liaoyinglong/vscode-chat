@@ -37,6 +37,10 @@
     },
     "commands": [
       {
+        "command": "vscodeChat.addFileToChat",
+        "title": "Dune: Add File to Chat"
+      },
+      {
         "command": "vscodeChat.openTab",
         "title": "VSCode Chat: Open in Editor Tab"
       },
@@ -89,6 +93,24 @@
       }
     ],
     "menus": {
+      "editor/title/context": [
+        {
+          "command": "vscodeChat.addFileToChat",
+          "group": "1_cutcopypaste@99"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "vscodeChat.addFileToChat",
+          "group": "1_cutcopypaste@99"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "vscodeChat.addFileToChat",
+          "group": "5_cutcopypaste@99"
+        }
+      ],
       "comments/commentThread/context": [
         {
           "command": "vscodeChat.review.addPending",

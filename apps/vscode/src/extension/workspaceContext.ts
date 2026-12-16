@@ -9,6 +9,34 @@ import {
   type WorkspaceFileItem,
 } from '@vscode-chat/shared/protocol';
 
+function collectOpenEditorFilePaths(): string[] {
+  const seen = new Set<string>();
+  const paths: string[] = [];
+  const addUri = (uri: vscode.Uri | undefined) => {
+    if (!uri || (uri.scheme !== 'file' && uri.scheme !== 'git')) {
+      return;
+    }
+    const fsPath = uri.fsPath;
+    if (fsPath && !seen.has(fsPath)) {
+      seen.add(fsPath);
+      paths.push(fsPath);
+    }
+  };
+
+  addUri(vscode.window?.activeTextEditor?.document?.uri);
+
+  for (const group of vscode.window?.tabGroups?.all ?? []) {
+    for (const tab of group.tabs) {
+      const input = tab.input as
+        | { uri?: vscode.Uri; modified?: vscode.Uri; original?: vscode.Uri }
+        | undefined;
+      addUri(input?.uri ?? input?.modified ?? input?.original);
+    }
+  }
+
+  return paths;
+}
+
 export async function searchWorkspaceFiles(
   query: string,
   workspaceCwd: string
@@ -19,10 +47,17 @@ export async function searchWorkspaceFiles(
     250
   );
   const needle = query.trim().toLowerCase();
-  const items: WorkspaceFileItem[] = [];
+  const openPaths = collectOpenEditorFilePaths();
+  const openRank = new Map<string, number>();
+  openPaths.forEach((p, idx) => openRank.set(p, idx));
 
-  for (const uri of uris) {
-    const fullPath = uri.fsPath;
+  const seenFullPaths = new Set<string>();
+  const items: WorkspaceFileItem[] = [];
+  const pushPath = (fullPath: string) => {
+    if (!fullPath || seenFullPaths.has(fullPath)) {
+      return;
+    }
+    seenFullPaths.add(fullPath);
     const relativePath = (path.relative(workspaceCwd, fullPath) || path.basename(fullPath)).replace(
       /\\/g,
       '/'
@@ -30,9 +65,32 @@ export async function searchWorkspaceFiles(
     if (!needle || relativePath.toLowerCase().includes(needle)) {
       items.push({ relativePath, fullPath });
     }
+  };
+
+  for (const openPath of openPaths) {
+    const rel = path.relative(workspaceCwd, openPath);
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+      pushPath(openPath);
+    }
+  }
+  for (const uri of uris) {
+    pushPath(uri.fsPath);
   }
 
-  items.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+  items.sort((a, b) => {
+    const rankA = openRank.get(a.fullPath);
+    const rankB = openRank.get(b.fullPath);
+    if (rankA !== undefined && rankB !== undefined) {
+      return rankA - rankB;
+    }
+    if (rankA !== undefined) {
+      return -1;
+    }
+    if (rankB !== undefined) {
+      return 1;
+    }
+    return a.relativePath.localeCompare(b.relativePath);
+  });
   return items.slice(0, 15);
 }
 
@@ -54,9 +112,22 @@ export function resolveDroppedFilePaths(
     }
 
     let fsPath: string;
-    if (trimmed.startsWith('file:')) {
+    if (/^(file|git):/i.test(trimmed)) {
       try {
-        fsPath = vscode.Uri.parse(trimmed).fsPath;
+        const parsed = vscode.Uri.parse(trimmed);
+        if (parsed.scheme === 'git' && parsed.query) {
+          try {
+            const meta = JSON.parse(parsed.query) as { path?: unknown };
+            fsPath =
+              typeof meta.path === 'string' && meta.path.trim()
+                ? meta.path.trim()
+                : parsed.fsPath;
+          } catch {
+            fsPath = parsed.fsPath;
+          }
+        } else {
+          fsPath = parsed.fsPath;
+        }
       } catch {
         fsPath = normalizeFileUriPath(trimmed);
       }

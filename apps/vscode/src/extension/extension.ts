@@ -1202,6 +1202,54 @@ export function activate(context: vscode.ExtensionContext): void {
       sidebarProvider,
       { webviewOptions: { retainContextWhenHidden: true } }
     ),
+    vscode.commands.registerCommand(
+      'vscodeChat.addFileToChat',
+      async (uri?: vscode.Uri, uris?: vscode.Uri[]) => {
+        const rawUris: string[] = [];
+        if (Array.isArray(uris) && uris.length > 0) {
+          for (const item of uris) {
+            if (item instanceof vscode.Uri) {
+              rawUris.push(item.toString());
+            }
+          }
+        } else if (uri instanceof vscode.Uri) {
+          rawUris.push(uri.toString());
+        } else if (vscode.window.activeTextEditor?.document.uri) {
+          rawUris.push(vscode.window.activeTextEditor.document.uri.toString());
+        }
+
+        const files = resolveDroppedFilePaths(rawUris, workspaceCwd);
+        if (files.length === 0) {
+          void vscode.window.showInformationMessage('Dune: No file available to add to chat.');
+          return;
+        }
+
+        const entries = Array.from(webviewStates.entries());
+        const targetEntry =
+          (lastActiveWebview && webviewStates.has(lastActiveWebview)
+            ? ([lastActiveWebview, webviewStates.get(lastActiveWebview)!] as const)
+            : undefined) ??
+          entries.find(([, view]) => view.isVisible()) ??
+          entries[0];
+        if (!targetEntry) {
+          void vscode.commands.executeCommand('vscodeChat.sidebarView.focus');
+          void vscode.window.showInformationMessage(
+            'Dune: Chat panel opened. Please run "Add File to Chat" again.'
+          );
+          return;
+        }
+        const [sendToTarget, target] = targetEntry;
+        if (target.reveal) {
+          target.reveal();
+        } else if (target.placement === 'sidebar') {
+          void vscode.commands.executeCommand('vscodeChat.sidebarView.focus');
+        }
+        sendToTarget({
+          type: 'host/droppedFilesResolved',
+          payload: { files },
+        });
+      }
+    ),
     vscode.commands.registerCommand('vscodeChat.openTab', () => {
       openChatTabPanel(sharedHostOptions);
     }),

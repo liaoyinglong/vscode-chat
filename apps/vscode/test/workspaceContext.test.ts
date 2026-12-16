@@ -1,6 +1,25 @@
 import { describe, expect, it, vi } from 'vitest';
 
+const mockWindow: {
+  activeTextEditor?: { document: { uri: { scheme: string; fsPath: string } } };
+  tabGroups: {
+    all: Array<{
+      tabs: Array<{
+        input?: {
+          uri?: { scheme: string; fsPath: string };
+          modified?: { scheme: string; fsPath: string };
+          original?: { scheme: string; fsPath: string };
+        };
+      }>;
+    }>;
+  };
+} = {
+  activeTextEditor: undefined,
+  tabGroups: { all: [] },
+};
+
 vi.mock('vscode', () => ({
+  window: mockWindow,
   workspace: {
     findFiles: vi.fn(async () => [
       { fsPath: '/repo/src/b.ts' },
@@ -13,7 +32,13 @@ vi.mock('vscode', () => ({
       if (raw.includes('bad-uri')) {
         throw new Error('bad uri');
       }
-      return { fsPath: raw.replace(/^file:\/\//, '') };
+      const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.exec(raw);
+      const scheme = schemeMatch ? schemeMatch[1].toLowerCase() : 'file';
+      const withoutScheme = raw.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, '');
+      const queryIdx = withoutScheme.indexOf('?');
+      const pathPart = queryIdx >= 0 ? withoutScheme.slice(0, queryIdx) : withoutScheme;
+      const query = queryIdx >= 0 ? decodeURIComponent(withoutScheme.slice(queryIdx + 1)) : '';
+      return { scheme, fsPath: pathPart, query };
     }),
   },
 }));
@@ -27,12 +52,36 @@ const {
 } = await import('../src/extension/workspaceContext');
 
 describe('workspaceContext', () => {
-  it('searches and sorts workspace files filtered by query', async () => {
+  it('searches and sorts workspace files filtered by query and prioritizes open editors', async () => {
+    mockWindow.activeTextEditor = undefined;
+    mockWindow.tabGroups.all = [];
+
     const all = await searchWorkspaceFiles('', '/repo');
     expect(all.map((f) => f.relativePath)).toEqual(['README.md', 'src/a.ts', 'src/b.ts']);
 
     const filtered = await searchWorkspaceFiles('SRC/', '/repo');
     expect(filtered.map((f) => f.relativePath)).toEqual(['src/a.ts', 'src/b.ts']);
+
+    mockWindow.activeTextEditor = {
+      document: { uri: { scheme: 'file', fsPath: '/repo/src/b.ts' } },
+    };
+    mockWindow.tabGroups.all = [
+      {
+        tabs: [
+          { input: { uri: { scheme: 'file', fsPath: '/repo/src/a.ts' } } },
+          { input: { modified: { scheme: 'file', fsPath: '/repo/AGENTS.md' } } },
+        ],
+      },
+    ];
+    const prioritized = await searchWorkspaceFiles('', '/repo');
+    expect(prioritized.map((f) => f.relativePath)).toEqual([
+      'src/b.ts',
+      'src/a.ts',
+      'AGENTS.md',
+      'README.md',
+    ]);
+    mockWindow.activeTextEditor = undefined;
+    mockWindow.tabGroups.all = [];
   });
 
   it('resolves dropped file URIs relative to workspace and deduplicates', () => {
@@ -40,6 +89,7 @@ describe('workspaceContext', () => {
       [
         'file:///repo/src/a.ts',
         'file:///repo/src/a.ts',
+        'git:///repo/src/c.ts?%7B%22path%22%3A%22%2Frepo%2Fsrc%2Fc.ts%22%7D',
         '/repo/src/b.ts',
         '/outside/file.ts',
         'https://example.com/page',
@@ -48,7 +98,7 @@ describe('workspaceContext', () => {
       ],
       '/repo'
     );
-    expect(resolved).toEqual(['src/a.ts', 'src/b.ts', '/outside/file.ts']);
+    expect(resolved).toEqual(['src/a.ts', 'src/c.ts', 'src/b.ts', '/outside/file.ts']);
   });
 
   it('formats review comments and builds prompt with mentions and comments', () => {
