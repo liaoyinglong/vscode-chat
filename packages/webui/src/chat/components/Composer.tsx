@@ -17,6 +17,7 @@ import type {
 import { useChatHost } from '../hostContext';
 import type { QueuedPromptItem } from '../types';
 import {
+  applySafeDropEffect,
   extractDroppedUris,
   isFileOrUriDrag,
   syncImageChips,
@@ -1220,38 +1221,36 @@ export function Composer(props: {
       isInternalDrag = true;
     };
     const onWindowDragEnter = (e: DragEvent) => {
-      if (isInternalDrag && !isFileOrUriDrag(e.dataTransfer)) {
+      if (isInternalDrag && !isFileOrUriDrag(e.dataTransfer) && !e.shiftKey) {
         return;
       }
       isInternalDrag = false;
       e.preventDefault();
-      if (e.dataTransfer) {
-        e.dataTransfer.dropEffect = 'copy';
-      }
+      applySafeDropEffect(e.dataTransfer);
       setIsDragging(true);
     };
     const onWindowDragOver = (e: DragEvent) => {
-      if (isInternalDrag && !isFileOrUriDrag(e.dataTransfer)) {
+      if (isInternalDrag && !isFileOrUriDrag(e.dataTransfer) && !e.shiftKey) {
         return;
       }
       isInternalDrag = false;
       e.preventDefault();
-      if (e.dataTransfer) {
-        e.dataTransfer.dropEffect = 'copy';
-      }
+      applySafeDropEffect(e.dataTransfer);
       setIsDragging(true);
     };
     const onWindowDragLeave = (e: DragEvent) => {
       if (isInternalDrag) {
         return;
       }
-      const leftViewport =
-        e.relatedTarget === null ||
+      const outsideViewport =
         e.clientX <= 0 ||
         e.clientY <= 0 ||
         e.clientX >= window.innerWidth ||
         e.clientY >= window.innerHeight;
-      if (leftViewport) {
+      const leftRoot =
+        (e.target === document || e.target === document.documentElement) &&
+        e.relatedTarget === null;
+      if (outsideViewport || leftRoot) {
         resetDrag();
       }
     };

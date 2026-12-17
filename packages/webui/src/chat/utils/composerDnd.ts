@@ -36,6 +36,24 @@ export function isFileOrUriDrag(dt: DragTypeLike | null): boolean {
   return URI_DRAG_TYPES.some((type) => hasDragType(dt, type));
 }
 
+/**
+ * Sets a dropEffect compatible with `dt.effectAllowed` so Chromium does not
+ * reject drops (e.g. VS Code editor tab drags that only allow `move`/`link`).
+ */
+export function applySafeDropEffect(dt: DataTransfer | null): void {
+  if (!dt) {
+    return;
+  }
+  const allowed = (dt.effectAllowed || '').toLowerCase();
+  if (!allowed || allowed === 'all' || allowed === 'uninitialized' || allowed.includes('copy')) {
+    dt.dropEffect = 'copy';
+  } else if (allowed.includes('link')) {
+    dt.dropEffect = 'link';
+  } else if (allowed.includes('move')) {
+    dt.dropEffect = 'move';
+  }
+}
+
 function getDragDataCaseInsensitive(dt: DataTransferLike, target: string): string {
   const needle = target.toLowerCase();
   const matched = Array.from(dt.types ?? []).find((type) => type.toLowerCase() === needle);
