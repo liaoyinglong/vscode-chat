@@ -1,5 +1,4 @@
 import type { ContentBlock } from '@agentclientprotocol/sdk';
-import type { BehaviorSubject, Subject } from 'rxjs';
 import type {
   AcpConnectionState,
   AgentId,
@@ -32,15 +31,39 @@ export interface AgentSessionSummary {
 }
 
 /**
+ * Minimal typed pub/sub bus for backend events without external reactive dependencies.
+ */
+export class TypedEventBus<T> {
+  private readonly listeners = new Set<(event: T) => void>();
+
+  public subscribe(listener: (event: T) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  public emit(event: T): void {
+    for (const listener of [...this.listeners]) {
+      listener(event);
+    }
+  }
+
+  public clear(): void {
+    this.listeners.clear();
+  }
+}
+
+/**
  * Unified backend contract for native CLI agents (agy ACP, pi RPC, future codex/claude).
  */
 export interface AgentBackend {
   readonly agentId: AgentId;
-  readonly connectionState$: BehaviorSubject<AcpConnectionState>;
-  readonly events$: Subject<AgentEvent>;
   readonly connectionState: AcpConnectionState;
   readonly connectionError: string | undefined;
   readonly sessionConfig: SessionConfigState | null;
+
+  onEvent(listener: (event: AgentEvent) => void): () => void;
 
   getSessionConfig(sessionId: string | null): SessionConfigState | null;
   getSessionUsage(sessionId: string | null): ContextUsageState | null;

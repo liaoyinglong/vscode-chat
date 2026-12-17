@@ -14,7 +14,7 @@ interface PiTestAccess {
 function createBackend() {
   const backend = new PiBackend({ cwd: '/repo', command: 'pi' });
   const events: AgentEvent[] = [];
-  backend.events$.subscribe((evt) => events.push(evt));
+  backend.onEvent((evt) => events.push(evt));
   return {
     backend,
     access: backend as unknown as PiTestAccess,

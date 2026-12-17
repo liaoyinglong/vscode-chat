@@ -3,7 +3,6 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
-import { BehaviorSubject, Subject } from 'rxjs';
 import {
   detectCacheDrop,
   type AcpConnectionState,
@@ -14,7 +13,12 @@ import {
   type SessionConfigState,
   type SlashCommandItem,
 } from '@vscode-chat/shared/protocol';
-import type { AgentBackend, AgentEvent, AgentSessionSummary } from './agentBackend.js';
+import {
+  TypedEventBus,
+  type AgentBackend,
+  type AgentEvent,
+  type AgentSessionSummary,
+} from './agentBackend.js';
 
 interface PendingRpc {
   resolve: (data: Record<string, unknown>) => void;
@@ -108,8 +112,8 @@ export class PiBackend implements AgentBackend {
   >();
   private configuredDefaults: { defaultModel?: string; defaultEffort?: string } = {};
 
-  public readonly connectionState$ = new BehaviorSubject<AcpConnectionState>('disconnected');
-  public readonly events$ = new Subject<AgentEvent>();
+  private state: AcpConnectionState = 'disconnected';
+  private readonly eventBus = new TypedEventBus<AgentEvent>();
 
   constructor(options: PiBackendOptions = {}) {
     this.command = options.command?.trim() || 'pi';
@@ -118,7 +122,11 @@ export class PiBackend implements AgentBackend {
   }
 
   public get connectionState(): AcpConnectionState {
-    return this.connectionState$.getValue();
+    return this.state;
+  }
+
+  public onEvent(listener: (event: AgentEvent) => void): () => void {
+    return this.eventBus.subscribe(listener);
   }
 
   public get connectionError(): string | undefined {
@@ -284,7 +292,7 @@ export class PiBackend implements AgentBackend {
         });
       }
       this.availableCommands = items;
-      this.events$.next({
+      this.eventBus.emit({
         type: 'acp/availableCommands',
         payload: { agentId: this.agentId, items },
       });
@@ -336,7 +344,7 @@ export class PiBackend implements AgentBackend {
   private emitConfigUpdate(): void {
     const config = this.buildSessionConfig();
     this.lastSessionConfig = config;
-    this.events$.next({
+    this.eventBus.emit({
       type: 'acp/sessionConfig',
       payload: {
         agentId: this.agentId,
@@ -447,7 +455,7 @@ export class PiBackend implements AgentBackend {
     await this.applyPreferredConfig();
     const sid = this.activeSessionId ?? `pi-${Date.now()}`;
     this.activeSessionId = sid;
-    this.events$.next({
+    this.eventBus.emit({
       type: 'acp/sessionCreated',
       payload: { sessionId: sid },
     });
@@ -540,7 +548,7 @@ export class PiBackend implements AgentBackend {
     } catch (err) {
       metrics.turnStartedAt = null;
       const errMsg = err instanceof Error ? err.message : String(err);
-      this.events$.next({
+      this.eventBus.emit({
         type: 'acp/error',
         payload: { sessionId, message: errMsg },
       });
@@ -577,8 +585,7 @@ export class PiBackend implements AgentBackend {
   public dispose(): void {
     this.setState('disconnected');
     this.cleanupProcess();
-    this.connectionState$.complete();
-    this.events$.complete();
+    this.eventBus.clear();
   }
 
   private handleStdoutLine(line: string): void {
@@ -624,12 +631,12 @@ export class PiBackend implements AgentBackend {
       const evt = msg.assistantMessageEvent as Record<string, unknown> | undefined;
       if (!evt) return;
       if (evt.type === 'text_delta' && typeof evt.delta === 'string') {
-        this.events$.next({
+        this.eventBus.emit({
           type: 'acp/agentMessageChunk',
           payload: { sessionId, text: evt.delta },
         });
       } else if (evt.type === 'thinking_delta' && typeof evt.delta === 'string') {
-        this.events$.next({
+        this.eventBus.emit({
           type: 'acp/agentThoughtChunk',
           payload: { sessionId, text: evt.delta },
         });
@@ -645,7 +652,7 @@ export class PiBackend implements AgentBackend {
         status: 'in_progress',
         rawInput: msg.args,
       };
-      this.events$.next({ type: 'acp/toolCall', payload });
+      this.eventBus.emit({ type: 'acp/toolCall', payload });
       return;
     }
 
@@ -657,7 +664,7 @@ export class PiBackend implements AgentBackend {
         status: msg.isError ? 'failed' : 'completed',
         rawOutput: msg.result,
       };
-      this.events$.next({ type: 'acp/toolCall', payload });
+      this.eventBus.emit({ type: 'acp/toolCall', payload });
       return;
     }
 
@@ -674,7 +681,7 @@ export class PiBackend implements AgentBackend {
       if (metrics) {
         metrics.turnStartedAt = null;
       }
-      this.events$.next({
+      this.eventBus.emit({
         type: 'acp/turnFinished',
         payload: { sessionId, stopReason: 'end_turn' },
       });
@@ -735,7 +742,7 @@ export class PiBackend implements AgentBackend {
       lastTurnDurationMs: durationMs ?? prev?.lastTurnDurationMs ?? null,
     };
     this.sessionUsage.set(sessionId, usage);
-    this.events$.next({
+    this.eventBus.emit({
       type: 'acp/usageUpdate',
       payload: { agentId: this.agentId, sessionId, usage },
     });
@@ -820,11 +827,11 @@ export class PiBackend implements AgentBackend {
 
   private setState(state: AcpConnectionState, error?: string): void {
     this.lastConnectionError = error;
-    if (this.connectionState$.getValue() === state && !error) {
+    if (this.state === state && !error) {
       return;
     }
-    this.connectionState$.next(state);
-    this.events$.next({
+    this.state = state;
+    this.eventBus.emit({
       type: 'acp/connectionState',
       payload: { agentId: this.agentId, state, error },
     });

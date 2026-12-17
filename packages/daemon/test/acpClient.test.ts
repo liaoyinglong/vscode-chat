@@ -20,7 +20,7 @@ interface AgyTestAccess {
 function createClient() {
   const client = new AgyAcpClient({ cwd: '/repo', command: 'agy' });
   const events: AcpEvent[] = [];
-  client.events$.subscribe((evt) => events.push(evt));
+  client.onEvent((evt) => events.push(evt));
   return {
     client,
     access: client as unknown as AgyTestAccess,

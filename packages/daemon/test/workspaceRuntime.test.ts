@@ -2,16 +2,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { Subject } from 'rxjs';
-import type { AgentEvent } from '../src/agentBackend.js';
+import { TypedEventBus, type AgentEvent } from '../src/agentBackend.js';
 import { DEFAULT_DAEMON_CONFIG } from '../src/config.js';
 import { DuneSqliteStore } from '../src/sqliteStore.js';
 
 const mockBackends: Record<string, FakeBackend> = {};
 
 class FakeBackend {
-  public readonly events$ = new Subject<AgentEvent>();
+  public readonly eventBus = new TypedEventBus<AgentEvent>();
   public readonly liveSessions = new Set<string>();
+
+  public onEvent(listener: (event: AgentEvent) => void): () => void {
+    return this.eventBus.subscribe(listener);
+  }
   public readonly createSession = vi.fn(async () => {
     const id = `sess-${this.liveSessions.size + 1}`;
     this.liveSessions.add(id);
@@ -108,11 +111,11 @@ describe('WorkspaceRuntime', () => {
       expect(savedImages.get(0)).toHaveLength(1);
       expect(savedImages.get(0)?.[0].token).toBe('[#image1]');
 
-      mockBackends.agy.events$.next({
+      mockBackends.agy.eventBus.emit({
         type: 'acp/agentMessageChunk',
         payload: { sessionId: session.id, text: 'Looks good' },
       });
-      mockBackends.agy.events$.next({
+      mockBackends.agy.eventBus.emit({
         type: 'acp/turnFinished',
         payload: { sessionId: session.id, stopReason: 'end_turn' },
       });

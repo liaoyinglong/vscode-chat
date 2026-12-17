@@ -1,4 +1,3 @@
-import type { Subscription } from 'rxjs';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 import type {
   AgentId,
@@ -63,7 +62,7 @@ export interface AgentRuntime {
   agentId: AgentId;
   backend: AgentBackend;
   store: SessionStore;
-  subscription: Subscription;
+  unsubscribeEvents: () => void;
   sessionsSyncInFlight: Promise<void> | null;
   localSkills: SlashCommandItem[];
   skillsLastScannedAt: number;
@@ -163,7 +162,7 @@ export class WorkspaceRuntime {
           });
 
     backend.setDefaultConfig({ defaultModel, defaultEffort });
-    const subscription = backend.events$.subscribe(handleEvent);
+    const unsubscribeEvents = backend.onEvent(handleEvent);
 
     const store = new SessionStore(
       this.persistedState.hiddenSessionIds[agentId],
@@ -174,7 +173,7 @@ export class WorkspaceRuntime {
       agentId,
       backend,
       store,
-      subscription,
+      unsubscribeEvents,
       sessionsSyncInFlight: null,
       localSkills: [],
       skillsLastScannedAt: 0,
@@ -591,8 +590,8 @@ export class WorkspaceRuntime {
   }
 
   public dispose(): void {
-    this.runtimes.agy.subscription.unsubscribe();
-    this.runtimes.pi.subscription.unsubscribe();
+    this.runtimes.agy.unsubscribeEvents();
+    this.runtimes.pi.unsubscribeEvents();
     this.runtimes.agy.backend.dispose();
     this.runtimes.pi.backend.dispose();
   }

@@ -9,7 +9,7 @@ import {
   type RequestPermissionResponse,
   type SessionUpdate,
 } from '@agentclientprotocol/sdk';
-import { BehaviorSubject, Subject } from 'rxjs';
+import { TypedEventBus } from './agentBackend.js';
 import {
   detectCacheDrop,
   type AcpConnectionState,
@@ -82,8 +82,8 @@ export class AgyAcpClient {
   private readonly replayBuffers = new Map<string, PersistedTurn[]>();
   private lastConnectionError?: string;
 
-  public readonly connectionState$ = new BehaviorSubject<AcpConnectionState>('disconnected');
-  public readonly events$ = new Subject<AcpEvent>();
+  private state: AcpConnectionState = 'disconnected';
+  private readonly eventBus = new TypedEventBus<AcpEvent>();
   private lastSessionConfig: SessionConfigState | null = null;
   private readonly sessionConfigs = new Map<string, SessionConfigState>();
   private availableCommands: SlashCommandItem[] = [];
@@ -109,7 +109,11 @@ export class AgyAcpClient {
   }
 
   public get connectionState(): AcpConnectionState {
-    return this.connectionState$.getValue();
+    return this.state;
+  }
+
+  public onEvent(listener: (event: AcpEvent) => void): () => void {
+    return this.eventBus.subscribe(listener);
   }
 
   public get connectionError(): string | undefined {
@@ -290,7 +294,7 @@ export class AgyAcpClient {
       if (config) {
         this.lastSessionConfig = config;
         this.sessionConfigs.set(sessionId, config);
-        this.events$.next({
+        this.eventBus.emit({
           type: 'acp/sessionConfig',
           payload: { sessionId, config },
         });
@@ -311,7 +315,7 @@ export class AgyAcpClient {
     });
     const sessionId = res.sessionId;
     this.liveSessions.add(sessionId);
-    this.events$.next({
+    this.eventBus.emit({
       type: 'acp/sessionCreated',
       payload: { sessionId },
     });
@@ -319,7 +323,7 @@ export class AgyAcpClient {
     if (config) {
       this.lastSessionConfig = config;
       this.sessionConfigs.set(sessionId, config);
-      this.events$.next({
+      this.eventBus.emit({
         type: 'acp/sessionConfig',
         payload: { sessionId, config },
       });
@@ -375,7 +379,7 @@ export class AgyAcpClient {
     if (config) {
       this.lastSessionConfig = config;
       this.sessionConfigs.set(sessionId, config);
-      this.events$.next({
+      this.eventBus.emit({
         type: 'acp/sessionConfig',
         payload: { sessionId, config },
       });
@@ -410,7 +414,7 @@ export class AgyAcpClient {
         };
       } | undefined;
       this.applyPromptResponseUsage(sessionId, res?.usage);
-      this.events$.next({
+      this.eventBus.emit({
         type: 'acp/turnFinished',
         payload: {
           sessionId,
@@ -420,7 +424,7 @@ export class AgyAcpClient {
     } catch (err) {
       metrics.turnStartedAt = null;
       const message = err instanceof Error ? err.message : String(err);
-      this.events$.next({
+      this.eventBus.emit({
         type: 'acp/error',
         payload: { sessionId, message },
       });
@@ -436,8 +440,7 @@ export class AgyAcpClient {
   public dispose(): void {
     this.setState('disconnected');
     this.cleanupProcess();
-    this.connectionState$.complete();
-    this.events$.complete();
+    this.eventBus.clear();
   }
 
   private appendReplayUpdate(
@@ -522,7 +525,7 @@ export class AgyAcpClient {
     switch (update.sessionUpdate) {
       case 'agent_message_chunk': {
         if (update.content.type === 'text') {
-          this.events$.next({
+          this.eventBus.emit({
             type: 'acp/agentMessageChunk',
             payload: { sessionId, text: update.content.text },
           });
@@ -531,7 +534,7 @@ export class AgyAcpClient {
       }
       case 'agent_thought_chunk': {
         if (update.content.type === 'text') {
-          this.events$.next({
+          this.eventBus.emit({
             type: 'acp/agentThoughtChunk',
             payload: { sessionId, text: update.content.text },
           });
@@ -541,7 +544,7 @@ export class AgyAcpClient {
       case 'tool_call':
       case 'tool_call_update': {
         const payload = this.mapToolCall(sessionId, update);
-        this.events$.next({
+        this.eventBus.emit({
           type: 'acp/toolCall',
           payload,
         });
@@ -552,7 +555,7 @@ export class AgyAcpClient {
         if (config) {
           this.lastSessionConfig = config;
           this.sessionConfigs.set(sessionId, config);
-          this.events$.next({
+          this.eventBus.emit({
             type: 'acp/sessionConfig',
             payload: { sessionId, config },
           });
@@ -576,7 +579,7 @@ export class AgyAcpClient {
           costUsd: update.cost?.amount ?? prev?.costUsd,
         };
         this.sessionUsage.set(sessionId, usage);
-        this.events$.next({
+        this.eventBus.emit({
           type: 'acp/usageUpdate',
           payload: { sessionId, usage },
         });
@@ -601,7 +604,7 @@ export class AgyAcpClient {
           });
         }
         this.availableCommands = items;
-        this.events$.next({
+        this.eventBus.emit({
           type: 'acp/availableCommands',
           payload: { agentId: this.agentId, items },
         });
@@ -790,7 +793,7 @@ export class AgyAcpClient {
       costUsd: prev?.costUsd,
     };
     this.sessionUsage.set(sessionId, updated);
-    this.events$.next({
+    this.eventBus.emit({
       type: 'acp/usageUpdate',
       payload: { sessionId, usage: updated },
     });
@@ -798,11 +801,11 @@ export class AgyAcpClient {
 
   private setState(state: AcpConnectionState, error?: string): void {
     this.lastConnectionError = error;
-    if (this.connectionState$.getValue() === state && !error) {
+    if (this.state === state && !error) {
       return;
     }
-    this.connectionState$.next(state);
-    this.events$.next({
+    this.state = state;
+    this.eventBus.emit({
       type: 'acp/connectionState',
       payload: { agentId: this.agentId, state, error },
     });
