@@ -44,6 +44,20 @@ export interface PersistedTurnSkillRef {
   filePath: string;
 }
 
+export interface HistorySessionSummary {
+  sessionId: string;
+  agentId: AgentId;
+  title: string;
+  updatedAt: number;
+  turnCount: number;
+}
+
+export interface HistorySessionRef {
+  sessionId: string;
+  agentId: AgentId;
+  title: string;
+}
+
 export const REFERENCED_SKILLS_HEADER =
   'Referenced skills (read the SKILL.md file and follow its instructions):';
 
@@ -94,6 +108,7 @@ export interface PersistedTurn {
   toolCalls?: AcpToolCallPayload[];
   images?: PersistedTurnImage[];
   skillRefs?: PersistedTurnSkillRef[];
+  historyRefs?: HistorySessionRef[];
   isStreaming?: boolean;
   stopReason?: string;
   error?: string;
@@ -275,6 +290,7 @@ export interface HostInitPayload {
   contextUsage?: ContextUsageState | null;
   keepaliveStatus?: KeepaliveSessionStatus | null;
   slashItems?: SlashCommandItem[];
+  historySessions?: HistorySessionSummary[];
   settings?: ChatUiSettings;
 }
 
@@ -282,6 +298,7 @@ export type ExtensionToWebviewMessage =
   | { type: 'host/init'; payload: HostInitPayload }
   | { type: 'host/pong'; payload: { timestamp: number } }
   | { type: 'host/sessionsUpdated'; payload: { activeSessionId?: string | null; sessions: PersistedSession[] } }
+  | { type: 'host/historySessionsUpdated'; payload: { sessions: HistorySessionSummary[] } }
   | {
       type: 'host/activeSessionChanged';
       payload: {
@@ -342,6 +359,7 @@ export type WebviewToExtensionMessage =
         mentions?: string[];
         reviewCommentIds?: string[];
         images?: ImageAttachment[];
+        historyRefs?: HistorySessionRef[];
       };
     }
   | { type: 'acp/cancelTurn'; payload: { sessionId: string } };

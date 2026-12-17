@@ -158,4 +158,70 @@ describe('WorkspaceRuntime', () => {
     expect(mockBackends.agy.dispose).toHaveBeenCalledTimes(1);
     expect(mockBackends.pi.dispose).toHaveBeenCalledTimes(1);
   });
+
+  it('merges agy and pi history sessions sorted by updatedAt and injects clean historyRefs on sendPrompt', async () => {
+    const homeDir = makeTempDir();
+    const cwd = makeTempDir();
+    const sqliteStore = new DuneSqliteStore({ homeDir, gcIntervalMs: 0 });
+    const runtime = new WorkspaceRuntime({
+      cwd,
+      homeDir,
+      sqliteStore,
+      getConfig: () => DEFAULT_DAEMON_CONFIG,
+    });
+
+    try {
+      mockBackends.agy.listSessions.mockResolvedValueOnce([
+        { sessionId: 'agy-old', title: 'Agy Old', updatedAt: 100 },
+      ]);
+      mockBackends.pi.listSessions.mockResolvedValueOnce([
+        { sessionId: 'pi-new', title: 'Pi New', updatedAt: 200 },
+      ]);
+
+      const merged = await runtime.listAllHistorySessions();
+      expect(merged.map((s) => `${s.agentId}:${s.sessionId}`)).toEqual([
+        'pi:pi-new',
+        'agy:agy-old',
+      ]);
+
+      mockBackends.pi.loadSession.mockResolvedValueOnce([
+        { id: 'u1', role: 'user', text: 'Earlier plan', createdAt: 10 },
+        {
+          id: 'a1',
+          role: 'assistant',
+          text: 'Agreed on approach X.',
+          thought: 'secret thought',
+          toolCalls: [{ sessionId: 'pi-new', toolCallId: 't1', title: 'Read', status: 'completed' }],
+          createdAt: 11,
+        },
+      ]);
+
+      await runtime.sendPrompt(
+        'agy',
+        'agy-old',
+        'Continue implementing',
+        'Continue implementing',
+        false,
+        undefined,
+        [{ sessionId: 'pi-new', agentId: 'pi', title: 'Pi New' }]
+      );
+
+      const sentPrompt = mockBackends.agy.sendPrompt.mock.calls[0]?.[1] as string;
+      expect(sentPrompt).toContain('<referenced_session title="Pi New" agent="pi">');
+      expect(sentPrompt).toContain('User: Earlier plan');
+      expect(sentPrompt).toContain('Assistant: Agreed on approach X.');
+      expect(sentPrompt).not.toContain('secret thought');
+      expect(sentPrompt).toContain('Continue implementing');
+
+      const agySession = runtime.getRuntime('agy').store.getSessions().find((s) => s.id === 'agy-old');
+      const lastUserTurn = agySession?.turns.find((t) => t.role === 'user');
+      expect(lastUserTurn?.text).toBe('Continue implementing');
+      expect(lastUserTurn?.historyRefs).toEqual([
+        { sessionId: 'pi-new', agentId: 'pi', title: 'Pi New' },
+      ]);
+    } finally {
+      runtime.dispose();
+      sqliteStore.close();
+    }
+  });
 });

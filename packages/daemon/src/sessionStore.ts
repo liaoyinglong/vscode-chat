@@ -1,5 +1,6 @@
 import type {
   AcpToolCallPayload,
+  HistorySessionRef,
   PersistedSession,
   PersistedTurn,
   PersistedTurnImage,
@@ -225,7 +226,8 @@ export class SessionStore {
     sessionId: string,
     text: string,
     images?: PersistedTurnImage[],
-    skillRefs?: PersistedTurnSkillRef[]
+    skillRefs?: PersistedTurnSkillRef[],
+    historyRefs?: HistorySessionRef[]
   ): number {
     const session = this.ensureSession(sessionId);
     if (session.turns.length === 0) {
@@ -238,6 +240,7 @@ export class SessionStore {
       text,
       ...(images && images.length > 0 ? { images } : {}),
       ...(skillRefs && skillRefs.length > 0 ? { skillRefs } : {}),
+      ...(historyRefs && historyRefs.length > 0 ? { historyRefs } : {}),
       createdAt: Date.now(),
     });
     session.turns.push({

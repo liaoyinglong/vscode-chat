@@ -5,6 +5,8 @@ import type {
   AcpTurnFinishedPayload,
   AgentId,
   ContextUsageState,
+  HistorySessionRef,
+  HistorySessionSummary,
   KeepaliveSessionStatus,
   PersistedSession,
   PersistedTurnSkillRef,
@@ -81,6 +83,7 @@ export type DaemonBroadcastEvent =
         timestamp: number;
         isKeepalive?: boolean;
         skillRefs?: PersistedTurnSkillRef[];
+        historyRefs?: HistorySessionRef[];
       };
     }
   | { type: 'daemon/keepaliveStatus'; payload: { sessionId: string; status: KeepaliveSessionStatus } }
@@ -101,6 +104,7 @@ export type DaemonBroadcastEvent =
 export type DaemonRpcMethod =
   | 'workspace/init'
   | 'sessions/sync'
+  | 'sessions/listAll'
   | 'sessions/create'
   | 'sessions/load'
   | 'sessions/delete'
@@ -116,6 +120,7 @@ export type DaemonRpcMethod =
 export interface DaemonRpcRequestMap {
   'workspace/init': { cwd: string; agentId?: AgentId };
   'sessions/sync': { cwd: string; agentId: AgentId };
+  'sessions/listAll': { cwd: string };
   'sessions/create': { cwd: string; agentId: AgentId };
   'sessions/load': { cwd: string; agentId: AgentId; sessionId: string };
   'sessions/delete': { cwd: string; agentId: AgentId; sessionId: string };
@@ -126,6 +131,7 @@ export interface DaemonRpcRequestMap {
     prompt: string | unknown[];
     displayPrompt: string;
     skillRefs?: PersistedTurnSkillRef[];
+    historyRefs?: HistorySessionRef[];
   };
   'prompt/cancel': { cwd: string; agentId: AgentId; sessionId: string };
   'config/setOption': {
@@ -156,6 +162,7 @@ export interface DaemonRpcResponseMap {
     keepalivePaused: boolean;
   };
   'sessions/sync': { sessions: PersistedSession[] };
+  'sessions/listAll': { sessions: HistorySessionSummary[] };
   'sessions/create': {
     session: PersistedSession;
     sessionConfig: SessionConfigState | null;

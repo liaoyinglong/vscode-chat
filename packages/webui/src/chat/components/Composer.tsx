@@ -5,6 +5,8 @@ import type {
   AgentDescriptor,
   AgentId,
   ContextUsageState,
+  HistorySessionRef,
+  HistorySessionSummary,
   KeepaliveSessionStatus,
   ReviewCommentItem,
   SessionConfigState,
@@ -87,6 +89,8 @@ const styles = stylex.create({
   mentionItem: {
     display: 'flex',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '8px',
     width: '100%',
     textAlign: 'left',
     padding: '6px 10px',
@@ -98,6 +102,32 @@ const styles = stylex.create({
     fontFamily: 'var(--vscode-editor-font-family, monospace)',
     fontSize: '12px',
     cursor: 'pointer',
+  },
+  mentionItemMain: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    minWidth: 0,
+    flex: 1,
+  },
+  mentionItemTitle: {
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+  mentionItemBadge: {
+    fontSize: '10px',
+    lineHeight: '14px',
+    padding: '0 5px',
+    borderRadius: '4px',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 12%, transparent)',
+    color: 'var(--vscode-descriptionForeground, #a1a1aa)',
+    flexShrink: 0,
+  },
+  mentionItemMeta: {
+    fontSize: '10px',
+    color: 'var(--vscode-descriptionForeground, #a1a1aa)',
+    flexShrink: 0,
   },
   mentionItemActive: {
     backgroundColor: 'var(--vscode-list-activeSelectionBackground, rgba(59, 130, 246, 0.18))',
@@ -966,20 +996,29 @@ const styles = stylex.create({
 });
 
 interface MentionMatch {
+  kind: 'file' | 'history';
   startIndex: number;
   query: string;
 }
 
 function findMentionAtCursor(value: string, cursorPos: number): MentionMatch | null {
   const before = value.slice(0, cursorPos);
-  const match = /(?:^|\s)@([^\s@]*)$/.exec(before);
-  if (!match) {
+  const historyMatch = /(?:^|\s)(@@([^\s@]*))$/.exec(before);
+  if (historyMatch) {
+    return {
+      kind: 'history',
+      startIndex: before.lastIndexOf('@@'),
+      query: historyMatch[2] ?? '',
+    };
+  }
+  const fileMatch = /(?:^|\s)(@([^\s@]*))$/.exec(before);
+  if (!fileMatch) {
     return null;
   }
-  const atOffset = before.lastIndexOf('@');
   return {
-    startIndex: atOffset,
-    query: match[1] ?? '',
+    kind: 'file',
+    startIndex: before.lastIndexOf('@'),
+    query: fileMatch[2] ?? '',
   };
 }
 
@@ -1058,6 +1097,20 @@ function tokenizeComposerText(
   return segments;
 }
 
+type MentionOption =
+  | { kind: 'history'; session: HistorySessionSummary }
+  | { kind: 'file'; file: WorkspaceFileItem };
+
+function formatHistoryAge(updatedAt: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - updatedAt) / 1000));
+  if (diffSec < 60) return 'now';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
+}
+
 export function Composer(props: {
   isHero?: boolean;
   isStreaming: boolean;
@@ -1081,12 +1134,14 @@ export function Composer(props: {
   focusRequest?: number;
   onFocusRequestHandled?: () => void;
   workspaceFiles: WorkspaceFileItem[];
+  historySessions?: HistorySessionSummary[];
   slashItems: SlashCommandItem[];
   onSend: (
     text: string,
     options: {
       mentions: string[];
       reviewCommentIds?: string[];
+      historyRefs?: HistorySessionRef[];
       images: PastedImageItem[];
     }
   ) => void;
@@ -1095,6 +1150,7 @@ export function Composer(props: {
     options: {
       mentions: string[];
       reviewCommentIds?: string[];
+      historyRefs?: HistorySessionRef[];
       images: PastedImageItem[];
     }
   ) => void;
@@ -1103,6 +1159,7 @@ export function Composer(props: {
     options: {
       mentions: string[];
       reviewCommentIds?: string[];
+      historyRefs?: HistorySessionRef[];
       images: PastedImageItem[];
     }
   ) => void;
@@ -1121,6 +1178,7 @@ export function Composer(props: {
   const host = useChatHost();
   const [text, setText] = createSignal('');
   const [mentions, setMentions] = createSignal<string[]>([]);
+  const [historyRefs, setHistoryRefs] = createSignal<HistorySessionRef[]>([]);
   const [images, setImages] = createSignal<PastedImageItem[]>([]);
   const [previewIndex, setPreviewIndex] = createSignal<number | null>(null);
   const [pasteError, setPasteError] = createSignal<string | null>(null);
@@ -1138,6 +1196,7 @@ export function Composer(props: {
   let pickerGroupRef: HTMLDivElement | undefined;
   let searchInputRef: HTMLInputElement | undefined;
   let slashPopupRef: HTMLDivElement | undefined;
+  let mentionPopupRef: HTMLDivElement | undefined;
   let fileInputRef: HTMLInputElement | undefined;
   let focusScrollTimer: number | undefined;
 
@@ -1377,7 +1436,9 @@ export function Composer(props: {
     setMentionMatch(match);
     if (match) {
       setSelectedIndex(0);
-      host.searchFiles?.(match.query);
+      if (match.kind === 'file') {
+        host.searchFiles?.(match.query);
+      }
     }
   };
 
@@ -1406,6 +1467,15 @@ export function Composer(props: {
       return;
     }
     const activeEl = slashPopupRef.querySelector<HTMLElement>(`[data-slash-idx="${idx}"]`);
+    activeEl?.scrollIntoView({ block: 'nearest' });
+  });
+
+  createEffect(() => {
+    const idx = selectedIndex();
+    if (!showMentionPopup() || !mentionPopupRef) {
+      return;
+    }
+    const activeEl = mentionPopupRef.querySelector<HTMLElement>(`[data-mention-idx="${idx}"]`);
     activeEl?.scrollIntoView({ block: 'nearest' });
   });
 
@@ -1439,13 +1509,51 @@ export function Composer(props: {
     });
   };
 
-  const applyMention = (file: WorkspaceFileItem) => {
+  const applyMention = (option: MentionOption) => {
     const match = mentionMatch();
     if (!match || !textareaRef) {
       return;
     }
     const cursor = textareaRef.selectionStart ?? text().length;
     const current = text();
+
+    if (option.kind === 'history') {
+      const before = current.slice(0, match.startIndex);
+      const after = current.slice(cursor);
+      const nextValue =
+        before.endsWith(' ') && after.startsWith(' ')
+          ? `${before}${after.slice(1)}`
+          : `${before}${after}`;
+      setText(nextValue);
+      setHistoryRefs((prev) =>
+        prev.some(
+          (item) =>
+            item.sessionId === option.session.sessionId &&
+            item.agentId === option.session.agentId
+        )
+          ? prev
+          : [
+              ...prev,
+              {
+                sessionId: option.session.sessionId,
+                agentId: option.session.agentId,
+                title: option.session.title,
+              },
+            ]
+      );
+      setMentionMatch(null);
+      resize();
+      queueMicrotask(() => {
+        if (!textareaRef) {
+          return;
+        }
+        textareaRef.focus();
+        textareaRef.setSelectionRange(before.length, before.length);
+      });
+      return;
+    }
+
+    const file = option.file;
     const inserted = `@${file.relativePath} `;
     const nextValue =
       current.slice(0, match.startIndex) + inserted + current.slice(cursor);
@@ -1601,6 +1709,7 @@ export function Composer(props: {
   const clearDraft = () => {
     setText('');
     setMentions([]);
+    setHistoryRefs([]);
     setImages([]);
     setMentionMatch(null);
     setSlashMatch(null);
@@ -1618,12 +1727,14 @@ export function Composer(props: {
     }
     const attachedImages = images();
     const reviewCommentIds = props.reviewComments.map((item) => item.id);
+    const selectedHistory = historyRefs();
     if (!value && attachedImages.length === 0 && reviewCommentIds.length === 0) {
       return;
     }
     const payload = {
       mentions: mentions(),
       reviewCommentIds,
+      ...(selectedHistory.length > 0 ? { historyRefs: selectedHistory } : {}),
       images: attachedImages,
     };
     if (props.isStreaming) {
@@ -1638,8 +1749,33 @@ export function Composer(props: {
     clearDraft();
   };
 
+  const mentionOptions = (): MentionOption[] => {
+    const match = mentionMatch();
+    if (!match) {
+      return [];
+    }
+    if (match.kind === 'history') {
+      const query = match.query.trim().toLowerCase();
+      return (props.historySessions ?? [])
+        .filter((session) => {
+          if (!query) return true;
+          return (
+            session.title.toLowerCase().includes(query) ||
+            session.agentId.toLowerCase().includes(query)
+          );
+        })
+        .slice(0, 12)
+        .map((session) => ({ kind: 'history', session }));
+    }
+
+    return props.workspaceFiles.map((file) => ({
+      kind: 'file',
+      file,
+    }));
+  };
+
   const showMentionPopup = () =>
-    Boolean(mentionMatch()) && props.workspaceFiles.length > 0;
+    Boolean(mentionMatch()) && mentionOptions().length > 0;
 
   const MODEL_DISPLAY_NAMES: Record<string, string> = {
     'gemini-4-neon': 'Gemini 4 Neon',
@@ -1759,21 +1895,45 @@ export function Composer(props: {
         </Show>
 
         <Show when={showMentionPopup()}>
-          <div {...stylex.props(styles.mentionPopup)}>
-            <For each={props.workspaceFiles}>
-              {(file, index) => (
+          <div ref={mentionPopupRef} {...stylex.props(styles.mentionPopup)}>
+            <For each={mentionOptions()}>
+              {(option, index) => (
                 <button
                   type="button"
+                  data-mention-idx={index()}
                   {...stylex.props(
                     styles.mentionItem,
                     index() === selectedIndex() && styles.mentionItemActive
                   )}
                   onMouseDown={(e) => {
                     e.preventDefault();
-                    applyMention(file);
+                    applyMention(option);
                   }}
                 >
-                  {file.relativePath}
+                  {option.kind === 'history' ? (
+                    <>
+                      <span {...stylex.props(styles.mentionItemMain)}>
+                        <span {...stylex.props(styles.mentionItemBadge)}>
+                          {option.session.agentId}
+                        </span>
+                        <span {...stylex.props(styles.mentionItemTitle)}>
+                          {option.session.title}
+                        </span>
+                      </span>
+                      <span {...stylex.props(styles.mentionItemMeta)}>
+                        History · {formatHistoryAge(option.session.updatedAt)}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span {...stylex.props(styles.mentionItemMain)}>
+                        <span {...stylex.props(styles.mentionItemTitle)}>
+                          {option.file.relativePath}
+                        </span>
+                      </span>
+                      <span {...stylex.props(styles.mentionItemMeta)}>File</span>
+                    </>
+                  )}
                 </button>
               )}
             </For>
@@ -1887,6 +2047,7 @@ export function Composer(props: {
           <Show
             when={
               mentions().length > 0 ||
+              historyRefs().length > 0 ||
               images().length > 0
             }
           >
@@ -1908,6 +2069,28 @@ export function Composer(props: {
                       aria-label={`Remove ${img.token}`}
                       {...stylex.props(styles.chipDismiss)}
                       onClick={() => removeImage(img)}
+                    >
+                      <CloseIcon size={10} />
+                    </button>
+                  </span>
+                )}
+              </For>
+              <For each={historyRefs()}>
+                {(ref) => (
+                  <span {...stylex.props(styles.chip)} title={`${ref.agentId}: ${ref.title}`}>
+                    <span>@{ref.agentId}: {ref.title}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove history ${ref.title}`}
+                      {...stylex.props(styles.chipDismiss)}
+                      onClick={() =>
+                        setHistoryRefs((prev) =>
+                          prev.filter(
+                            (item) =>
+                              !(item.sessionId === ref.sessionId && item.agentId === ref.agentId)
+                          )
+                        )
+                      }
                     >
                       <CloseIcon size={10} />
                     </button>
@@ -2044,20 +2227,19 @@ export function Composer(props: {
                 }
               }
               if (showMentionPopup()) {
+                const items = mentionOptions();
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();
-                  setSelectedIndex((i) => (i + 1) % props.workspaceFiles.length);
+                  setSelectedIndex((i) => (i + 1) % items.length);
                   return;
                 }
                 if (e.key === 'ArrowUp') {
                   e.preventDefault();
-                  setSelectedIndex(
-                    (i) => (i - 1 + props.workspaceFiles.length) % props.workspaceFiles.length
-                  );
+                  setSelectedIndex((i) => (i - 1 + items.length) % items.length);
                   return;
                 }
                 if (e.key === 'Enter' || e.key === 'Tab') {
-                  const picked = props.workspaceFiles[selectedIndex()];
+                  const picked = items[selectedIndex()];
                   if (picked) {
                     e.preventDefault();
                     applyMention(picked);

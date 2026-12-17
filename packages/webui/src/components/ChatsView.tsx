@@ -17,7 +17,11 @@ import {
   Composer,
   type ChatTurn as SharedChatTurn,
 } from '../chat';
-import type { SessionConfigState as SharedSessionConfigState } from '@vscode-chat/shared/protocol';
+import type {
+  HistorySessionRef,
+  HistorySessionSummary,
+  SessionConfigState as SharedSessionConfigState,
+} from '@vscode-chat/shared/protocol';
 
 function toEpochMs(value?: number | string): number | null {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
@@ -935,6 +939,20 @@ export function ChatsView(props: ChatsViewProps) {
   const [streaming, setStreaming] = createSignal(false);
   const [sessionConfig, setSessionConfig] = createSignal<SessionConfigState | null>(null);
   const [slashCommands, setSlashCommands] = createSignal<SlashCommandItem[]>([]);
+  const [historySessions, setHistorySessions] = createSignal<HistorySessionSummary[]>([]);
+
+  const refreshHistorySessions = async (cwd: string) => {
+    try {
+      const res = await wsClient.request<{ sessions: HistorySessionSummary[] }>('sessions/listAll', {
+        cwd,
+      });
+      if (cwd === selectedCwd()) {
+        setHistorySessions(res.sessions ?? []);
+      }
+    } catch {
+      // ignore transient history list errors
+    }
+  };
   const [pendingQuote, setPendingQuote] = createSignal<{
     seq: number;
     text: string;
@@ -1024,6 +1042,7 @@ export function ChatsView(props: ChatsViewProps) {
         setSessions(list);
         setSessionConfig(res.sessionConfig ?? null);
         setSlashCommands(res.slashCommands ?? []);
+        void refreshHistorySessions(cwd);
       }
       wsClient.subscribe(cwd, agent, cwd === selectedCwd() ? activeSessionId() : null);
     } catch (err) {
@@ -1090,6 +1109,12 @@ export function ChatsView(props: ChatsViewProps) {
       if (env.agentId === agentId() && (!matchedWs || matchedWs.cwd === selectedCwd())) {
         setSessions(list);
       }
+      if (!matchedWs || matchedWs.cwd === selectedCwd()) {
+        const targetCwd = matchedWs?.cwd ?? selectedCwd();
+        if (targetCwd) {
+          void refreshHistorySessions(targetCwd);
+        }
+      }
       return;
     }
     if (ev.type === 'acp/availableCommands' && Array.isArray(p.items)) {
@@ -1115,12 +1140,13 @@ export function ChatsView(props: ChatsViewProps) {
       const text = typeof p.prompt === 'string' ? p.prompt : '';
       const ts = typeof p.timestamp === 'number' ? p.timestamp : Date.now();
       const skillRefs = Array.isArray(p.skillRefs) ? (p.skillRefs as PersistedTurnSkillRef[]) : undefined;
+      const historyRefs = Array.isArray(p.historyRefs) ? (p.historyRefs as HistorySessionRef[]) : undefined;
       setTurns((prev) => {
         const last = prev[prev.length - 1];
         if (last && last.role === 'user' && last.text === text && Math.abs(last.timestamp - ts) < 5000) {
           return prev;
         }
-        return [...prev, { id: `user-${ts}`, role: 'user', text, timestamp: ts, skillRefs }];
+        return [...prev, { id: `user-${ts}`, role: 'user', text, timestamp: ts, skillRefs, historyRefs }];
       });
       queueMicrotask(scrollToBottom);
       return;
@@ -1225,6 +1251,7 @@ export function ChatsView(props: ChatsViewProps) {
       setSessionConfig(res.sessionConfig ?? null);
       setSlashCommands(res.slashCommands ?? []);
       wsClient.subscribe(cwd, agent, activeSessionId());
+      void refreshHistorySessions(cwd);
       void props.onRefreshWorkspaces();
     } catch (err) {
       props.onNotify(`Init failed: ${err instanceof Error ? err.message : String(err)}`, true);
@@ -1317,6 +1344,7 @@ export function ChatsView(props: ChatsViewProps) {
     text: string,
     options: {
       mentions: string[];
+      historyRefs?: HistorySessionRef[];
       images: Array<{ mimeType: string; data: string; name?: string; dataUrl?: string }>;
     }
   ) => {
@@ -1356,6 +1384,8 @@ export function ChatsView(props: ChatsViewProps) {
         text: displayPrompt,
         timestamp: Date.now(),
         skillRefs: matchedSkills.length > 0 ? matchedSkills : undefined,
+        historyRefs:
+          options.historyRefs && options.historyRefs.length > 0 ? options.historyRefs : undefined,
       },
     ]);
     queueMicrotask(scrollToBottom);
@@ -1368,6 +1398,9 @@ export function ChatsView(props: ChatsViewProps) {
         prompt: promptPayload,
         displayPrompt,
         ...(matchedSkills.length > 0 ? { skillRefs: matchedSkills } : {}),
+        ...(options.historyRefs && options.historyRefs.length > 0
+          ? { historyRefs: options.historyRefs }
+          : {}),
       });
     } catch (err) {
       setStreaming(false);
@@ -1889,6 +1922,7 @@ export function ChatsView(props: ChatsViewProps) {
               pendingDraft={pendingDraft()}
               onPendingDraftHandled={() => setPendingDraft(null)}
               workspaceFiles={[]}
+              historySessions={historySessions()}
               slashItems={slashCommands().map((s) => ({
                 ...s,
                 kind: s.kind ?? 'command',

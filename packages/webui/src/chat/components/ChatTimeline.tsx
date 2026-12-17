@@ -4,6 +4,7 @@ import { rewriteFileLinksToRelative } from '@vscode-chat/shared/fileLink';
 import {
   splitReferencedSkillsSuffix,
   type CacheDropInfo,
+  type HistorySessionRef,
   type PersistedTurnSkillRef,
   type SectionDisplayMode,
   type SlashCommandItem,
@@ -949,6 +950,49 @@ function TurnMetaBar(props: {
   );
 }
 
+function HistoryRefsChip(props: { refs: HistorySessionRef[] }) {
+  const [expanded, setExpanded] = createSignal(false);
+  const label = () =>
+    props.refs.length === 1
+      ? `@${props.refs[0].agentId}: ${props.refs[0].title}`
+      : `${props.refs.length} history refs`;
+  const tooltip = () => props.refs.map((r) => `${r.agentId}: ${r.title}`).join('\n');
+
+  return (
+    <div {...stylex.props(styles.userSkillRefsWrap)}>
+      <button
+        type="button"
+        {...stylex.props(styles.userSkillRefsToggle)}
+        title={tooltip()}
+        aria-expanded={expanded()}
+        onClick={() => setExpanded((v) => !v)}
+      >
+        <span>{label()}</span>
+        <span
+          {...stylex.props(
+            styles.userSkillRefsChevron,
+            !expanded() && styles.userSkillRefsChevronCollapsed
+          )}
+        >
+          <ChevronDownIcon size={11} />
+        </span>
+      </button>
+      <Show when={expanded()}>
+        <div {...stylex.props(styles.userSkillRefsList)}>
+          <For each={props.refs}>
+            {(ref) => (
+              <div {...stylex.props(styles.userSkillRefRow)}>
+                <span {...stylex.props(styles.userSkillRefName)}>{ref.agentId}</span>
+                <span>{ref.title}</span>
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
 function SkillRefsChip(props: { refs: PersistedTurnSkillRef[] }) {
   const [expanded, setExpanded] = createSignal(false);
   const label = () =>
@@ -1552,6 +1596,9 @@ export function ChatTimeline(props: {
                                 </div>
                               </Show>
                             </div>
+                            <Show when={turn.historyRefs && turn.historyRefs.length > 0}>
+                              <HistoryRefsChip refs={turn.historyRefs!} />
+                            </Show>
                             <Show when={skillRefs().length > 0}>
                               <SkillRefsChip refs={skillRefs()} />
                             </Show>

@@ -316,6 +316,7 @@ export function App() {
       focusRequest={focusRequest()}
       onFocusRequestHandled={() => setFocusRequest(0)}
       workspaceFiles={chatState.workspaceFiles}
+      historySessions={chatState.historySessions}
       slashItems={chatState.slashItems}
       onSend={(text, options) => sendUserPrompt(text, options)}
       onQueue={(text, options) => enqueueUserPrompt(text, options)}

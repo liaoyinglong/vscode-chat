@@ -5,6 +5,8 @@ import type {
   CacheDropInfo,
   ChatUiSettings,
   ContextUsageState,
+  HistorySessionRef,
+  HistorySessionSummary,
   ImageAttachment,
   KeepaliveSessionStatus,
   PersistedTurnSkillRef,
@@ -41,6 +43,7 @@ export interface ChatTurn {
   text: string;
   images?: ChatTurnImage[];
   skillRefs?: PersistedTurnSkillRef[];
+  historyRefs?: HistorySessionRef[];
   thought?: string;
   toolCalls?: ToolCallItem[];
   isStreaming?: boolean;
@@ -65,6 +68,7 @@ export interface QueuedPromptItem {
   text: string;
   mentions?: string[];
   reviewCommentIds?: string[];
+  historyRefs?: HistorySessionRef[];
   images?: Array<ImageAttachment & { dataUrl: string }>;
   createdAt: number;
 }
@@ -84,6 +88,7 @@ export interface ChatRootState {
   reviewComments: ReviewCommentItem[];
   queuedPrompts: QueuedPromptItem[];
   workspaceFiles: WorkspaceFileItem[];
+  historySessions: HistorySessionSummary[];
   slashItems: SlashCommandItem[];
   gitBranch: string | null;
   quota: UsageQuotaState | null;

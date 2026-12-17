@@ -2,6 +2,8 @@ import type { ContentBlock } from '@agentclientprotocol/sdk';
 import type {
   AgentId,
   ContextUsageState,
+  HistorySessionRef,
+  HistorySessionSummary,
   KeepaliveSessionStatus,
   PersistedSession,
   PersistedTurnSkillRef,
@@ -19,6 +21,11 @@ import {
   type WorkspacePersistedState,
 } from './config.js';
 import { KeepaliveManager, type OpenSessionDescriptor } from './keepalive.js';
+import {
+  formatHistoryRefsContext,
+  prependHistoryContextToPrompt,
+  type ReferencedHistorySessionInput,
+} from './historyContext.js';
 import type { ModelPricingService } from './modelPricingService.js';
 import { PiBackend } from './piBackend.js';
 import { type SessionReplyState, SessionStore } from './sessionStore.js';
@@ -289,6 +296,32 @@ export class WorkspaceRuntime {
     return rt.store.getSessions();
   }
 
+  public async listAllHistorySessions(): Promise<HistorySessionSummary[]> {
+    await Promise.allSettled(
+      (['agy', 'pi'] as const).map(async (agentId) => {
+        const rt = this.runtimes[agentId];
+        if (rt.store.getSessions().length === 0 || rt.backend.connectionState === 'ready') {
+          await this.syncSessions(agentId);
+        }
+      })
+    );
+
+    const summaries: HistorySessionSummary[] = [];
+    for (const agentId of ['agy', 'pi'] as const) {
+      for (const session of this.runtimes[agentId].store.getSessions()) {
+        summaries.push({
+          sessionId: session.id,
+          agentId,
+          title: session.title || 'New Thread',
+          updatedAt: session.updatedAt,
+          turnCount: session.turns.length,
+        });
+      }
+    }
+    summaries.sort((a, b) => b.updatedAt - a.updatedAt);
+    return summaries;
+  }
+
   public async ensureSessionLoaded(agentId: AgentId, sessionId: string): Promise<PersistedSession | null> {
     const rt = this.runtimes[agentId];
     if (!rt.store.isLoaded(sessionId) || !rt.backend.hasLiveSession(sessionId)) {
@@ -338,7 +371,8 @@ export class WorkspaceRuntime {
     prompt: string | ContentBlock[],
     displayPrompt: string,
     isKeepalive = false,
-    skillRefs?: PersistedTurnSkillRef[]
+    skillRefs?: PersistedTurnSkillRef[],
+    historyRefs?: HistorySessionRef[]
   ): Promise<void> {
     const rt = this.runtimes[agentId];
     if (!rt.backend.hasLiveSession(sessionId)) {
@@ -357,7 +391,8 @@ export class WorkspaceRuntime {
       sessionId,
       displayPrompt,
       savedImages,
-      skillRefs
+      skillRefs,
+      historyRefs
     );
     if (promptImages.length > 0) {
       try {
@@ -379,7 +414,35 @@ export class WorkspaceRuntime {
       const session = rt.store.getSessions().find((s) => s.id === sessionId);
       this.keepalive.recordUserPrompt(agentId, sessionId, session?.title ?? 'Thread');
     }
-    await rt.backend.sendPrompt(sessionId, prompt);
+
+    let finalPrompt = prompt;
+    if (historyRefs && historyRefs.length > 0) {
+      const referencedSessions: ReferencedHistorySessionInput[] = [];
+      for (const ref of historyRefs) {
+        try {
+          const loaded = await this.ensureSessionLoaded(ref.agentId, ref.sessionId);
+          if (loaded) {
+            referencedSessions.push({
+              title: loaded.title || ref.title,
+              agentId: ref.agentId,
+              turns: loaded.turns,
+            });
+          }
+        } catch (err) {
+          this.log(
+            `[history] failed to load referenced session ${ref.agentId}:${ref.sessionId}: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          );
+        }
+      }
+      if (referencedSessions.length > 0) {
+        const historyContext = formatHistoryRefsContext(referencedSessions);
+        finalPrompt = prependHistoryContextToPrompt(prompt, historyContext);
+      }
+    }
+
+    await rt.backend.sendPrompt(sessionId, finalPrompt);
   }
 
   public async cancelTurn(agentId: AgentId, sessionId: string): Promise<void> {

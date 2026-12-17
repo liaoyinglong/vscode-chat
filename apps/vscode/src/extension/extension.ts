@@ -18,6 +18,7 @@ import type {
   ChatUiSettings,
   ContextUsageState,
   ExtensionToWebviewMessage,
+  HistorySessionSummary,
   KeepaliveSessionStatus,
   PersistedSession,
   SectionDisplayMode,
@@ -163,6 +164,20 @@ export function activate(context: vscode.ExtensionContext): void {
   let daemonConfig: DaemonConfigPayload = { ...DEFAULT_DAEMON_CONFIG };
   let latestGitBranch: string | null = null;
   let latestQuota: UsageQuotaState | null = null;
+  let latestHistorySessions: HistorySessionSummary[] = [];
+
+  const refreshHistorySessions = async () => {
+    try {
+      const res = await daemon.request('sessions/listAll', { cwd: workspaceCwd });
+      latestHistorySessions = res.sessions ?? [];
+      broadcastAll({
+        type: 'host/historySessionsUpdated',
+        payload: { sessions: latestHistorySessions },
+      });
+    } catch {
+      // ignore transient history list errors
+    }
+  };
 
   const mirrors: Record<AgentId, AgentMirrorState> = {
     agy: createAgentMirror(),
@@ -411,10 +426,11 @@ export function activate(context: vscode.ExtensionContext): void {
             payload: { sessions: mirror.sessions },
           });
           syncAttentionIndicators();
+          void refreshHistorySessions();
           return;
 
         case 'daemon/userTurnAppended': {
-          const { sessionId, prompt, timestamp, isKeepalive, skillRefs } = event.payload;
+          const { sessionId, prompt, timestamp, isKeepalive, skillRefs, historyRefs } = event.payload;
           if (isKeepalive) {
             activeKeepaliveTurns.add(`${agentId}:${sessionId}`);
           }
@@ -426,6 +442,7 @@ export function activate(context: vscode.ExtensionContext): void {
               role: 'user',
               text: prompt,
               ...(skillRefs && skillRefs.length > 0 ? { skillRefs } : {}),
+              ...(historyRefs && historyRefs.length > 0 ? { historyRefs } : {}),
               createdAt: timestamp,
             });
             session.updatedAt = timestamp;
@@ -993,6 +1010,9 @@ export function activate(context: vscode.ExtensionContext): void {
             prompt: promptPayload,
             displayPrompt,
             ...(turnSkillRefs.length > 0 ? { skillRefs: turnSkillRefs } : {}),
+            ...(message.payload.historyRefs && message.payload.historyRefs.length > 0
+              ? { historyRefs: message.payload.historyRefs }
+              : {}),
           });
           break;
         }
@@ -1135,6 +1155,7 @@ export function activate(context: vscode.ExtensionContext): void {
         contextUsage: activeId ? mirror.usageById.get(activeId) ?? null : null,
         keepaliveStatus: activeId ? mirror.keepaliveById.get(activeId) ?? null : null,
         slashItems: mirror.slashItems,
+        historySessions: latestHistorySessions,
         settings: getCombinedSettings(),
       };
     },

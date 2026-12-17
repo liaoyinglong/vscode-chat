@@ -2,6 +2,7 @@ import { createStore, produce } from 'solid-js/store';
 import type {
   AgentId,
   ExtensionToWebviewMessage,
+  HistorySessionRef,
   ImageAttachment,
   PersistedSession,
 } from '@vscode-chat/shared/protocol';
@@ -32,6 +33,7 @@ const [state, setState] = createStore<ChatRootState>({
   reviewComments: [],
   queuedPrompts: [],
   workspaceFiles: [],
+  historySessions: [],
   slashItems: [],
   gitBranch: null,
   quota: null,
@@ -88,6 +90,7 @@ function flushNextQueuedForSession(sessionId: string): void {
       {
         mentions: nextItem.mentions,
         reviewCommentIds: nextItem.reviewCommentIds,
+        historyRefs: nextItem.historyRefs,
         images: nextItem.images,
       },
       sessionId
@@ -123,10 +126,17 @@ function hydrateSessions(
                 : prev && prev.role === 'user' && prev.text === t.text
                   ? prev.skillRefs
                   : undefined;
+            const hydratedHistoryRefs =
+              t.historyRefs && t.historyRefs.length > 0
+                ? t.historyRefs
+                : prev && prev.role === 'user' && prev.text === t.text
+                  ? prev.historyRefs
+                  : undefined;
             return {
               ...t,
               images: hydratedImages,
               ...(hydratedSkillRefs ? { skillRefs: hydratedSkillRefs } : {}),
+              ...(hydratedHistoryRefs ? { historyRefs: hydratedHistoryRefs } : {}),
             };
           });
     nextSessions[s.id] = {
@@ -275,6 +285,7 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
           draft.contextUsage = message.payload.contextUsage ?? null;
           draft.keepaliveStatus = message.payload.keepaliveStatus ?? null;
           draft.slashItems = message.payload.slashItems ?? [];
+          draft.historySessions = message.payload.historySessions ?? [];
           if (message.payload.settings) {
             draft.settings = message.payload.settings;
           }
@@ -283,6 +294,10 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
         }
         case 'host/sessionsUpdated': {
           hydrateSessions(draft, message.payload.sessions, message.payload.activeSessionId, true);
+          break;
+        }
+        case 'host/historySessionsUpdated': {
+          draft.historySessions = message.payload.sessions;
           break;
         }
         case 'host/activeSessionChanged': {
@@ -511,6 +526,7 @@ export function sendUserPrompt(
   options?: {
     mentions?: string[];
     reviewCommentIds?: string[];
+    historyRefs?: HistorySessionRef[];
     images?: Array<ImageAttachment & { dataUrl: string }>;
   },
   explicitSessionId?: string
@@ -518,6 +534,7 @@ export function sendUserPrompt(
   const trimmed = text.trim();
   const attachedImages = options?.images ?? [];
   const reviewCommentIds = options?.reviewCommentIds ?? [];
+  const historyRefs = options?.historyRefs ?? [];
   if (!trimmed && attachedImages.length === 0 && reviewCommentIds.length === 0) {
     return;
   }
@@ -554,6 +571,7 @@ export function sendUserPrompt(
         role: 'user',
         text: displayText,
         images: turnImages,
+        ...(historyRefs.length > 0 ? { historyRefs } : {}),
         createdAt: Date.now(),
       });
       session.turns.push({
@@ -577,6 +595,7 @@ export function sendUserPrompt(
       text: trimmed,
       mentions: options?.mentions,
       reviewCommentIds: reviewCommentIds.length > 0 ? reviewCommentIds : undefined,
+      historyRefs: historyRefs.length > 0 ? historyRefs : undefined,
       images:
         attachedImages.length > 0
           ? attachedImages.map(({ id, token, mimeType, data, name }) => ({
@@ -596,6 +615,7 @@ export function enqueueUserPrompt(
   options?: {
     mentions?: string[];
     reviewCommentIds?: string[];
+    historyRefs?: HistorySessionRef[];
     images?: Array<ImageAttachment & { dataUrl: string }>;
   },
   front = false
@@ -603,6 +623,7 @@ export function enqueueUserPrompt(
   const trimmed = text.trim();
   const attachedImages = options?.images ?? [];
   const reviewCommentIds = options?.reviewCommentIds ?? [];
+  const historyRefs = options?.historyRefs ?? [];
   const sid = state.activeSessionId;
   if (!sid || (!trimmed && attachedImages.length === 0 && reviewCommentIds.length === 0)) {
     return;
@@ -613,6 +634,7 @@ export function enqueueUserPrompt(
     text: trimmed,
     mentions: options?.mentions && options.mentions.length > 0 ? [...options.mentions] : undefined,
     reviewCommentIds: reviewCommentIds.length > 0 ? [...reviewCommentIds] : undefined,
+    historyRefs: historyRefs.length > 0 ? [...historyRefs] : undefined,
     images: attachedImages.length > 0 ? [...attachedImages] : undefined,
     createdAt: Date.now(),
   };
@@ -656,6 +678,7 @@ export function interruptAndSendPrompt(
   options?: {
     mentions?: string[];
     reviewCommentIds?: string[];
+    historyRefs?: HistorySessionRef[];
     images?: Array<ImageAttachment & { dataUrl: string }>;
   }
 ): void {

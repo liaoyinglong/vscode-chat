@@ -1119,6 +1119,14 @@ export class DaemonServer {
         return { sessions } satisfies DaemonRpcResponseMap['sessions/sync'];
       }
 
+      case 'sessions/listAll': {
+        const params = rawParams as DaemonRpcRequestMap['sessions/listAll'];
+        const ws = this.workspaceManager.getOrCreate(params.cwd);
+        this.rememberWorkspace(ws.cwd);
+        const sessions = await ws.listAllHistorySessions();
+        return { sessions } satisfies DaemonRpcResponseMap['sessions/listAll'];
+      }
+
       case 'sessions/create': {
         const params = rawParams as DaemonRpcRequestMap['sessions/create'];
         const ws = this.workspaceManager.getOrCreate(params.cwd);
@@ -1176,6 +1184,9 @@ export class DaemonServer {
             ...(params.skillRefs && params.skillRefs.length > 0
               ? { skillRefs: params.skillRefs }
               : {}),
+            ...(params.historyRefs && params.historyRefs.length > 0
+              ? { historyRefs: params.historyRefs }
+              : {}),
           },
         });
         void ws
@@ -1185,7 +1196,8 @@ export class DaemonServer {
             params.prompt as string | ContentBlock[],
             params.displayPrompt,
             false,
-            params.skillRefs
+            params.skillRefs,
+            params.historyRefs
           )
           .then(() => {
             this.broadcastToWorkspace(ws.workspaceKey, params.agentId, {
