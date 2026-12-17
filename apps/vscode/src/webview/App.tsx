@@ -359,16 +359,16 @@ export function App() {
         payload: { query },
       });
     },
-    resolveDroppedFiles: (uris) => {
+    resolveDroppedFiles: (payload) => {
       postToExtension({
         type: 'webview/resolveDroppedFiles',
-        payload: { uris },
+        payload,
       });
     },
     onDroppedFilesResolved: (handler) =>
       onExtensionMessage((message) => {
         if (message.type === 'host/droppedFilesResolved') {
-          handler(message.payload.files);
+          handler(message.payload);
         }
       }),
   };

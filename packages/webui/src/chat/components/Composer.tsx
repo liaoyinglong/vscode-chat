@@ -1628,13 +1628,21 @@ export function Composer(props: {
       void attachImageFiles(imageFiles);
     }
 
-    if (uris.length > 0) {
-      host.resolveDroppedFiles?.(uris);
+    const nonImageFileNames = droppedFiles
+      .filter((f) => !f.type.startsWith('image/'))
+      .map((f) => f.name)
+      .filter(Boolean);
+
+    if (uris.length > 0 || (nonImageFileNames.length > 0 && host.resolveDroppedFiles)) {
+      host.resolveDroppedFiles?.({
+        uris,
+        ...(nonImageFileNames.length > 0 ? { fileNames: nonImageFileNames } : {}),
+      });
       return;
     }
 
     if (imageFiles.length === 0) {
-      const hasNonImageFiles = droppedFiles.some((f) => !f.type.startsWith('image/'));
+      const hasNonImageFiles = nonImageFileNames.length > 0;
       const types = Array.from(dt?.types ?? []).join(', ') || 'empty';
       setPasteError(
         hasNonImageFiles
@@ -1644,8 +1652,12 @@ export function Composer(props: {
     }
   };
 
-  const stopDroppedListener = host.onDroppedFilesResolved?.((files) => {
-    insertMentions(files);
+  const stopDroppedListener = host.onDroppedFilesResolved?.((result) => {
+    if (result.files.length > 0) {
+      insertMentions(result.files);
+    } else if (result.error) {
+      setPasteError(result.error);
+    }
   });
   if (stopDroppedListener) {
     onCleanup(stopDroppedListener);

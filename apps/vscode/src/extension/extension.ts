@@ -43,6 +43,10 @@ import {
   resolveReferencedSkills,
   searchWorkspaceFiles,
 } from './workspaceContext.js';
+import {
+  matchPasteboardPathsByFileNames,
+  readMacDragPasteboardPaths,
+} from './dragPasteboard.js';
 
 const AVAILABLE_AGENTS: AgentDescriptor[] = [
   { id: 'agy', name: 'Antigravity', shortName: 'agy' },
@@ -850,11 +854,28 @@ export function activate(context: vscode.ExtensionContext): void {
           break;
         }
         case 'webview/resolveDroppedFiles': {
-          const files = resolveDroppedFilePaths(message.payload.uris, workspaceCwd);
+          let files = resolveDroppedFilePaths(message.payload.uris, workspaceCwd);
+          const fileNames = message.payload.fileNames ?? [];
+          if (files.length === 0 && fileNames.length > 0) {
+            const pbPaths = await readMacDragPasteboardPaths(context.extensionPath);
+            const matched = matchPasteboardPathsByFileNames(pbPaths, fileNames);
+            if (matched.length > 0) {
+              files = resolveDroppedFilePaths(matched, workspaceCwd);
+            }
+          }
           if (files.length > 0) {
             post({
               type: 'host/droppedFilesResolved',
               payload: { files },
+            });
+          } else if (fileNames.length > 0) {
+            post({
+              type: 'host/droppedFilesResolved',
+              payload: {
+                files: [],
+                error:
+                  '无法获取 Finder 拖入的非图片文件路径（受 VS Code Webview 沙箱限制）。请从 VS Code 资源管理器按住 Shift 拖入，或使用 @ 引用文件。',
+              },
             });
           }
           break;

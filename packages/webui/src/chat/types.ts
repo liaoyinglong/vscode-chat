@@ -120,8 +120,10 @@ export interface ChatHostBridge {
   openDiff?: (payload: OpenDiffPayload) => void;
   /** Search workspace files for @ mentions. */
   searchFiles?: (query: string) => void;
-  /** Resolve dropped file URIs into workspace-relative mention paths. */
-  resolveDroppedFiles?: (uris: string[]) => void;
+  /** Resolve dropped file URIs (or file names on macOS) into workspace-relative mention paths. */
+  resolveDroppedFiles?: (payload: { uris: string[]; fileNames?: string[] }) => void;
   /** Subscribe to resolved dropped file mention paths. */
-  onDroppedFilesResolved?: (handler: (files: string[]) => void) => () => void;
+  onDroppedFilesResolved?: (
+    handler: (result: { files: string[]; error?: string }) => void
+  ) => () => void;
 }

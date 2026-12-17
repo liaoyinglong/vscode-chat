@@ -83,11 +83,14 @@ function extractUriFromUnknown(value: unknown): string | null {
     return null;
   }
   const obj = value as Record<string, unknown>;
-  for (const key of ['external', 'fsPath', 'path']) {
+  for (const key of ['external', 'fsPath', 'path', 'uri']) {
     const candidate = obj[key];
     if (typeof candidate === 'string' && candidate.trim()) {
       return candidate.trim();
     }
+  }
+  if (obj.resource) {
+    return extractUriFromUnknown(obj.resource);
   }
   return null;
 }
@@ -115,8 +118,11 @@ export function parseCodeEditorsPayload(raw: string): string[] {
       const record = item as Record<string, unknown>;
       const primary =
         extractUriFromUnknown(record.resource) ??
+        extractUriFromUnknown(record.uri) ??
         extractUriFromUnknown(record.modified) ??
-        extractUriFromUnknown(record.original);
+        extractUriFromUnknown(record.original) ??
+        extractUriFromUnknown(record.editor) ??
+        extractUriFromUnknown(record.input);
       if (primary) {
         uris.push(primary);
       }
