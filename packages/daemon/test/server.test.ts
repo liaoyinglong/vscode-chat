@@ -646,6 +646,26 @@ describe('DaemonServer HTTP & WS', () => {
       };
       expect(payload.sessions).toHaveLength(0);
 
+      ws.send(
+        JSON.stringify({
+          type: 'subscribe',
+          clientPanelId: 'panel-empty-untracked',
+          cwd: workspaceDir,
+          agentId: 'agy',
+          sessionId: 'empty-untracked-thread',
+          unreadCount: 0,
+        })
+      );
+
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      const apiRes2 = await fetch(`${base}/api/dashboard`);
+      expect(apiRes2.status).toBe(200);
+      const payload2 = (await apiRes2.json()) as {
+        sessions: Array<{ sessionId: string }>;
+      };
+      expect(payload2.sessions).toHaveLength(0);
+
       ws.close();
       await new Promise<void>((resolve) => ws.once('close', () => resolve()));
     } finally {

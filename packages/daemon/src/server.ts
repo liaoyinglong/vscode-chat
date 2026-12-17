@@ -690,10 +690,7 @@ export class DaemonServer {
           pUsage.inputTokens + pUsage.outputTokens + pUsage.cacheReadTokens > 0;
         const rt = ws.getRuntime(s.agentId);
         const liveSession = rt.store.getSessions().find((item) => item.id === s.sessionId);
-        const isEmptyLoadedThread =
-          Boolean(liveSession) &&
-          rt.store.isLoaded(s.sessionId) &&
-          liveSession!.turns.length === 0;
+        const hasKnownTurns = Boolean(liveSession) && liveSession!.turns.length > 0;
         if (
           !s.hasActivity &&
           !s.lastError &&
@@ -701,7 +698,7 @@ export class DaemonServer {
           reply.state === 'idle' &&
           !hasTodayUsage &&
           !hasPeriodUsage &&
-          isEmptyLoadedThread
+          !hasKnownTurns
         ) {
           continue;
         }
