@@ -310,7 +310,7 @@ export function TelemetryBar(props: {
   });
 
   onMount(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 5_000);
+    const timer = setInterval(() => setNowMs(Date.now()), 1_000);
     onCleanup(() => {
       clearInterval(timer);
       clearRetainedDrop();
