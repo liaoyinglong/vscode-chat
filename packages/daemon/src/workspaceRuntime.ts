@@ -1,6 +1,7 @@
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 import type {
   AgentId,
+  CacheDropInfo,
   ContextUsageState,
   HistorySessionRef,
   HistorySessionSummary,
@@ -110,6 +111,7 @@ export class WorkspaceRuntime {
     string,
     { inputTokens: number; outputTokens: number; cacheReadTokens: number; costUsd: number | null }
   >();
+  private readonly lastPersistedCacheDrop = new Map<string, CacheDropInfo>();
   public readonly keepalive: KeepaliveManager;
 
   constructor(options: WorkspaceRuntimeOptions) {
@@ -216,6 +218,7 @@ export class WorkspaceRuntime {
         break;
       case 'acp/usageUpdate':
         this.recordDailyUsageDelta(agentId, event.payload.sessionId, event.payload.usage);
+        this.recordTurnCacheDrop(agentId, event.payload.sessionId, event.payload.usage);
         break;
       case 'acp/sessionConfig':
         if (event.payload.config.modelId || event.payload.config.effortId) {
@@ -331,13 +334,24 @@ export class WorkspaceRuntime {
         agentId,
         sessionId
       );
+      const sessionCacheDrops = this.sqliteStore.getSessionCacheDrops(
+        this.workspaceKey,
+        agentId,
+        sessionId
+      );
       const hydratedTurns =
-        sessionImages.size > 0
+        sessionImages.size > 0 || sessionCacheDrops.size > 0
           ? turns.map((turn, idx) => {
-              const images = sessionImages.get(idx);
-              return turn.role === 'user' && images && images.length > 0
-                ? { ...turn, images }
-                : turn;
+              const images = turn.role === 'user' ? sessionImages.get(idx) : undefined;
+              const cacheDrop = turn.role === 'assistant' ? sessionCacheDrops.get(idx) : undefined;
+              if ((!images || images.length === 0) && !cacheDrop) {
+                return turn;
+              }
+              return {
+                ...turn,
+                ...(images && images.length > 0 ? { images } : {}),
+                ...(cacheDrop ? { cacheDrop } : {}),
+              };
             })
           : turns;
       rt.store.setSessionTurns(sessionId, hydratedTurns);
@@ -549,6 +563,48 @@ export class WorkspaceRuntime {
           `[sqlite] failed to persist session title: ${err instanceof Error ? err.message : String(err)}`
         );
       }
+    }
+  }
+
+  private recordTurnCacheDrop(
+    agentId: AgentId,
+    sessionId: string,
+    usage: ContextUsageState
+  ): void {
+    const key = `${agentId}:${sessionId}`;
+    const drop = usage.lastCacheDrop ?? null;
+    if (!drop) {
+      this.lastPersistedCacheDrop.delete(key);
+      return;
+    }
+    const prev = this.lastPersistedCacheDrop.get(key);
+    if (
+      prev &&
+      prev.prevHitPercent === drop.prevHitPercent &&
+      prev.hitPercent === drop.hitPercent &&
+      prev.missedTokens === drop.missedTokens &&
+      prev.promptTokens === drop.promptTokens &&
+      prev.severity === drop.severity
+    ) {
+      return;
+    }
+    this.lastPersistedCacheDrop.set(key, drop);
+    const turnIndex = this.runtimes[agentId].store.setLastAssistantCacheDrop(sessionId, drop);
+    if (turnIndex === null) {
+      return;
+    }
+    try {
+      this.sqliteStore.saveTurnCacheDrop({
+        workspaceKey: this.workspaceKey,
+        agentId,
+        sessionId,
+        turnIndex,
+        cacheDrop: drop,
+      });
+    } catch (err) {
+      this.log(
+        `[sqlite] failed to persist turn cache drop: ${err instanceof Error ? err.message : String(err)}`
+      );
     }
   }
 

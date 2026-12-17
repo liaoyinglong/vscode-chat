@@ -2,7 +2,7 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { AgentId, PersistedTurnImage } from '@vscode-chat/shared/protocol';
+import type { AgentId, CacheDropInfo, PersistedTurnImage } from '@vscode-chat/shared/protocol';
 import { getDaemonHomeDir } from './config.js';
 
 export const DEFAULT_ATTACHMENT_MAX_AGE_MS = 60 * 24 * 60 * 60 * 1000; // 60 days
@@ -432,6 +432,86 @@ export class DuneSqliteStore {
       result.set(row.turnIndex, list);
     }
 
+    return result;
+  }
+
+  public saveTurnCacheDrop(params: {
+    workspaceKey: string;
+    agentId: AgentId;
+    sessionId: string;
+    turnIndex: number;
+    cacheDrop: CacheDropInfo;
+  }): void {
+    if (this.closed || params.turnIndex < 0) {
+      return;
+    }
+    const now = Date.now();
+    this.db
+      .prepare(
+        `
+        INSERT INTO turn_meta (
+          workspace_key, agent_id, session_id, turn_index, cache_drop_json, created_at, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(workspace_key, agent_id, session_id, turn_index) DO UPDATE SET
+          cache_drop_json = excluded.cache_drop_json,
+          updated_at = excluded.updated_at
+        `
+      )
+      .run(
+        params.workspaceKey,
+        params.agentId,
+        params.sessionId,
+        params.turnIndex,
+        JSON.stringify(params.cacheDrop),
+        now,
+        now
+      );
+  }
+
+  public getSessionCacheDrops(
+    workspaceKey: string,
+    agentId: AgentId,
+    sessionId: string
+  ): Map<number, CacheDropInfo> {
+    const result = new Map<number, CacheDropInfo>();
+    if (this.closed) {
+      return result;
+    }
+    const rows = this.db
+      .prepare(
+        `
+        SELECT turn_index AS turnIndex, cache_drop_json AS cacheDropJson
+        FROM turn_meta
+        WHERE workspace_key = ? AND agent_id = ? AND session_id = ? AND cache_drop_json IS NOT NULL
+        ORDER BY turn_index ASC
+        `
+      )
+      .all(workspaceKey, agentId, sessionId) as Array<{
+      turnIndex: number;
+      cacheDropJson: string | null;
+    }>;
+
+    for (const row of rows) {
+      if (!row.cacheDropJson) {
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(row.cacheDropJson) as CacheDropInfo;
+        if (
+          parsed &&
+          typeof parsed.prevHitPercent === 'number' &&
+          typeof parsed.hitPercent === 'number' &&
+          typeof parsed.missedTokens === 'number' &&
+          typeof parsed.promptTokens === 'number' &&
+          (parsed.severity === 'warn' || parsed.severity === 'danger')
+        ) {
+          result.set(row.turnIndex, parsed);
+        }
+      } catch {
+        // Ignore malformed JSON rows.
+      }
+    }
     return result;
   }
 

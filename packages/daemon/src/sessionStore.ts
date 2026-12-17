@@ -1,5 +1,6 @@
 import type {
   AcpToolCallPayload,
+  CacheDropInfo,
   HistorySessionRef,
   PersistedSession,
   PersistedTurn,
@@ -323,6 +324,20 @@ export class SessionStore {
     turn.toolCalls ??= [];
     turn.toolCalls.push({ ...toolCall });
     this.touchSession(sessionId);
+  }
+
+  public setLastAssistantCacheDrop(sessionId: string, cacheDrop: CacheDropInfo): number | null {
+    const session = this.sessions.find((s) => s.id === sessionId);
+    if (!session) {
+      return null;
+    }
+    for (let i = session.turns.length - 1; i >= 0; i -= 1) {
+      if (session.turns[i].role === 'assistant') {
+        session.turns[i].cacheDrop = cacheDrop;
+        return i;
+      }
+    }
+    return null;
   }
 
   public finishTurn(sessionId: string, stopReason: string): void {

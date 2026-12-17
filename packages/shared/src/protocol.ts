@@ -112,6 +112,7 @@ export interface PersistedTurn {
   isStreaming?: boolean;
   stopReason?: string;
   error?: string;
+  cacheDrop?: CacheDropInfo;
   createdAt: number;
   completedAt?: number;
 }

@@ -342,4 +342,38 @@ describe('DuneSqliteStore', () => {
       store.close();
     }
   });
+
+  it('persists turn cacheDrop metadata across reopen and deletes it on deleteSessionData', () => {
+    const homeDir = makeTempDir();
+    const drop = {
+      prevHitPercent: 92,
+      hitPercent: 18,
+      missedTokens: 41_000,
+      promptTokens: 50_000,
+      severity: 'danger' as const,
+    };
+    const store1 = new DuneSqliteStore({ homeDir, gcIntervalMs: 0 });
+    try {
+      store1.saveTurnCacheDrop({
+        workspaceKey: '/repo-a',
+        agentId: 'agy',
+        sessionId: 's1',
+        turnIndex: 3,
+        cacheDrop: drop,
+      });
+    } finally {
+      store1.close();
+    }
+
+    const store2 = new DuneSqliteStore({ homeDir, gcIntervalMs: 0 });
+    try {
+      const drops = store2.getSessionCacheDrops('/repo-a', 'agy', 's1');
+      expect(drops.get(3)).toEqual(drop);
+
+      store2.deleteSessionData('/repo-a', 'agy', 's1');
+      expect(store2.getSessionCacheDrops('/repo-a', 'agy', 's1').size).toBe(0);
+    } finally {
+      store2.close();
+    }
+  });
 });
