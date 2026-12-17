@@ -1,10 +1,13 @@
 import * as stylex from '@stylexjs/stylex';
-import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import type {
+  CacheDropInfo,
   ContextUsageState,
   KeepaliveSessionStatus,
   UsageQuotaState,
 } from '@vscode-chat/shared/protocol';
+
+const CACHE_DROP_RETENTION_MS = 60_000;
 
 const RING_SIZE = 12;
 const RING_STROKE = 2;
@@ -268,10 +271,50 @@ export function TelemetryBar(props: {
   onToggleKeepalivePause?: () => void;
 }) {
   const [nowMs, setNowMs] = createSignal(Date.now());
+  const [retainedDrop, setRetainedDrop] = createSignal<CacheDropInfo | null>(null);
+  let dropTimer: ReturnType<typeof setTimeout> | undefined;
+  let prevInputTokens: number | null = null;
+
+  const clearRetainedDrop = () => {
+    if (dropTimer !== undefined) {
+      clearTimeout(dropTimer);
+      dropTimer = undefined;
+    }
+    setRetainedDrop(null);
+  };
+
+  createEffect(() => {
+    const usage = props.contextUsage;
+    if (!usage) {
+      prevInputTokens = null;
+      clearRetainedDrop();
+      return;
+    }
+    // Cumulative inputTokens decreases when switching to another session.
+    if (prevInputTokens !== null && usage.inputTokens < prevInputTokens) {
+      clearRetainedDrop();
+    }
+    prevInputTokens = usage.inputTokens;
+
+    const incoming = usage.lastCacheDrop ?? null;
+    if (incoming) {
+      setRetainedDrop(incoming);
+      if (dropTimer !== undefined) {
+        clearTimeout(dropTimer);
+      }
+      dropTimer = setTimeout(() => {
+        dropTimer = undefined;
+        setRetainedDrop(null);
+      }, CACHE_DROP_RETENTION_MS);
+    }
+  });
 
   onMount(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 5_000);
-    onCleanup(() => clearInterval(timer));
+    onCleanup(() => {
+      clearInterval(timer);
+      clearRetainedDrop();
+    });
   });
 
   const keepaliveLabel = () => {
@@ -318,7 +361,7 @@ export function TelemetryBar(props: {
     props.contextUsage?.lastCacheReadTokens ?? props.contextUsage?.cacheReadTokens ?? null;
   const lastCachePct = () => props.contextUsage?.lastCacheHitPercent ?? null;
   const avgCachePct = () => props.contextUsage?.avgCacheHitPercent ?? null;
-  const lastCacheDrop = () => props.contextUsage?.lastCacheDrop ?? null;
+  const lastCacheDrop = () => props.contextUsage?.lastCacheDrop ?? retainedDrop();
   const tokensPerSec = () => props.contextUsage?.tokensPerSecond ?? null;
 
   const cacheDropStyle = () => {
