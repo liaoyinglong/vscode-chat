@@ -257,6 +257,47 @@ export class KeepaliveManager {
     this.notifiedCapped.delete(key);
   }
 
+  public recordResumedSession(
+    agentId: AgentId,
+    sessionId: string,
+    title: string,
+    lastActivityAt: number,
+    hasTurns: boolean,
+    now = Date.now()
+  ): void {
+    if (!this.isAgentEnabled(agentId) || !hasTurns) {
+      return;
+    }
+    if (!Number.isFinite(lastActivityAt) || lastActivityAt <= 0) {
+      return;
+    }
+    const key = sessionKey(agentId, sessionId);
+    const existing = this.sessions.get(key);
+    if (existing) {
+      existing.title = title || existing.title;
+      return;
+    }
+    const elapsed = Math.max(0, now - lastActivityAt);
+    if (elapsed >= this.getMaxDurationMs()) {
+      return;
+    }
+    this.notifiedCapped.delete(key);
+    this.sessions.set(key, {
+      agentId,
+      sessionId,
+      title: title || 'Thread',
+      hasActivity: true,
+      count: 0,
+      capped: false,
+      idleSince: lastActivityAt,
+      lastPingAt: null,
+      nextPingAt: now + this.getIntervalMs(),
+      sending: false,
+      inKeepaliveTurn: false,
+      lastError: null,
+    });
+  }
+
   public recordTurnError(
     agentId: AgentId,
     sessionId: string,

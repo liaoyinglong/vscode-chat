@@ -126,4 +126,34 @@ describe('KeepaliveManager', () => {
     mgr.setSessionPaused('agy', 's2', false);
     expect(mgr.dueSessions(60_000)).toHaveLength(2);
   });
+
+  it('restarts keepalive countdown on resume only when within maxDurationMinutes', () => {
+    const mgr = new KeepaliveManager({
+      enabledAgents: ['agy'],
+      intervalSeconds: 60,
+      maxDurationMinutes: 10, // 600_000 ms
+    });
+
+    // Empty session or disabled agent should not start keepalive.
+    mgr.recordResumedSession('agy', 'empty', 'Empty', 500_000, false, 600_000);
+    expect(mgr.getSessionStatus('agy', 'empty')).toBeNull();
+    mgr.recordResumedSession('pi', 's-pi', 'Pi', 500_000, true, 600_000);
+    expect(mgr.getSessionStatus('pi', 's-pi')).toBeNull();
+
+    // Expired session (elapsed >= maxDurationMs) should not start keepalive.
+    mgr.recordResumedSession('agy', 'expired', 'Old', 100_000, true, 700_000);
+    expect(mgr.getSessionStatus('agy', 'expired')).toBeNull();
+
+    // Within deadline (elapsed = 300_000 < 600_000): restarts countdown.
+    mgr.recordResumedSession('agy', 'fresh', 'Fresh', 300_000, true, 600_000);
+    const status = mgr.getSessionStatus('agy', 'fresh');
+    expect(status?.nextPingAt).toBe(660_000);
+    expect(status?.count).toBe(0);
+    expect(status?.capped).toBe(false);
+
+    // Calling again while already tracked preserves existing schedule.
+    mgr.recordResumedSession('agy', 'fresh', 'Fresh Renamed', 550_000, true, 620_000);
+    expect(mgr.getSessionStatus('agy', 'fresh')?.nextPingAt).toBe(660_000);
+    expect(mgr.dueSessions(660_000)).toEqual([{ agentId: 'agy', sessionId: 'fresh' }]);
+  });
 });

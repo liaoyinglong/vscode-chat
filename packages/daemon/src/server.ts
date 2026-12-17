@@ -1146,6 +1146,7 @@ export class DaemonServer {
         const ws = this.workspaceManager.getOrCreate(params.cwd);
         this.rememberWorkspace(ws.cwd);
         const session = await ws.ensureSessionLoaded(params.agentId, params.sessionId);
+        ws.resumeKeepaliveIfEligible(params.agentId, params.sessionId, session);
         const slashCommands = await ws.getSlashCommands(params.agentId);
         return {
           session,

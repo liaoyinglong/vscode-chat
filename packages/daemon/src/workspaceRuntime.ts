@@ -698,6 +698,23 @@ export class WorkspaceRuntime {
     return this.keepalive.getSessionStatus(agentId, sessionId);
   }
 
+  public resumeKeepaliveIfEligible(
+    agentId: AgentId,
+    sessionId: string,
+    session: PersistedSession | null
+  ): void {
+    if (!session) {
+      return;
+    }
+    this.keepalive.recordResumedSession(
+      agentId,
+      sessionId,
+      session.title,
+      session.updatedAt,
+      session.turns.length > 0
+    );
+  }
+
   public setSessionKeepaliveEnabled(
     agentId: AgentId,
     sessionId: string,
