@@ -4,6 +4,7 @@ import { useChatHost } from '../hostContext';
 import type { ToolCallItem } from '../types';
 import {
   formatToolCallTitle,
+  getToolFileReference,
   isCurrentWorkspaceCwd,
   parseStructuredToolData,
   resolveToolFilePath,
@@ -734,29 +735,98 @@ function StructuredQuestionsView(props: { data: StructuredQuestionsData }) {
   );
 }
 
+function parseCodemodeCallArgs(raw?: string): {
+  record: Record<string, unknown> | null;
+  pretty?: string;
+} {
+  if (!raw || raw.trim() === '' || raw.trim() === '{}') {
+    return { record: null };
+  }
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return {
+        record: parsed as Record<string, unknown>,
+        pretty: JSON.stringify(parsed, null, 2),
+      };
+    }
+    return { record: null, pretty: raw };
+  } catch {
+    // Codemode truncates long args strings with "..."; recover common fields for clean display.
+    const record: Record<string, unknown> = {};
+    for (const key of ['command', 'cmd', 'path', 'file_path', 'query', 'pattern'] as const) {
+      const m = raw.match(new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)`));
+      if (m) {
+        record[key] = m[1]
+          .replace(/\\n/g, '\n')
+          .replace(/\\t/g, '\t')
+          .replace(/\\"/g, '"')
+          .replace(/\\\\/g, '\\');
+      }
+    }
+    if (Object.keys(record).length > 0) {
+      const display =
+        typeof record.command === 'string'
+          ? record.command
+          : typeof record.cmd === 'string'
+            ? record.cmd
+            : undefined;
+      return { record, pretty: display };
+    }
+    return { record: null, pretty: raw };
+  }
+}
+
+function shouldShowSubCallBody(
+  callName: string,
+  record: Record<string, unknown> | null,
+  pretty?: string
+): boolean {
+  if (!pretty) return false;
+  if (!record) return true;
+  const lower = callName.toLowerCase();
+  if (lower === 'read' || lower === 'read_file' || lower === 'view_file') {
+    const extraKeys = Object.keys(record).filter(
+      (k) => !['path', 'Path', 'file_path', 'offset', 'limit', 'startLine', 'endLine', 'StartLine', 'EndLine'].includes(k)
+    );
+    return extraKeys.length > 0;
+  }
+  if (lower === 'bash' || lower === 'run_command') {
+    const cmd = typeof record.command === 'string' ? record.command : typeof record.cmd === 'string' ? record.cmd : '';
+    return cmd.includes('\n') || cmd.length > 72;
+  }
+  return true;
+}
+
 function StructuredCodemodeView(props: { data: StructuredCodemodeData }) {
-  const formatArgs = (raw?: string): string | undefined => {
-    if (!raw || raw.trim() === '' || raw.trim() === '{}') {
-      return undefined;
-    }
-    try {
-      return JSON.stringify(JSON.parse(raw), null, 2);
-    } catch {
-      return raw;
-    }
-  };
+  const host = useChatHost();
+  const hasCalls = () => Boolean(props.data.calls && props.data.calls.length > 0);
+  const [codeOpen, setCodeOpen] = createSignal(!hasCalls());
 
   return (
     <>
       <div {...stylex.props(styles.section)}>
         <div {...stylex.props(styles.sectionHeader)}>
           <span {...stylex.props(styles.sectionLabel)}>Code</span>
-          <CopySectionButton text={props.data.code} label="code" />
+          <div {...stylex.props(styles.controls)}>
+            <Show when={hasCalls()}>
+              <button
+                type="button"
+                {...stylex.props(styles.copyBtn)}
+                onClick={() => setCodeOpen((prev) => !prev)}
+              >
+                {codeOpen() ? 'Hide' : 'Show'}
+              </button>
+            </Show>
+            <CopySectionButton text={props.data.code} label="code" />
+          </div>
         </div>
-        <pre {...stylex.props(styles.pre)}>{props.data.code}</pre>
+        <Show when={codeOpen()}>
+          <pre {...stylex.props(styles.pre)}>{props.data.code}</pre>
+        </Show>
       </div>
 
-      <Show when={props.data.calls && props.data.calls.length > 0}>
+      <Show when={hasCalls()}>
         <div {...stylex.props(styles.section)}>
           <div {...stylex.props(styles.sectionHeader)}>
             <span {...stylex.props(styles.sectionLabel)}>
@@ -765,7 +835,16 @@ function StructuredCodemodeView(props: { data: StructuredCodemodeData }) {
           </div>
           <For each={props.data.calls}>
             {(call) => {
-              const prettyArgs = () => formatArgs(call.args);
+              const parsed = () => parseCodemodeCallArgs(call.args);
+              const syntheticItem = (): ToolCallItem => ({
+                toolCallId: call.name,
+                title: call.name,
+                rawInput: parsed().record ?? undefined,
+              });
+              const formatted = () => formatToolCallTitle(syntheticItem());
+              const fileRef = () => getToolFileReference(syntheticItem());
+              const showBody = () =>
+                shouldShowSubCallBody(call.name, parsed().record, parsed().pretty);
               const isOk = () => call.status === 'ok' || call.status === 'completed';
               const isErr = () => call.status === 'error' || call.status === 'failed';
               return (
@@ -783,20 +862,40 @@ function StructuredCodemodeView(props: { data: StructuredCodemodeData }) {
                           {call.status}
                         </span>
                       </Show>
-                      <span {...stylex.props(styles.codePattern)}>{call.name}</span>
-                    </div>
-                    <Show when={call.durationMs !== undefined}>
-                      <span {...stylex.props(styles.subMeta)}>
-                        {Math.round(call.durationMs!)}ms
+                      <Show when={formatted().badge}>
+                        {(badge) => <span {...stylex.props(styles.toolBadge)}>{badge()}</span>}
+                      </Show>
+                      <span
+                        {...stylex.props(styles.title)}
+                        title={formatted().fullTitle ?? formatted().title}
+                      >
+                        {formatted().title}
                       </span>
-                    </Show>
+                    </div>
+                    <div {...stylex.props(styles.controls)}>
+                      <Show when={fileRef() && host.openFile}>
+                        <button
+                          type="button"
+                          {...stylex.props(styles.actionBtn)}
+                          onClick={() => {
+                            const ref = fileRef();
+                            if (ref) host.openFile?.(ref);
+                          }}
+                        >
+                          Open
+                        </button>
+                      </Show>
+                      <Show when={call.durationMs !== undefined}>
+                        <span {...stylex.props(styles.subMeta)}>
+                          {Math.round(call.durationMs!)}ms
+                        </span>
+                      </Show>
+                    </div>
                   </div>
-                  <Show when={prettyArgs()}>
-                    {(args) => (
-                      <div {...stylex.props(styles.structuredBody)}>
-                        <pre {...stylex.props(styles.pre)}>{args()}</pre>
-                      </div>
-                    )}
+                  <Show when={showBody()}>
+                    <div {...stylex.props(styles.structuredBody)}>
+                      <pre {...stylex.props(styles.pre)}>{parsed().pretty}</pre>
+                    </div>
                   </Show>
                 </div>
               );
