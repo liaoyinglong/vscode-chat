@@ -113,4 +113,54 @@ describe('Effect MainLive production runtime', () => {
       true
     );
   });
+
+  it('runs keepalive scheduler ticks on MainLive and stops them on Scope close', async () => {
+    const dir = createTempDir();
+    const layer = makeDaemonMainLayer({ homeDir: dir, dbPath: ':memory:', useFileLogger: false });
+
+    let ticks = 0;
+    const origRun = (await import('../src/server.js')).DaemonServer.prototype.runKeepaliveTick;
+    (await import('../src/server.js')).DaemonServer.prototype.runKeepaliveTick = async function () {
+      ticks += 1;
+    };
+
+    try {
+      const program = Effect.scoped(
+        Effect.gen(function* () {
+          const started = yield* Deferred.make<StartedDaemonInfo>();
+          const shutdown = yield* Deferred.make<string>();
+
+          const fiber = yield* runDaemonWithSignal(
+            {
+              host: '127.0.0.1',
+              port: 0,
+              homeDir: dir,
+              token: 'tok-keepalive',
+              keepaliveTickMs: 25,
+              writeStateFile: false,
+              onStarted: (info) => {
+                Effect.runFork(Deferred.succeed(started, info));
+              },
+            },
+            shutdown
+          ).pipe(Effect.forkScoped);
+
+          yield* Deferred.await(started);
+          yield* Effect.sleep('120 millis');
+          expect(ticks).toBeGreaterThanOrEqual(2);
+
+          yield* Deferred.succeed(shutdown, 'keepalive-stop-test');
+          yield* Fiber.join(fiber);
+        })
+      ).pipe(Effect.provide(layer));
+
+      await Effect.runPromise(program);
+
+      const ticksAtClose = ticks;
+      await new Promise((resolve) => setTimeout(resolve, 90));
+      expect(ticks).toBe(ticksAtClose);
+    } finally {
+      (await import('../src/server.js')).DaemonServer.prototype.runKeepaliveTick = origRun;
+    }
+  });
 });
