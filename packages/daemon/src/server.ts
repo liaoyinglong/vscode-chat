@@ -17,7 +17,7 @@ import type {
   PairingTokenSummary,
 } from '@vscode-chat/shared/daemonProtocol';
 import type { AgentId, AgentMessageFrom, PersistedSession } from '@vscode-chat/shared/protocol';
-import { WebSocket, WebSocketServer } from 'ws';
+import { WebSocket, WebSocketServer } from '@effect/platform-node/NodeWS';
 import {
   type DaemonConfig,
   generatePairingTokenRecord,
@@ -59,7 +59,9 @@ export interface DaemonServerOptions {
   port?: number;
   token?: string;
   homeDir?: string;
+  sqliteStore?: import('./sqliteStore.js').DuneSqliteStore;
   modelPricing?: ModelPricingService;
+  externalKeepaliveScheduler?: boolean;
   log?: (msg: string) => void;
   onShutdownRequested?: () => void;
 }
@@ -77,6 +79,7 @@ export class DaemonServer {
   private readonly homeDir?: string;
   private readonly log: (msg: string) => void;
   private readonly onShutdownRequested?: () => void;
+  private readonly externalKeepaliveScheduler: boolean;
   private readonly startedAt = Date.now();
 
   private config: DaemonConfig;
@@ -97,6 +100,7 @@ export class DaemonServer {
     this.homeDir = options.homeDir;
     this.log = options.log ?? (() => {});
     this.onShutdownRequested = options.onShutdownRequested;
+    this.externalKeepaliveScheduler = Boolean(options.externalKeepaliveScheduler);
     this.config = loadDaemonConfig(this.homeDir);
     this.modelPricing =
       options.modelPricing ??
@@ -116,6 +120,7 @@ export class DaemonServer {
 
     this.workspaceManager = new WorkspaceRuntimeManager({
       homeDir: this.homeDir,
+      sqliteStore: options.sqliteStore,
       getConfig: () => this.config,
       modelPricing: this.modelPricing,
       log: this.log,
@@ -280,10 +285,12 @@ export class DaemonServer {
       }
     }
 
-    this.keepaliveTimer = setInterval(() => {
-      void this.runKeepaliveTick();
-    }, KEEPALIVE_TICK_MS);
-    this.keepaliveTimer.unref?.();
+    if (!this.externalKeepaliveScheduler) {
+      this.keepaliveTimer = setInterval(() => {
+        void this.runKeepaliveTick();
+      }, KEEPALIVE_TICK_MS);
+      this.keepaliveTimer.unref?.();
+    }
 
     this.log(`Daemon listening on http://${this.host}:${this.actualPort}`);
     return this.address;
@@ -1268,7 +1275,7 @@ export class DaemonServer {
     ws.syncKeepaliveOpenSessions(Array.from(openMap.values()));
   }
 
-  private async runKeepaliveTick(): Promise<void> {
+  public async runKeepaliveTick(): Promise<void> {
     const now = Date.now();
     for (const ws of this.workspaceManager.list()) {
       this.syncKeepaliveForWorkspace(ws.workspaceKey);

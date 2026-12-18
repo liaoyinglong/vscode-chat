@@ -418,8 +418,8 @@ export async function ensureDaemonRunning(
       }
 
       const cliEntryPath = options.cliEntryPath ?? getDaemonCliEntryPath();
-      rotateDaemonLog(homeDir);
-      const logFd = fs.openSync(logPath, 'a');
+      const bootLogPath = path.join(homeDir, 'daemon.boot.log');
+      const bootLogFd = fs.openSync(bootLogPath, 'a');
 
       const args = [cliEntryPath, 'daemon', 'start', '--foreground', '--home', homeDir];
       if (options.host) {
@@ -431,14 +431,14 @@ export async function ensureDaemonRunning(
 
       const child = spawn(process.execPath, args, {
         detached: true,
-        stdio: ['ignore', logFd, logFd],
+        stdio: ['ignore', bootLogFd, bootLogFd],
         env: {
           ...process.env,
           DUNEAGENT_HOME: homeDir,
         },
       });
       child.unref();
-      fs.closeSync(logFd);
+      fs.closeSync(bootLogFd);
 
       while (Date.now() < deadline) {
         const running = await getRunningDaemon(homeDir);

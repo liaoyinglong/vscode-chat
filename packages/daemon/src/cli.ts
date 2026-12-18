@@ -5,16 +5,14 @@ import { getDaemonHomeDir } from './config.js';
 import type { ReadSessionResult } from './httpApp.js';
 import type { SendSessionResult } from './sessionMessaging.js';
 import {
-  appendDaemonLog,
   ensureDaemonRunning,
   getDaemonLogPath,
   getRunningDaemon,
-  removeDaemonState,
   requestDaemonShutdown,
   toClientHost,
-  writeDaemonState,
 } from './lifecycle.js';
-import { DAEMON_VERSION, DEFAULT_DAEMON_PORT, DaemonServer } from './server.js';
+import { DAEMON_VERSION, DEFAULT_DAEMON_PORT } from './server.js';
+import { runDaemonForegroundEffect } from './mainRuntime.js';
 
 export interface ParsedArgs {
   command: string;
@@ -173,60 +171,10 @@ async function runForeground(parsed: ParsedArgs): Promise<void> {
     return;
   }
 
-  const log = (msg: string) => {
-    const line = `[${new Date().toISOString()}] ${msg}`;
-    appendDaemonLog(homeDir, line);
-    if (process.stderr.isTTY) {
-      console.error(line);
-    }
-  };
-
-  let shuttingDown = false;
-  const server = new DaemonServer({
+  await runDaemonForegroundEffect({
     host: parsed.host,
     port: parsed.port,
     homeDir,
-    log,
-    onShutdownRequested: () => {
-      void shutdown('http');
-    },
-  });
-
-  const info = await server.start();
-  writeDaemonState(
-    {
-      pid: process.pid,
-      host: info.host,
-      port: info.port,
-      token: info.token,
-      startedAt: Date.now(),
-      version: DAEMON_VERSION,
-    },
-    homeDir
-  );
-
-  const shutdown = async (reason: string) => {
-    if (shuttingDown) {
-      return;
-    }
-    shuttingDown = true;
-    log(`Shutting down daemon (${reason})...`);
-    removeDaemonState(homeDir, process.pid);
-    try {
-      await server.close();
-    } finally {
-      process.exit(0);
-    }
-  };
-
-  process.on('SIGINT', () => {
-    void shutdown('SIGINT');
-  });
-  process.on('SIGTERM', () => {
-    void shutdown('SIGTERM');
-  });
-  process.on('exit', () => {
-    removeDaemonState(homeDir, process.pid);
   });
 }
 

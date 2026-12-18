@@ -27,11 +27,9 @@
     "@agentclientprotocol/sdk": "^2.14.0",
     "@effect/platform-node": "4.2.1",
     "@vscode-chat/shared": "workspace:*",
-    "effect": "4.2.1",
-    "ws": "^8.23.2"
+    "effect": "4.2.1"
   },
   "devDependencies": {
-    "@effect/vitest": "4.2.1",
-    "@types/ws": "^8.18.2"
+    "@effect/vitest": "4.2.1"
   }
 }
