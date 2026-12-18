@@ -67,14 +67,31 @@ function parseCompositeKey(value: string): { provider?: string; modelId: string 
 /**
  * Direct native backend for `pi --mode rpc` (JSONL over stdio) with zero external adapters.
  */
-const SESSION_HEAD_BYTES = 16 * 1024;
+const SESSION_SCAN_CHUNK_BYTES = 64 * 1024;
+const SESSION_SCAN_MAX_BYTES = 1024 * 1024;
 
-async function readFileHead(filePath: string, maxBytes = SESSION_HEAD_BYTES): Promise<string> {
+async function readFileHead(filePath: string, maxBytes = SESSION_SCAN_MAX_BYTES): Promise<string> {
   const handle = await fs.open(filePath, 'r');
   try {
-    const buffer = Buffer.allocUnsafe(maxBytes);
-    const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0);
-    return buffer.subarray(0, bytesRead).toString('utf8');
+    const buffer = Buffer.allocUnsafe(Math.min(maxBytes, SESSION_SCAN_CHUNK_BYTES));
+    let totalRead = 0;
+    const chunks: string[] = [];
+    while (totalRead < maxBytes) {
+      const toRead = Math.min(buffer.length, maxBytes - totalRead);
+      const { bytesRead } = await handle.read(buffer, 0, toRead, totalRead);
+      if (bytesRead <= 0) {
+        break;
+      }
+      totalRead += bytesRead;
+      const chunk = buffer.subarray(0, bytesRead).toString('utf8');
+      chunks.push(chunk);
+      const joined = chunks.join('');
+      const userIdx = joined.indexOf('"role":"user"');
+      if (userIdx !== -1 && joined.indexOf('\n', userIdx) !== -1) {
+        return joined;
+      }
+    }
+    return chunks.join('');
   } finally {
     await handle.close();
   }
@@ -382,7 +399,8 @@ export class PiBackend implements AgentBackend {
         const lines = content.split('\n');
         let sessionId = file.replace(/\.jsonl$/, '');
         let title = '';
-        for (const raw of lines.slice(0, 40)) {
+        let explicitTitle = false;
+        for (const raw of lines.slice(0, 60)) {
           if (!raw.trim()) continue;
           try {
             const entry = JSON.parse(raw) as Record<string, unknown>;
@@ -390,16 +408,20 @@ export class PiBackend implements AgentBackend {
               sessionId = entry.id;
             }
             if (entry.type === 'session_info' && typeof entry.name === 'string' && entry.name.trim()) {
-              title = entry.name.trim();
+              title = entry.name.trim().replace(/\s+/g, ' ').slice(0, 56);
+              explicitTitle = true;
             }
-            if (!title && entry.type === 'message') {
+            if (!explicitTitle && !title && entry.type === 'message') {
               const msg = entry.message as Record<string, unknown> | undefined;
               if (msg?.role === 'user') {
-                title = this.extractTextFromContent(msg.content).slice(0, 56);
+                const extracted = this.extractTextFromContent(msg.content).replace(/\s+/g, ' ').trim();
+                if (extracted) {
+                  title = extracted.slice(0, 56);
+                }
               }
             }
           } catch {
-            // Skip malformed JSONL line.
+            // Skip malformed or truncated JSONL line.
           }
         }
         const summary: AgentSessionSummary = {

@@ -1,3 +1,6 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { PersistedTurn } from '@vscode-chat/shared/protocol';
 import type { AgentEvent } from '../src/agentBackend.js';
@@ -239,5 +242,46 @@ describe('PiBackend protocol parsing', () => {
       },
     ]);
     backend.dispose();
+  });
+
+  it('extracts user prompt title even when preceded by a large system message', async () => {
+    const tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), 'pi-home-'));
+    const prevHome = process.env.HOME;
+    process.env.HOME = tmpHome;
+    try {
+      const sessionDir = path.join(tmpHome, '.pi', 'agent', 'sessions', '--repo--');
+      await fs.mkdir(sessionDir, { recursive: true });
+      const lines = [
+        JSON.stringify({ type: 'session', id: 'sess-big-sys', cwd: '/repo' }),
+        JSON.stringify({
+          type: 'message',
+          message: { role: 'system', content: 'x'.repeat(70_000) },
+        }),
+        JSON.stringify({
+          type: 'message',
+          message: {
+            role: 'user',
+            content: [{ type: 'text', text: 'Fix pi session title extraction\nwith details' }],
+          },
+        }),
+      ];
+      await fs.writeFile(path.join(sessionDir, 'sess-big-sys.jsonl'), lines.join('\n') + '\n');
+
+      const backend = new PiBackend({ cwd: '/repo', command: 'pi' });
+      const summaries = await backend.listSessions('/repo');
+      expect(summaries).toHaveLength(1);
+      expect(summaries[0]).toMatchObject({
+        sessionId: 'sess-big-sys',
+        title: 'Fix pi session title extraction with details',
+      });
+      backend.dispose();
+    } finally {
+      if (prevHome === undefined) {
+        delete process.env.HOME;
+      } else {
+        process.env.HOME = prevHome;
+      }
+      await fs.rm(tmpHome, { recursive: true, force: true });
+    }
   });
 });
