@@ -793,16 +793,30 @@ export class PiBackend implements AgentBackend {
         });
       } else if (role === 'assistant') {
         const blocks = Array.isArray(m.content) ? (m.content as Array<Record<string, unknown>>) : [];
-        let text = '';
-        let thought = '';
-        const toolCalls: AcpToolCallPayload[] = [];
+        const lastTurn = turns[turns.length - 1];
+        const targetTurn: PersistedTurn =
+          lastTurn && lastTurn.role === 'assistant'
+            ? lastTurn
+            : {
+                id: `pi-asst-${i}`,
+                role: 'assistant',
+                text: '',
+                thought: '',
+                toolCalls: [],
+                isStreaming: false,
+                createdAt,
+              };
+        if (targetTurn !== lastTurn) {
+          turns.push(targetTurn);
+        }
+        targetTurn.toolCalls ??= [];
         for (const b of blocks) {
           if (b.type === 'text' && typeof b.text === 'string') {
-            text += b.text;
+            targetTurn.text += b.text;
           } else if (b.type === 'thinking' && typeof b.thinking === 'string') {
-            thought += b.thinking;
+            targetTurn.thought = (targetTurn.thought ?? '') + b.thinking;
           } else if (b.type === 'toolCall') {
-            const toolCallId = String(b.id ?? `tc-${i}-${toolCalls.length}`);
+            const toolCallId = String(b.id ?? `tc-${i}-${targetTurn.toolCalls.length}`);
             const payload: AcpToolCallPayload = {
               sessionId,
               toolCallId,
@@ -810,19 +824,10 @@ export class PiBackend implements AgentBackend {
               status: 'completed',
               rawInput: b.arguments,
             };
-            toolCalls.push(payload);
-            toolCallById.set(toolCallId, { turnToolCalls: toolCalls, payload });
+            targetTurn.toolCalls.push(payload);
+            toolCallById.set(toolCallId, { turnToolCalls: targetTurn.toolCalls, payload });
           }
         }
-        turns.push({
-          id: `pi-asst-${i}`,
-          role: 'assistant',
-          text,
-          thought,
-          toolCalls,
-          isStreaming: false,
-          createdAt,
-        });
       } else if (role === 'toolResult' && typeof m.toolCallId === 'string') {
         const entry = toolCallById.get(m.toolCallId);
         if (!entry) continue;

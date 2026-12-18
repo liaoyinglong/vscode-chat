@@ -284,4 +284,68 @@ describe('PiBackend protocol parsing', () => {
       await fs.rm(tmpHome, { recursive: true, force: true });
     }
   });
+
+  it('merges consecutive assistant messages between user turns into a single assistant turn', () => {
+    const { backend, access } = createBackend();
+    const turns = access.convertPiMessagesToTurns('pi-merge', [
+      { role: 'user', timestamp: 1000, content: 'check fnm and mise' },
+      {
+        role: 'assistant',
+        timestamp: 2000,
+        content: [
+          { type: 'text', text: 'Checking ' },
+          { type: 'toolCall', id: 'tc-1', name: 'bash', arguments: { cmd: 'fnm list' } },
+        ],
+      },
+      {
+        role: 'toolResult',
+        toolCallId: 'tc-1',
+        content: [{ type: 'text', text: 'v20' }],
+      },
+      {
+        role: 'assistant',
+        timestamp: 3000,
+        content: [
+          { type: 'thinking', thinking: 'next step' },
+          { type: 'toolCall', id: 'tc-2', name: 'codemode', arguments: { code: 'tools.read()' } },
+        ],
+      },
+      {
+        role: 'toolResult',
+        toolCallId: 'tc-2',
+        isError: true,
+        content: [{ type: 'text', text: 'err' }],
+        nestedCalls: { calls: [{ id: 'tc-2/1', name: 'read', status: 'error' }] },
+      },
+      {
+        role: 'assistant',
+        timestamp: 4000,
+        content: [{ type: 'text', text: 'done.' }],
+      },
+      { role: 'user', timestamp: 5000, content: 'follow up' },
+      {
+        role: 'assistant',
+        timestamp: 6000,
+        content: [{ type: 'text', text: 'second reply' }],
+      },
+    ]);
+
+    expect(turns).toHaveLength(4);
+    expect(turns[0]).toMatchObject({ role: 'user', text: 'check fnm and mise' });
+    expect(turns[1]).toMatchObject({
+      role: 'assistant',
+      text: 'Checking done.',
+      thought: 'next step',
+      createdAt: 2000,
+      isStreaming: false,
+    });
+    expect(turns[1].toolCalls?.map((t) => [t.toolCallId, t.status])).toEqual([
+      ['tc-1', 'completed'],
+      ['tc-2', 'failed'],
+      ['tc-2/1', 'failed'],
+    ]);
+    expect(turns[2]).toMatchObject({ role: 'user', text: 'follow up' });
+    expect(turns[3]).toMatchObject({ role: 'assistant', text: 'second reply' });
+    backend.dispose();
+  });
 });
