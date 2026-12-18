@@ -22,6 +22,7 @@ import {
   type SessionConfigState,
   type SlashCommandItem,
 } from '@vscode-chat/shared/protocol';
+import { TurnSpeedTracker } from './tokenSpeed.js';
 
 export type AcpEvent = Extract<
   ExtensionToWebviewMessage,
@@ -97,6 +98,7 @@ export class AgyAcpClient {
       totalIn: number;
       totalOut: number;
       totalCacheRead: number;
+      speed: TurnSpeedTracker;
     }
   >();
 
@@ -398,6 +400,7 @@ export class AgyAcpClient {
       typeof prompt === 'string' ? [{ type: 'text', text: prompt }] : prompt;
     const metrics = this.getOrCreateMetrics(sessionId);
     metrics.turnStartedAt = Date.now();
+    metrics.speed.start(metrics.turnStartedAt);
     try {
       const res = (await conn.agent.request('session/prompt', {
         sessionId,
@@ -423,6 +426,7 @@ export class AgyAcpClient {
       });
     } catch (err) {
       metrics.turnStartedAt = null;
+      metrics.speed.reset();
       const message = err instanceof Error ? err.message : String(err);
       this.eventBus.emit({
         type: 'acp/error',
@@ -525,6 +529,7 @@ export class AgyAcpClient {
     switch (update.sessionUpdate) {
       case 'agent_message_chunk': {
         if (update.content.type === 'text') {
+          this.recordStreamChunkSpeed(sessionId, update.content.text);
           this.eventBus.emit({
             type: 'acp/agentMessageChunk',
             payload: { sessionId, text: update.content.text },
@@ -534,6 +539,7 @@ export class AgyAcpClient {
       }
       case 'agent_thought_chunk': {
         if (update.content.type === 'text') {
+          this.recordStreamChunkSpeed(sessionId, update.content.text);
           this.eventBus.emit({
             type: 'acp/agentThoughtChunk',
             payload: { sessionId, text: update.content.text },
@@ -544,6 +550,12 @@ export class AgyAcpClient {
       case 'tool_call':
       case 'tool_call_update': {
         const payload = this.mapToolCall(sessionId, update);
+        const speed = this.getOrCreateMetrics(sessionId).speed;
+        if (payload.status === 'pending' || payload.status === 'in_progress') {
+          speed.onToolStart(payload.toolCallId);
+        } else if (payload.status === 'completed' || payload.status === 'failed') {
+          speed.onToolEnd(payload.toolCallId);
+        }
         this.eventBus.emit({
           type: 'acp/toolCall',
           payload,
@@ -714,10 +726,39 @@ export class AgyAcpClient {
         totalIn: 0,
         totalOut: 0,
         totalCacheRead: 0,
+        speed: new TurnSpeedTracker(),
       };
       this.sessionMetrics.set(sessionId, m);
     }
     return m;
+  }
+
+  private recordStreamChunkSpeed(sessionId: string, text: string): void {
+    const metrics = this.getOrCreateMetrics(sessionId);
+    const liveTps = metrics.speed.onTextChunk(text);
+    if (liveTps === null) {
+      return;
+    }
+    const prev = this.sessionUsage.get(sessionId);
+    const updated: ContextUsageState = {
+      usedTokens: prev?.usedTokens ?? 0,
+      contextWindow: prev?.contextWindow ?? 1_048_576,
+      inputTokens: prev?.inputTokens ?? metrics.totalIn,
+      outputTokens: prev?.outputTokens ?? metrics.totalOut,
+      cacheReadTokens: prev?.cacheReadTokens ?? null,
+      lastCacheReadTokens: prev?.lastCacheReadTokens ?? null,
+      lastCacheHitPercent: prev?.lastCacheHitPercent ?? null,
+      avgCacheHitPercent: prev?.avgCacheHitPercent ?? null,
+      lastCacheDrop: prev?.lastCacheDrop ?? null,
+      tokensPerSecond: liveTps,
+      lastTurnDurationMs: metrics.speed.getGenerationMs() ?? prev?.lastTurnDurationMs ?? null,
+      costUsd: prev?.costUsd,
+    };
+    this.sessionUsage.set(sessionId, updated);
+    this.eventBus.emit({
+      type: 'acp/usageUpdate',
+      payload: { sessionId, usage: updated },
+    });
   }
 
   private applyPromptResponseUsage(
@@ -731,9 +772,9 @@ export class AgyAcpClient {
     }
   ): void {
     const metrics = this.getOrCreateMetrics(sessionId);
-    const durationMs = metrics.turnStartedAt !== null ? Date.now() - metrics.turnStartedAt : null;
     metrics.turnStartedAt = null;
     if (!raw) {
+      metrics.speed.reset();
       return;
     }
 
@@ -770,13 +811,9 @@ export class AgyAcpClient {
         ? Math.min(100, Math.round((metrics.totalCacheRead / totalPromptTokens) * 100))
         : (prev?.avgCacheHitPercent ?? null);
 
-    let tokensPerSecond = prev?.tokensPerSecond ?? null;
-    if (durationMs !== null && durationMs >= 200 && turnOut > 0) {
-      const tps = Math.round(turnOut / (durationMs / 1000));
-      if (tps > 0) {
-        tokensPerSecond = tps;
-      }
-    }
+    const finalized = metrics.speed.finish(turnOut);
+    const tokensPerSecond = finalized.tokensPerSecond ?? prev?.tokensPerSecond ?? null;
+    const durationMs = finalized.durationMs;
 
     const updated: ContextUsageState = {
       usedTokens: prev?.usedTokens ?? raw.totalTokens ?? turnIn + turnOut,

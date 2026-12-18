@@ -19,6 +19,7 @@ import {
   type AgentEvent,
   type AgentSessionSummary,
 } from './agentBackend.js';
+import { TurnSpeedTracker } from './tokenSpeed.js';
 
 interface PendingRpc {
   resolve: (data: Record<string, unknown>) => void;
@@ -125,7 +126,13 @@ export class PiBackend implements AgentBackend {
   private readonly sessionUsage = new Map<string, ContextUsageState>();
   private readonly sessionMetrics = new Map<
     string,
-    { turnStartedAt: number | null; totalIn: number; totalOut: number; totalCacheRead: number }
+    {
+      turnStartedAt: number | null;
+      totalIn: number;
+      totalOut: number;
+      totalCacheRead: number;
+      speed: TurnSpeedTracker;
+    }
   >();
   private configuredDefaults: { defaultModel?: string; defaultEffort?: string } = {};
 
@@ -545,6 +552,7 @@ export class PiBackend implements AgentBackend {
     }
     const metrics = this.getOrCreateMetrics(sessionId);
     metrics.turnStartedAt = Date.now();
+    metrics.speed.start(metrics.turnStartedAt);
 
     let message = '';
     const images: Array<{ type: 'image'; data: string; mimeType: string }> = [];
@@ -569,6 +577,7 @@ export class PiBackend implements AgentBackend {
       });
     } catch (err) {
       metrics.turnStartedAt = null;
+      metrics.speed.reset();
       const errMsg = err instanceof Error ? err.message : String(err);
       this.eventBus.emit({
         type: 'acp/error',
@@ -653,11 +662,13 @@ export class PiBackend implements AgentBackend {
       const evt = msg.assistantMessageEvent as Record<string, unknown> | undefined;
       if (!evt) return;
       if (evt.type === 'text_delta' && typeof evt.delta === 'string') {
+        this.recordStreamChunkSpeed(sessionId, evt.delta);
         this.eventBus.emit({
           type: 'acp/agentMessageChunk',
           payload: { sessionId, text: evt.delta },
         });
       } else if (evt.type === 'thinking_delta' && typeof evt.delta === 'string') {
+        this.recordStreamChunkSpeed(sessionId, evt.delta);
         this.eventBus.emit({
           type: 'acp/agentThoughtChunk',
           payload: { sessionId, text: evt.delta },
@@ -674,6 +685,7 @@ export class PiBackend implements AgentBackend {
         status: 'in_progress',
         rawInput: msg.args,
       };
+      this.getOrCreateMetrics(sessionId).speed.onToolStart(payload.toolCallId);
       this.eventBus.emit({ type: 'acp/toolCall', payload });
       return;
     }
@@ -686,6 +698,7 @@ export class PiBackend implements AgentBackend {
         status: msg.isError ? 'failed' : 'completed',
         rawOutput: msg.result,
       };
+      this.getOrCreateMetrics(sessionId).speed.onToolEnd(payload.toolCallId);
       this.eventBus.emit({ type: 'acp/toolCall', payload });
       return;
     }
@@ -702,6 +715,7 @@ export class PiBackend implements AgentBackend {
       const metrics = this.sessionMetrics.get(sessionId);
       if (metrics) {
         metrics.turnStartedAt = null;
+      metrics.speed.reset();
       }
       this.eventBus.emit({
         type: 'acp/turnFinished',
@@ -724,7 +738,6 @@ export class PiBackend implements AgentBackend {
     }
 
     const prev = this.sessionUsage.get(sessionId);
-    const durationMs = metrics.turnStartedAt !== null ? Date.now() - metrics.turnStartedAt : null;
     const hasCacheData = turnCacheRead !== null || (prev?.cacheReadTokens ?? null) !== null;
     const turnPromptTokens = turnCacheRead !== null ? turnIn + turnCacheRead : 0;
     const lastCacheHitPercent =
@@ -742,13 +755,9 @@ export class PiBackend implements AgentBackend {
         ? Math.min(100, Math.round((metrics.totalCacheRead / totalPromptTokens) * 100))
         : (prev?.avgCacheHitPercent ?? null);
 
-    let tokensPerSecond = prev?.tokensPerSecond ?? null;
-    if (durationMs !== null && durationMs >= 200 && turnOut > 0) {
-      const tps = Math.round(turnOut / (durationMs / 1000));
-      if (tps > 0) {
-        tokensPerSecond = tps;
-      }
-    }
+    const finalized = metrics.speed.finish(turnOut);
+    const tokensPerSecond = finalized.tokensPerSecond ?? prev?.tokensPerSecond ?? null;
+    const durationMs = finalized.durationMs;
 
     const usage: ContextUsageState = {
       usedTokens: totalTokens,
@@ -882,10 +891,43 @@ export class PiBackend implements AgentBackend {
   private getOrCreateMetrics(sessionId: string) {
     let m = this.sessionMetrics.get(sessionId);
     if (!m) {
-      m = { turnStartedAt: null, totalIn: 0, totalOut: 0, totalCacheRead: 0 };
+      m = {
+        turnStartedAt: null,
+        totalIn: 0,
+        totalOut: 0,
+        totalCacheRead: 0,
+        speed: new TurnSpeedTracker(),
+      };
       this.sessionMetrics.set(sessionId, m);
     }
     return m;
+  }
+
+  private recordStreamChunkSpeed(sessionId: string, text: string): void {
+    const metrics = this.getOrCreateMetrics(sessionId);
+    const liveTps = metrics.speed.onTextChunk(text);
+    if (liveTps === null) {
+      return;
+    }
+    const prev = this.sessionUsage.get(sessionId);
+    const usage: ContextUsageState = {
+      usedTokens: prev?.usedTokens ?? 0,
+      contextWindow: this.currentModel?.contextWindow ?? prev?.contextWindow ?? 200_000,
+      inputTokens: prev?.inputTokens ?? metrics.totalIn,
+      outputTokens: prev?.outputTokens ?? metrics.totalOut,
+      cacheReadTokens: prev?.cacheReadTokens ?? null,
+      lastCacheReadTokens: prev?.lastCacheReadTokens ?? null,
+      lastCacheHitPercent: prev?.lastCacheHitPercent ?? null,
+      avgCacheHitPercent: prev?.avgCacheHitPercent ?? null,
+      lastCacheDrop: prev?.lastCacheDrop ?? null,
+      tokensPerSecond: liveTps,
+      lastTurnDurationMs: metrics.speed.getGenerationMs() ?? prev?.lastTurnDurationMs ?? null,
+    };
+    this.sessionUsage.set(sessionId, usage);
+    this.eventBus.emit({
+      type: 'acp/usageUpdate',
+      payload: { agentId: this.agentId, sessionId, usage },
+    });
   }
 
   private setState(state: AcpConnectionState, error?: string): void {
