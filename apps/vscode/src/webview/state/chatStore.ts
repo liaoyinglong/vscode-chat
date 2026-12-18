@@ -697,17 +697,17 @@ export function requestSwitchAgent(agentId: AgentId, ensureConfig = false): void
   });
 }
 
-export function requestSwitchSession(sessionId: string): void {
+export function requestSwitchSession(sessionId: string, agentId?: AgentId): void {
   postToExtension({
     type: 'acp/switchSession',
-    payload: { sessionId },
+    payload: { sessionId, agentId },
   });
 }
 
-export function requestDeleteSession(sessionId: string): void {
+export function requestDeleteSession(sessionId: string, agentId?: AgentId): void {
   postToExtension({
     type: 'acp/deleteSession',
-    payload: { sessionId },
+    payload: { sessionId, agentId },
   });
 }
 

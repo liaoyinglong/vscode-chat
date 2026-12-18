@@ -349,8 +349,8 @@ export type WebviewToExtensionMessage =
   | { type: 'keepalive/togglePause' }
   | { type: 'acp/switchAgent'; payload: { agentId: AgentId; ensureConfig?: boolean } }
   | { type: 'acp/newSession' }
-  | { type: 'acp/switchSession'; payload: { sessionId: string } }
-  | { type: 'acp/deleteSession'; payload: { sessionId: string } }
+  | { type: 'acp/switchSession'; payload: { sessionId: string; agentId?: AgentId } }
+  | { type: 'acp/deleteSession'; payload: { sessionId: string; agentId?: AgentId } }
   | { type: 'acp/setConfigOption'; payload: { sessionId?: string; configId: string; value: string } }
   | {
       type: 'acp/sendPrompt';

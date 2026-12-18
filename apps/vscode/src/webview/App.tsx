@@ -400,7 +400,7 @@ export function App() {
             onClick={() => setHistoryOpen((prev) => !prev)}
           >
             <HistoryIcon size={13} />
-            <span>{orderedSessions().length}</span>
+            <span>{chatState.historySessions.length || orderedSessions().length}</span>
           </button>
           <button
             type="button"
@@ -435,15 +435,18 @@ export function App() {
       <Show when={historyOpen()}>
         <SessionDrawer
           sessions={orderedSessions()}
+          historySessions={chatState.historySessions}
+          currentAgentId={chatState.agentId}
+          availableAgents={chatState.availableAgents}
           activeSessionId={chatState.activeSessionId}
           triggerRef={historyBtnRef}
           onClose={() => setHistoryOpen(false)}
-          onSelect={(sid) => {
-            requestSwitchSession(sid);
+          onSelect={(sid, aid) => {
+            requestSwitchSession(sid, aid);
             setHistoryOpen(false);
           }}
-          onDelete={(sid) => {
-            requestDeleteSession(sid);
+          onDelete={(sid, aid) => {
+            requestDeleteSession(sid, aid);
           }}
         />
       </Show>

@@ -1,4 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
+import type { AgentDescriptor, AgentId, HistorySessionSummary } from '@vscode-chat/shared/protocol';
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import type { ChatSessionState } from '../types';
 import { CloseIcon, SearchIcon } from './Icons';
@@ -149,10 +150,36 @@ const styles = stylex.create({
     textOverflow: 'ellipsis',
   },
   meta: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '5px',
     fontSize: '11px',
     color: 'var(--vscode-descriptionForeground, #71717a)',
   },
+  agentTag: {
+    fontSize: '10px',
+    fontWeight: 500,
+    padding: '0 5px',
+    borderRadius: '4px',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 11%, transparent)',
+    color: 'var(--vscode-foreground, #e4e4e7)',
+    lineHeight: '15px',
+    flexShrink: 0,
+  },
 });
+
+interface DrawerSessionItem {
+  id: string;
+  agentId?: AgentId;
+  title: string;
+  updatedAt: number;
+  turnCount: number;
+  isRunning: boolean;
+}
+
+function itemKey(item: DrawerSessionItem): string {
+  return item.agentId ? `${item.agentId}:${item.id}` : item.id;
+}
 
 function formatUpdatedAt(timestamp: number): string {
   const date = new Date(timestamp);
@@ -169,23 +196,95 @@ function formatUpdatedAt(timestamp: number): string {
 
 export function SessionDrawer(props: {
   sessions: ChatSessionState[];
+  historySessions?: HistorySessionSummary[];
+  currentAgentId?: AgentId;
+  availableAgents?: AgentDescriptor[];
   activeSessionId: string | null;
   triggerRef?: HTMLElement;
-  onSelect: (sessionId: string) => void;
-  onDelete: (sessionId: string) => void;
+  onSelect: (sessionId: string, agentId?: AgentId) => void;
+  onDelete: (sessionId: string, agentId?: AgentId) => void;
   onClose: () => void;
 }) {
   let popoverRef: HTMLDivElement | undefined;
   let searchInputRef: HTMLInputElement | undefined;
   const [query, setQuery] = createSignal('');
-  const [confirmDeleteId, setConfirmDeleteId] = createSignal<string | null>(null);
+  const [confirmDeleteKey, setConfirmDeleteKey] = createSignal<string | null>(null);
+
+  const agentLabel = (agentId?: AgentId): string | undefined => {
+    if (!agentId) return undefined;
+    const found = props.availableAgents?.find((a) => a.id === agentId);
+    return found?.name ?? agentId;
+  };
+
+  const mergedSessions = createMemo<DrawerSessionItem[]>(() => {
+    const liveById = new Map(props.sessions.map((s) => [s.id, s]));
+    const isSessionRunning = (s: ChatSessionState): boolean => {
+      const last = s.turns[s.turns.length - 1];
+      return Boolean(last && last.role === 'assistant' && last.isStreaming);
+    };
+
+    if (props.historySessions && props.historySessions.length > 0) {
+      const items: DrawerSessionItem[] = [];
+      const seenActiveIds = new Set<string>();
+      for (const h of props.historySessions) {
+        const live = h.agentId === props.currentAgentId ? liveById.get(h.sessionId) : undefined;
+        if (live) {
+          seenActiveIds.add(live.id);
+          items.push({
+            id: live.id,
+            agentId: h.agentId,
+            title: live.title || h.title || 'New Thread',
+            updatedAt: Math.max(live.updatedAt, h.updatedAt),
+            turnCount: live.turns.length > 0 ? live.turns.length : h.turnCount,
+            isRunning: isSessionRunning(live),
+          });
+        } else {
+          items.push({
+            id: h.sessionId,
+            agentId: h.agentId,
+            title: h.title || 'New Thread',
+            updatedAt: h.updatedAt,
+            turnCount: h.turnCount,
+            isRunning: false,
+          });
+        }
+      }
+      for (const s of props.sessions) {
+        if (!seenActiveIds.has(s.id)) {
+          items.push({
+            id: s.id,
+            agentId: props.currentAgentId,
+            title: s.title || 'New Thread',
+            updatedAt: s.updatedAt,
+            turnCount: s.turns.length,
+            isRunning: isSessionRunning(s),
+          });
+        }
+      }
+      items.sort((a, b) => b.updatedAt - a.updatedAt);
+      return items;
+    }
+
+    return props.sessions.map((s) => ({
+      id: s.id,
+      agentId: props.currentAgentId,
+      title: s.title,
+      updatedAt: s.updatedAt,
+      turnCount: s.turns.length,
+      isRunning: isSessionRunning(s),
+    }));
+  });
 
   const filteredSessions = createMemo(() => {
     const q = query().trim().toLowerCase();
     if (!q) {
-      return props.sessions;
+      return mergedSessions();
     }
-    return props.sessions.filter((s) => s.title.toLowerCase().includes(q));
+    return mergedSessions().filter((s) => {
+      if (s.title.toLowerCase().includes(q)) return true;
+      const label = agentLabel(s.agentId)?.toLowerCase();
+      return Boolean(label && label.includes(q));
+    });
   });
 
   onMount(() => {
@@ -225,7 +324,7 @@ export function SessionDrawer(props: {
           {...stylex.props(styles.searchInput)}
           onInput={(e) => {
             setQuery(e.currentTarget.value);
-            setConfirmDeleteId(null);
+            setConfirmDeleteKey(null);
           }}
         />
         <Show when={query().length > 0}>
@@ -245,7 +344,7 @@ export function SessionDrawer(props: {
           when={filteredSessions().length > 0}
           fallback={
             <div {...stylex.props(styles.empty)}>
-              {props.sessions.length === 0
+              {mergedSessions().length === 0
                 ? 'No sessions found for this workspace.'
                 : 'No matching sessions.'}
             </div>
@@ -253,56 +352,62 @@ export function SessionDrawer(props: {
         >
           <For each={filteredSessions()}>
             {(session) => {
-              const isRunning = () => {
-                const last = session.turns[session.turns.length - 1];
-                return Boolean(last && last.role === 'assistant' && last.isStreaming);
-              };
+              const key = () => itemKey(session);
+              const isActive = () =>
+                session.id === props.activeSessionId &&
+                (!session.agentId || !props.currentAgentId || session.agentId === props.currentAgentId);
+              const label = () => agentLabel(session.agentId);
               return (
                 <div
                   {...stylex.props(
                     styles.row,
-                    session.id === props.activeSessionId && styles.rowActive
+                    isActive() && styles.rowActive
                   )}
                 >
                   <button
                     type="button"
                     role="menuitem"
                     {...stylex.props(styles.rowMainBtn)}
-                    onClick={() => props.onSelect(session.id)}
+                    onClick={() => props.onSelect(session.id, session.agentId)}
                   >
                     <div {...stylex.props(styles.titleRow)}>
-                      <Show when={isRunning()}>
+                      <Show when={session.isRunning}>
                         <span {...stylex.props(styles.runningDot)} title="Generating reply" />
                       </Show>
                       <span {...stylex.props(styles.title)}>{session.title}</span>
                     </div>
                     <span {...stylex.props(styles.meta)}>
-                      {isRunning()
-                        ? `Running · ${formatUpdatedAt(session.updatedAt)}`
-                        : session.turns.length > 0
-                          ? `${session.turns.length} msgs · ${formatUpdatedAt(session.updatedAt)}`
-                          : formatUpdatedAt(session.updatedAt)}
+                      <Show when={label()}>
+                        {(text) => <span {...stylex.props(styles.agentTag)}>{text()}</span>}
+                      </Show>
+                      <span>
+                        {session.isRunning
+                          ? `Running · ${formatUpdatedAt(session.updatedAt)}`
+                          : session.turnCount > 0
+                            ? `${session.turnCount} msgs · ${formatUpdatedAt(session.updatedAt)}`
+                            : formatUpdatedAt(session.updatedAt)}
+                      </span>
                     </span>
                   </button>
                   <button
                     type="button"
-                    title={confirmDeleteId() === session.id ? 'Click again to delete' : 'Delete session'}
+                    title={confirmDeleteKey() === key() ? 'Click again to delete' : 'Delete session'}
                     aria-label={`Delete session ${session.title}`}
                     {...stylex.props(
                       styles.deleteBtn,
-                      confirmDeleteId() === session.id && styles.deleteBtnConfirm
+                      confirmDeleteKey() === key() && styles.deleteBtnConfirm
                     )}
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (confirmDeleteId() === session.id) {
-                        setConfirmDeleteId(null);
-                        props.onDelete(session.id);
+                      if (confirmDeleteKey() === key()) {
+                        setConfirmDeleteKey(null);
+                        props.onDelete(session.id, session.agentId);
                       } else {
-                        setConfirmDeleteId(session.id);
+                        setConfirmDeleteKey(key());
                       }
                     }}
                   >
-                    <Show when={confirmDeleteId() === session.id} fallback={<CloseIcon size={11} />}>
+                    <Show when={confirmDeleteKey() === key()} fallback={<CloseIcon size={11} />}>
                       <span>删除</span>
                     </Show>
                   </button>

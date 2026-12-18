@@ -922,14 +922,27 @@ export function activate(context: vscode.ExtensionContext): void {
         }
         case 'acp/switchSession': {
           const targetId = message.payload.sessionId;
-          setViewActiveSession(post, agentId, targetId, targetId);
+          const targetAgent = message.payload.agentId ?? agentId;
+          if (targetAgent !== agentId) {
+            post({
+              type: 'host/settingsUpdated',
+              payload: { settings: getCombinedSettings() },
+            });
+            post({
+              type: 'host/sessionsUpdated',
+              payload: { sessions: mirrors[targetAgent].sessions },
+            });
+            void initializeAgentFromDaemon(targetAgent);
+            void syncSessionsFromDaemon(targetAgent);
+          }
+          setViewActiveSession(post, targetAgent, targetId, targetId);
           try {
             const loaded = await daemon.request('sessions/load', {
               cwd: workspaceCwd,
-              agentId,
+              agentId: targetAgent,
               sessionId: targetId,
             });
-            const mirror = mirrors[agentId];
+            const mirror = mirrors[targetAgent];
             if (loaded.session) {
               const idx = mirror.sessions.findIndex((s) => s.id === targetId);
               if (idx >= 0) {
@@ -937,7 +950,7 @@ export function activate(context: vscode.ExtensionContext): void {
               } else {
                 mirror.sessions = [loaded.session, ...mirror.sessions];
               }
-              broadcastToAgent(agentId, {
+              broadcastToAgent(targetAgent, {
                 type: 'host/sessionsUpdated',
                 payload: { sessions: mirror.sessions },
               });
@@ -953,33 +966,40 @@ export function activate(context: vscode.ExtensionContext): void {
               mirror.keepaliveById.set(targetId, loaded.keepaliveStatus);
             }
             mirror.slashItems = loaded.slashCommands;
+            void refreshHistorySessions();
           } finally {
-            if (viewState?.activeSessionId === targetId) {
-              setViewActiveSession(post, agentId, targetId, null);
+            if (viewState?.agentId === targetAgent && viewState?.activeSessionId === targetId) {
+              setViewActiveSession(post, targetAgent, targetId, null);
             }
           }
           break;
         }
         case 'acp/deleteSession': {
           const targetId = message.payload.sessionId;
-          if (mirrors[agentId].streamingSessions.has(targetId)) {
+          const targetAgent = message.payload.agentId ?? agentId;
+          if (mirrors[targetAgent].streamingSessions.has(targetId)) {
             await daemon.request('prompt/cancel', {
               cwd: workspaceCwd,
-              agentId,
+              agentId: targetAgent,
               sessionId: targetId,
             });
           }
           const { sessions } = await daemon.request('sessions/delete', {
             cwd: workspaceCwd,
-            agentId,
+            agentId: targetAgent,
             sessionId: targetId,
           });
-          mirrors[agentId].sessions = sessions;
+          mirrors[targetAgent].sessions = sessions;
+          broadcastToAgent(targetAgent, {
+            type: 'host/sessionsUpdated',
+            payload: { sessions },
+          });
           for (const [send, view] of webviewStates.entries()) {
-            if (view.agentId === agentId && view.activeSessionId === targetId) {
-              setViewActiveSession(send, agentId, null);
+            if (view.agentId === targetAgent && view.activeSessionId === targetId) {
+              setViewActiveSession(send, targetAgent, null);
             }
           }
+          void refreshHistorySessions();
           break;
         }
         case 'acp/sendPrompt': {
