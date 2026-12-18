@@ -59,6 +59,11 @@ const styles = stylex.create({
       paddingInline: 14,
     },
   },
+  topbarHiddenOnMobile: {
+    '@media (max-width: 760px)': {
+      display: 'none',
+    },
+  },
   brand: {
     display: 'flex',
     alignItems: 'center',
@@ -398,11 +403,16 @@ function AppShell() {
   const [keyboardOpen, setKeyboardOpen] = createSignal(false);
   const [chatThreadOpen, setChatThreadOpen] = createSignal(false);
   const hideMobileNav = () => keyboardOpen() || (currentPage() === 'chats' && chatThreadOpen());
+  const hideMobileTopbar = () => currentPage() === 'chats' && chatThreadOpen();
 
   createEffect(() => {
     document.documentElement.style.setProperty(
       '--mobile-nav-offset',
       hideMobileNav() ? '0px' : 'calc(65px + env(safe-area-inset-bottom, 0px))'
+    );
+    document.documentElement.style.setProperty(
+      '--mobile-topbar-offset',
+      hideMobileTopbar() ? '0px' : '49px'
     );
   });
 
@@ -682,7 +692,7 @@ function AppShell() {
         />
       }
     >
-      <div {...stylex.props(styles.topbarWrap)}>
+      <div {...stylex.props(styles.topbarWrap, hideMobileTopbar() && styles.topbarHiddenOnMobile)}>
         <header {...stylex.props(styles.topbar, currentPage() === 'chats' && styles.topbarWide)}>
           <div {...stylex.props(styles.brand)}>
             <h1 {...stylex.props(styles.wordmark)}>Dune</h1>

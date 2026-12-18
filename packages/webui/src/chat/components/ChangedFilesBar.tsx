@@ -259,7 +259,11 @@ export function ChangedFilesBar(props: { toolCalls: ToolCallItem[] }) {
     return result;
   });
 
-  const [expanded, setExpanded] = createSignal(true);
+  const isMobileViewport =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(max-width: 768px)').matches;
+  const [expanded, setExpanded] = createSignal(!isMobileViewport);
 
   const totals = createMemo(() => {
     let added = 0;

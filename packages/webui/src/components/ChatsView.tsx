@@ -120,7 +120,7 @@ const styles = stylex.create({
       gridTemplateColumns: '1fr',
       backgroundColor: 'transparent',
       height:
-        'calc(var(--vv-height, 100dvh) - 49px - var(--mobile-nav-offset, calc(65px + env(safe-area-inset-bottom, 0px))) - env(safe-area-inset-top, 0px))',
+        'calc(var(--vv-height, 100dvh) - var(--mobile-topbar-offset, 49px) - var(--mobile-nav-offset, calc(65px + env(safe-area-inset-bottom, 0px))) - env(safe-area-inset-top, 0px))',
       minHeight: 0,
     },
   },
