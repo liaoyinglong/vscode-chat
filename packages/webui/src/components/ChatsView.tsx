@@ -12,6 +12,7 @@ import type {
 } from '../types';
 import { wsClient, type WsEventEnvelope } from '../wsClient';
 import {
+  ActiveStepsBar,
   ChatHostProvider,
   ChatTimeline,
   CheckIcon,
@@ -1534,6 +1535,30 @@ export function ChatsView(props: ChatsViewProps) {
     });
   });
 
+  const mappedTurns = createMemo<SharedChatTurn[]>(() =>
+    turns().map((t) => ({
+      id: t.id,
+      role: t.role,
+      text: t.text,
+      thought: t.thought,
+      skillRefs: t.skillRefs,
+      agentMessageFrom: t.agentMessageFrom,
+      error: t.error,
+      isStreaming: t.isStreaming,
+      createdAt: t.timestamp,
+      toolCalls: t.toolCalls?.map((tc) => ({
+        toolCallId: tc.id,
+        title: tc.title,
+        kind: tc.kind,
+        status: tc.status,
+        rawInput: tc.rawInput,
+        rawOutput: tc.rawOutput ?? tc.output,
+        locations: tc.locations,
+        diff: tc.diff,
+      })),
+    }))
+  );
+
   return (
     <div {...stylex.props(styles.root)}>
       <aside {...stylex.props(styles.sidebar, mobileShowChat() && styles.mobileHidden)}>
@@ -1925,29 +1950,7 @@ export function ChatsView(props: ChatsViewProps) {
         >
           <ChatHostProvider host={{ workspaceName: () => activeWorkspaceName() || null }}>
             <ChatTimeline
-              turns={turns().map(
-                (t): SharedChatTurn => ({
-                  id: t.id,
-                  role: t.role,
-                  text: t.text,
-                  thought: t.thought,
-                  skillRefs: t.skillRefs,
-                  agentMessageFrom: t.agentMessageFrom,
-                  error: t.error,
-                  isStreaming: t.isStreaming,
-                  createdAt: t.timestamp,
-                  toolCalls: t.toolCalls?.map((tc) => ({
-                    toolCallId: tc.id,
-                    title: tc.title,
-                    kind: tc.kind,
-                    status: tc.status,
-                    rawInput: tc.rawInput,
-                    rawOutput: tc.rawOutput ?? tc.output,
-                    locations: tc.locations,
-                    diff: tc.diff,
-                  })),
-                })
-              )}
+              turns={mappedTurns()}
               isStreaming={streaming()}
               workspaceRoot={selectedCwd() || null}
               slashItems={slashCommands().map((s) => ({
@@ -1978,6 +1981,7 @@ export function ChatsView(props: ChatsViewProps) {
         </Show>
 
         <Show when={activeSessionId()}>
+          <ActiveStepsBar turns={mappedTurns()} />
           <ChatHostProvider host={{ workspaceName: () => activeWorkspaceName() || null }}>
             <Composer
               isStreaming={streaming()}

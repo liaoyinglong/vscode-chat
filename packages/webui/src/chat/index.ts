@@ -1,6 +1,7 @@
 export * from './types';
 export { ChatHostProvider, useChatHost } from './hostContext';
 
+export { ActiveStepsBar } from './components/ActiveStepsBar';
 export { AskQuestionCard } from './components/AskQuestionCard';
 export { ChangedFilesBar } from './components/ChangedFilesBar';
 export { ChatTimeline } from './components/ChatTimeline';

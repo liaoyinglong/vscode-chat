@@ -1,6 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import {
+  ActiveStepsBar,
   ChatHostProvider,
   ChatTimeline,
   CheckIcon,
@@ -529,6 +530,7 @@ export function App() {
           onRetryPrompt={(text) => sendUserPrompt(text)}
           onAnswerQuestion={(text) => sendUserPrompt(text)}
         />
+        <ActiveStepsBar turns={activeTurns()} />
         {renderComposer(false)}
       </Show>
     </div>

@@ -1,25 +1,23 @@
 ### What we're doing
 
-Add a `duneagent session send <targetId> <message>` CLI command and daemon HTTP endpoint so an Agent (or terminal) can send a message directly to another session across workspaces. The daemon wraps the delivered prompt with sender metadata, hop count, and reply instructions (`duneagent session send <senderId> ...`), while displaying a clear sender badge on the target session's chat timeline and updating the existing one-click copy button to include both `session read` and `session send` instructions.
+Add a read-only `ActiveStepsBar` panel fixed above the composer in the chat UI so users can track the latest Todo/Steps progress without scrolling back or opening a modal. When new steps arrive during a turn, the panel expands by default to show the current step list and completion count; when the user starts a new turn, it automatically hides or collapses while keeping the original `Steps` tool call cards in the timeline intact.
 
 ### Steps
 
-1. ~~**Add agent-message metadata to shared protocol**: Extend `PersistedTurn` / `ChatTurn` in `packages/shared/src/protocol.ts` and `packages/webui/src/chat/types.ts` with an optional `agentMessageFrom` field (`sessionId`, optional `title`, `hop`), and thread it through `SessionStore.appendUserTurn` and `WorkspaceRuntime.sendPrompt`.~~ (done)
-2. ~~**Implement `sendSessionById` in daemon**: Refactor session lookup in `packages/daemon/src/server.ts` into a shared helper used by both `readSessionById` and a new `sendSessionById`, validating self-send (`from === targetId`), busy/active turn conflicts, and max-hop limits (default 6).~~ (done)
-3. ~~**Wrap prompt envelope and optional `--wait`**: Build the prompt envelope with sender info, hop count, and reply CLI instructions; send asynchronously by default, or await turn completion and return the assistant reply when `wait` is requested.~~ (done)
-4. ~~**Expose HTTP endpoint and `duneagent session send` CLI**: Add `POST /api/sessions/:id/send` in `packages/daemon/src/httpApp.ts` and `session send <id> <message>` (`--from`, `--wait`, `--max-hops`, `--json`) in `packages/daemon/src/cli.ts`, reusing `ensureDaemonRunning`.~~ (done)
-5. ~~**Render sender badge and update copy prompt in WebUI**: Display a sender badge on `agentMessageFrom` turns in `packages/webui/src/chat/components/ChatTimeline.tsx`, and update `buildSessionReadPrompt` in `packages/webui/src/chat/utils/sessionCopy.ts` so the existing copy button includes both `session read` and `session send` usage.~~ (done)
-6. ~~**Add tests and run full verification**: Add unit/integration tests for `session send` (CLI parsing, envelope formatting, self-send/hop-limit guards, `--wait` / async behavior, and copy prompt output), then run `pnpm run check` without restarting the running `duneagent` daemon.~~ (done)
+1. ~~**Extract latest active steps helper**: Add a pure helper in `packages/webui/src/chat/utils/` that scans `ChatTurn[]` for the latest `StructuredStepsData` (`kind === 'steps'`) along with its owning turn index/id, so both WebUI and VS Code webview derive the same state.~~ (done)
+2. ~~**Build `ActiveStepsBar` component**: Create `packages/webui/src/chat/components/ActiveStepsBar.tsx` (matching `ChangedFilesBar` styling) to render a read-only header (`Steps · done/total`, current `in_progress` summary, expand/collapse toggle) and the step list with status badges, exported from `packages/webui/src/chat/index.ts`.~~ (done)
+3. ~~**Wire auto-expand and new-turn auto-hide/collapse**: Default the panel to expanded when steps appear or update in the latest turn, allow manual collapse/expand, and automatically hide/collapse it once the user sends a subsequent turn without new steps.~~ (done)
+4. ~~**Mount in WebUI and VS Code webview**: Render `<ActiveStepsBar>` between `<ChatTimeline>` and `<Composer>` in `packages/webui/src/components/ChatsView.tsx` and `apps/vscode/src/webview/App.tsx`, leaving timeline `Steps` cards and `ToolCallDetailModal` unchanged.~~ (done)
+5. ~~**Add unit tests and verify**: Add unit tests for the active-steps selector/lifecycle helper, then run `pnpm run check` (without restarting the running `duneagent` daemon).~~ (done)
 
 ### What we're NOT doing
 
-- No MCP server or built-in ACP/Pi tool wrapper — everything goes through the `duneagent` CLI.
-- No automatic queuing when the target session already has a turn in progress (return a clear conflict error instead).
-- No per-session opt-in/opt-out settings or allowlist UI — rely on self-send block, hop limit, and timeline Stop button.
-- No separate "copy send prompt" button — keep the single existing copy button.
+- No interactive step actions (no clicking steps to jump/scroll to timeline tool calls, no editing or toggling step status).
+- No removal or hiding of existing `Steps` tool call cards or `StructuredStepsView` in `ToolCallDetailModal`.
+- No daemon or shared protocol changes — this is purely a frontend state projection over existing `toolCalls`.
 
 ### How we'll know it works
 
-1. Run `duneagent session send <B> "hello" --from <A>` and confirm Session B receives the message with sender & reply instructions, shows the sender badge in the timeline, and can reply back to `<A>`.
-2. Send to the same session (`--from <A>` to `<A>`) or exceed the hop limit (e.g., `--max-hops 0` or >6 hops) and confirm the request is rejected with a clear error.
-3. Click the existing copy button in the chat header or session drawer and confirm the copied prompt includes both `session read` and `session send`, and `pnpm run check` passes.
+1. Trigger a turn that emits `update_steps` / `TodoWrite`: the bottom `ActiveStepsBar` appears above the composer expanded by default, showing `Progress: done / total` and each step's status badge, and updates live as steps change.
+2. Click the header toggle to collapse/expand the panel, and confirm the original `Steps` card in the timeline still opens `ToolCallDetailModal` normally.
+3. Send a new user message in the next turn (without emitting new steps) and confirm the bottom `ActiveStepsBar` automatically collapses/hides, and `pnpm run check` passes.
