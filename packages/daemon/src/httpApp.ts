@@ -2,16 +2,9 @@ import * as fs from 'node:fs';
 import type * as http from 'node:http';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type {
-  DaemonConfigPayload,
-  DaemonHealthResponse,
-  PairingTokenRecord,
-  PairingTokenSummary,
-} from '@vscode-chat/shared/daemonProtocol';
+import type { DaemonHealthResponse } from '@vscode-chat/shared/daemonProtocol';
 import type { AgentId, PersistedTurn } from '@vscode-chat/shared/protocol';
 import { Schema } from 'effect';
-import type { DaemonConfig } from './config.js';
-import type { DashboardUsageRange } from './sqliteStore.js';
 import {
   SendSessionError,
   type SendSessionOptions,
@@ -87,26 +80,6 @@ export interface DaemonHttpDeps {
   isLanEnabled: () => boolean;
   isValidToken: (token: string | null) => boolean;
   getHealth: () => DaemonHealthResponse;
-  getDashboardPayload: (range: DashboardUsageRange) => unknown;
-  focusSession: (workspaceKey: string, agentId: AgentId, sessionId: string) => number;
-  setSessionKeepaliveEnabled: (
-    workspaceKey: string,
-    agentId: AgentId,
-    sessionId: string,
-    enabled: boolean
-  ) => void;
-  setGlobalKeepalivePaused: (paused: boolean) => void;
-  setAllSessionsKeepaliveEnabled: (enabled: boolean) => number;
-  getConfig: () => DaemonConfig;
-  updateConfig: (patch: Partial<DaemonConfigPayload>) => DaemonConfig;
-  getLanInfo: () => LanInfoPayload;
-  listPairingTokens: () => PairingTokenSummary[];
-  createPairingToken: (label?: string) => PairingTokenRecord;
-  revokePairingToken: (id: string) => boolean;
-  listKnownWorkspaces: () => KnownWorkspacePayload[];
-  addKnownWorkspace: (cwd: string) => { cwd: string; workspaceKey: string; name: string };
-  removeKnownWorkspace: (cwd: string) => boolean;
-  refreshQuotas: () => Promise<unknown>;
   readSession: (
     sessionId: string,
     options: { full: boolean; raw: boolean }
@@ -115,27 +88,9 @@ export interface DaemonHttpDeps {
   requestShutdown: () => void;
 }
 
-const AgentIdSchema = Schema.Literals(['agy', 'pi']);
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1));
 const TrimmedNonEmptyString = Schema.Trim.check(Schema.isMinLength(1));
 
-const FocusBodySchema = Schema.Struct({
-  workspaceKey: NonEmptyString,
-  agentId: AgentIdSchema,
-  sessionId: TrimmedNonEmptyString,
-});
-const SessionKeepaliveBodySchema = Schema.Struct({
-  workspaceKey: NonEmptyString,
-  agentId: AgentIdSchema,
-  sessionId: NonEmptyString,
-  enabled: Schema.Boolean,
-});
-const PauseBodySchema = Schema.Struct({
-  paused: Schema.Boolean,
-});
-const BulkBodySchema = Schema.Struct({
-  enabled: Schema.Boolean,
-});
 const SendSessionBodySchema = Schema.Struct({
   message: NonEmptyString,
   fromSessionId: Schema.optional(NonEmptyString),
@@ -144,22 +99,9 @@ const SendSessionBodySchema = Schema.Struct({
   maxHops: Schema.optional(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
   wait: Schema.optional(Schema.Boolean),
 });
-const DashboardConfigPatchSchema = Schema.Struct({
-  keepaliveAgents: Schema.optional(Schema.Array(AgentIdSchema)),
-  keepaliveIntervalSeconds: Schema.optional(Schema.Number.check(Schema.isFinite())),
-  keepaliveMaxDurationMinutes: Schema.optional(Schema.Number.check(Schema.isFinite())),
-});
-const LanToggleBodySchema = Schema.Struct({
-  enabled: Schema.Boolean,
-});
-const PairingTokenCreateBodySchema = Schema.Struct({
-  label: Schema.optional(Schema.Trim.check(Schema.isMaxLength(40))),
-});
+
 const PairAuthBodySchema = Schema.Struct({
   token: TrimmedNonEmptyString,
-});
-const WorkspacePathBodySchema = Schema.Struct({
-  cwd: TrimmedNonEmptyString,
 });
 
 const TOKEN_COOKIE_NAME = 'dune_token';
@@ -241,8 +183,9 @@ export interface DaemonHttpApp {
 }
 
 /**
- * Effect/Schema-validated HTTP application replacing Hono + Zod while
- * preserving exact request/response semantics for existing tests and CLI routes.
+ * Minimal infrastructure HTTP shell validated with `effect/Schema`.
+ * Retains only static dashboard assets, Cookie auth, health/shutdown, and
+ * CLI session read/send endpoints; all business operations flow over WS RPC.
  */
 export function createDaemonHttpApp(deps: DaemonHttpDeps): DaemonHttpApp {
   const isLoopback = (incoming: http.IncomingMessage | undefined) =>
@@ -381,105 +324,6 @@ export function createDaemonHttpApp(deps: DaemonHttpDeps): DaemonHttpApp {
       });
     }
 
-    if (method === 'GET' && pathname === '/api/pairing') {
-      if (!isLoopback(incoming)) {
-        return jsonResponse(
-          { error: 'Pairing administration is only accessible from localhost' },
-          403
-        );
-      }
-      return jsonResponse({ lan: deps.getLanInfo(), tokens: deps.listPairingTokens() }, 200);
-    }
-
-    if (method === 'POST' && pathname === '/api/pairing/lan') {
-      if (!isLoopback(incoming)) {
-        return jsonResponse(
-          { error: 'Pairing administration is only accessible from localhost' },
-          403
-        );
-      }
-      const parsed = await parseJsonBody(req, LanToggleBodySchema);
-      if (!parsed.ok) return parsed.response;
-      deps.updateConfig({ lanEnabled: parsed.value.enabled });
-      return jsonResponse({ ok: true, lan: deps.getLanInfo() }, 200);
-    }
-
-    if (method === 'POST' && pathname === '/api/pairing/tokens') {
-      if (!isLoopback(incoming)) {
-        return jsonResponse(
-          { error: 'Pairing administration is only accessible from localhost' },
-          403
-        );
-      }
-      const parsed = await parseJsonBody(req, PairingTokenCreateBodySchema);
-      if (!parsed.ok) return parsed.response;
-      const created = deps.createPairingToken(parsed.value.label);
-      const lan = deps.getLanInfo();
-      const pairingUrls = lan.urls.map(
-        (u) => `${u}?token=${encodeURIComponent(created.token)}`
-      );
-      return jsonResponse(
-        {
-          ok: true,
-          token: created,
-          summary: {
-            id: created.id,
-            label: created.label,
-            createdAt: created.createdAt,
-            lastUsedAt: created.lastUsedAt,
-            tokenPrefix: created.token.slice(0, 6),
-          },
-          pairingUrls,
-          localhostUrl: `http://127.0.0.1:${lan.port}/dashboard?token=${encodeURIComponent(created.token)}`,
-        },
-        200
-      );
-    }
-
-    if (method === 'DELETE' && pathname.startsWith('/api/pairing/tokens/')) {
-      if (!isLoopback(incoming)) {
-        return jsonResponse(
-          { error: 'Pairing administration is only accessible from localhost' },
-          403
-        );
-      }
-      const id = decodeURIComponent(pathname.slice('/api/pairing/tokens/'.length));
-      if (!deps.revokePairingToken(id)) {
-        return jsonResponse({ error: 'Token not found' }, 404);
-      }
-      return jsonResponse({ ok: true, id }, 200);
-    }
-
-    if (method === 'GET' && pathname === '/api/workspaces') {
-      if (!isAuthorizedDashboard(incoming, req)) {
-        return jsonResponse({ error: 'Unauthorized' }, 401);
-      }
-      return jsonResponse({ workspaces: deps.listKnownWorkspaces() }, 200);
-    }
-
-    if (method === 'POST' && pathname === '/api/workspaces') {
-      if (!isAuthorizedDashboard(incoming, req)) {
-        return jsonResponse({ error: 'Unauthorized' }, 401);
-      }
-      const parsed = await parseJsonBody(req, WorkspacePathBodySchema);
-      if (!parsed.ok) return parsed.response;
-      try {
-        const workspace = deps.addKnownWorkspace(parsed.value.cwd);
-        return jsonResponse({ ok: true, workspace }, 200);
-      } catch (err) {
-        return jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 400);
-      }
-    }
-
-    if (method === 'DELETE' && pathname === '/api/workspaces') {
-      if (!isAuthorizedDashboard(incoming, req)) {
-        return jsonResponse({ error: 'Unauthorized' }, 401);
-      }
-      const parsed = await parseJsonBody(req, WorkspacePathBodySchema);
-      if (!parsed.ok) return parsed.response;
-      return jsonResponse({ ok: true, removed: deps.removeKnownWorkspace(parsed.value.cwd) }, 200);
-    }
-
     const sendMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/send$/);
     if (method === 'POST' && sendMatch) {
       if (!isAuthorizedDashboard(incoming, req)) {
@@ -534,119 +378,6 @@ export function createDaemonHttpApp(deps: DaemonHttpDeps): DaemonHttpApp {
         return jsonResponse({ error: 'Session not found' }, 404);
       }
       return jsonResponse(result, 200);
-    }
-
-    if (method === 'GET' && pathname === '/api/dashboard') {
-      if (!isAuthorizedDashboard(incoming, req)) {
-        return jsonResponse({ error: 'Unauthorized' }, 401);
-      }
-      const rawRange = url.searchParams.get('range');
-      if (rawRange !== null && rawRange !== 'day' && rawRange !== 'week' && rawRange !== 'month') {
-        return jsonResponse({ error: 'Invalid range parameter' }, 400);
-      }
-      const range: DashboardUsageRange = rawRange ?? 'day';
-      return jsonResponse(deps.getDashboardPayload(range), 200);
-    }
-
-    if (method === 'POST' && pathname === '/api/dashboard/focus') {
-      if (!isAuthorizedDashboard(incoming, req)) {
-        return jsonResponse({ error: 'Unauthorized' }, 401);
-      }
-      const parsed = await parseJsonBody(req, FocusBodySchema);
-      if (!parsed.ok) return parsed.response;
-      const delivered = deps.focusSession(
-        parsed.value.workspaceKey,
-        parsed.value.agentId,
-        parsed.value.sessionId
-      );
-      return jsonResponse({ ok: true, delivered }, 200);
-    }
-
-    if (method === 'POST' && pathname === '/api/keepalive/session') {
-      if (!isAuthorizedDashboard(incoming, req)) {
-        return jsonResponse({ error: 'Unauthorized' }, 401);
-      }
-      const parsed = await parseJsonBody(req, SessionKeepaliveBodySchema);
-      if (!parsed.ok) return parsed.response;
-      deps.setSessionKeepaliveEnabled(
-        parsed.value.workspaceKey,
-        parsed.value.agentId,
-        parsed.value.sessionId,
-        parsed.value.enabled
-      );
-      return jsonResponse({ ok: true, enabled: parsed.value.enabled }, 200);
-    }
-
-    if (method === 'POST' && pathname === '/api/keepalive/pause') {
-      if (!isAuthorizedDashboard(incoming, req)) {
-        return jsonResponse({ error: 'Unauthorized' }, 401);
-      }
-      const parsed = await parseJsonBody(req, PauseBodySchema);
-      if (!parsed.ok) return parsed.response;
-      deps.setGlobalKeepalivePaused(parsed.value.paused);
-      return jsonResponse({ ok: true, paused: parsed.value.paused }, 200);
-    }
-
-    if (method === 'POST' && pathname === '/api/keepalive/bulk') {
-      if (!isAuthorizedDashboard(incoming, req)) {
-        return jsonResponse({ error: 'Unauthorized' }, 401);
-      }
-      const parsed = await parseJsonBody(req, BulkBodySchema);
-      if (!parsed.ok) return parsed.response;
-      const updatedCount = deps.setAllSessionsKeepaliveEnabled(parsed.value.enabled);
-      return jsonResponse({ ok: true, enabled: parsed.value.enabled, updatedCount }, 200);
-    }
-
-    if (method === 'PATCH' && pathname === '/api/dashboard/config') {
-      if (!isAuthorizedDashboard(incoming, req)) {
-        return jsonResponse({ error: 'Unauthorized' }, 401);
-      }
-      const parsed = await parseJsonBody(req, DashboardConfigPatchSchema);
-      if (!parsed.ok) return parsed.response;
-      const updated = deps.updateConfig({
-        keepaliveAgents: parsed.value.keepaliveAgents ? [...parsed.value.keepaliveAgents] : undefined,
-        keepaliveIntervalSeconds: parsed.value.keepaliveIntervalSeconds,
-        keepaliveMaxDurationMinutes: parsed.value.keepaliveMaxDurationMinutes,
-      });
-      return jsonResponse(
-        {
-          ok: true,
-          keepaliveConfig: {
-            enabledAgents: updated.keepaliveAgents,
-            intervalSeconds: updated.keepaliveIntervalSeconds,
-            maxDurationMinutes: updated.keepaliveMaxDurationMinutes,
-          },
-        },
-        200
-      );
-    }
-
-    if (method === 'POST' && pathname === '/api/quotas/refresh') {
-      if (!isAuthorizedDashboard(incoming, req)) {
-        return jsonResponse({ error: 'Unauthorized' }, 401);
-      }
-      const quotas = await deps.refreshQuotas();
-      return jsonResponse({ ok: true, quotas }, 200);
-    }
-
-    if (method === 'GET' && pathname === '/api/config') {
-      if (!deps.isValidToken(extractBearer(req.headers.get('authorization')))) {
-        return jsonResponse({ error: 'Unauthorized' }, 401);
-      }
-      return jsonResponse(deps.getConfig(), 200);
-    }
-
-    if (method === 'PATCH' && pathname === '/api/config') {
-      if (!deps.isValidToken(extractBearer(req.headers.get('authorization')))) {
-        return jsonResponse({ error: 'Unauthorized' }, 401);
-      }
-      let patch: Partial<DaemonConfigPayload>;
-      try {
-        patch = (await req.json()) as Partial<DaemonConfigPayload>;
-      } catch {
-        return jsonResponse({ error: 'Invalid JSON body' }, 400);
-      }
-      return jsonResponse(deps.updateConfig(patch), 200);
     }
 
     if (method === 'POST' && pathname === '/api/shutdown') {

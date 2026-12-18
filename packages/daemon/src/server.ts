@@ -168,59 +168,6 @@ export class DaemonServer {
           workspaces: this.workspaceManager.list().map((w) => w.workspaceKey),
         };
       },
-      getDashboardPayload: (range) => this.buildDashboardPayload(range),
-      focusSession: (workspaceKey, agentId, sessionId) =>
-        this.broadcastToWorkspace(normalizeWorkspacePath(workspaceKey), agentId, {
-          type: 'daemon/focusSession',
-          payload: { agentId, sessionId },
-        }),
-      setSessionKeepaliveEnabled: (workspaceKey, agentId, sessionId, enabled) => {
-        const applied = this.workspaceManager.setSessionKeepaliveEnabled(
-          workspaceKey,
-          agentId,
-          sessionId,
-          enabled
-        );
-        if (applied) {
-          const ws = this.findWorkspaceByKey(workspaceKey);
-          const status = ws?.getKeepaliveStatus(agentId, sessionId) ?? null;
-          if (status) {
-            this.broadcastToWorkspace(workspaceKey, agentId, {
-              type: 'daemon/keepaliveStatus',
-              payload: { sessionId, status },
-            });
-          }
-        }
-      },
-      setGlobalKeepalivePaused: (paused) => {
-        this.workspaceManager.setGlobalKeepalivePaused(paused);
-        for (const ws of this.workspaceManager.list()) {
-          this.broadcastKeepaliveStatusesForWorkspace(ws);
-        }
-      },
-      setAllSessionsKeepaliveEnabled: (enabled) => {
-        const updatedCount = this.workspaceManager.setAllSessionsKeepaliveEnabled(enabled);
-        for (const ws of this.workspaceManager.list()) {
-          this.broadcastKeepaliveStatusesForWorkspace(ws);
-        }
-        return updatedCount;
-      },
-      getConfig: () => this.config,
-      updateConfig: (patch) => {
-        const updated = this.updateConfig(patch);
-        for (const ws of this.workspaceManager.list()) {
-          this.broadcastKeepaliveStatusesForWorkspace(ws);
-        }
-        return updated;
-      },
-      getLanInfo: () => this.getLanInfo(),
-      listPairingTokens: () => this.listPairingTokenSummaries(),
-      createPairingToken: (label) => this.createPairingToken(label),
-      revokePairingToken: (id) => this.revokePairingToken(id),
-      listKnownWorkspaces: () => this.listKnownWorkspaces(),
-      addKnownWorkspace: (cwd) => this.addKnownWorkspace(cwd),
-      removeKnownWorkspace: (cwd) => this.removeKnownWorkspace(cwd),
-      refreshQuotas: () => this.quotaCache.getAll({ force: true }),
       readSession: (sessionId, options) => this.readSessionById(sessionId, options),
       sendSession: (sessionId, options) => this.sendSessionById(sessionId, options),
       requestShutdown: () => {

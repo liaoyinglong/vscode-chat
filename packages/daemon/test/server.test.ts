@@ -20,8 +20,36 @@ afterEach(() => {
   }
 });
 
+let reqSeq = 0;
+
+function wsRpc<T = unknown>(
+  ws: WebSocket,
+  method: string,
+  params: unknown = {}
+): Promise<{ ok: boolean; data: T; error?: string }> {
+  const id = `srv-test-${++reqSeq}`;
+  return new Promise((resolve, reject) => {
+    const onMessage = (raw: WebSocket.RawData) => {
+      const msg = JSON.parse(String(raw)) as {
+        type: string;
+        id?: string;
+        ok?: boolean;
+        data?: T;
+        error?: string;
+      };
+      if (msg.type === 'res' && msg.id === id) {
+        ws.off('message', onMessage);
+        resolve({ ok: Boolean(msg.ok), data: msg.data as T, error: msg.error });
+      }
+    };
+    ws.on('message', onMessage);
+    ws.once('error', reject);
+    ws.send(JSON.stringify({ type: 'req', id, method, params }));
+  });
+}
+
 describe('DaemonServer HTTP & WS', () => {
-  it('serves /health unauthenticated and enforces bearer token on /api/config', async () => {
+  it('serves /health unauthenticated and enforces bearer token on /api/shutdown', async () => {
     const homeDir = makeTempDir();
     const onShutdownRequested = vi.fn();
     const server = new DaemonServer({
@@ -42,23 +70,17 @@ describe('DaemonServer HTTP & WS', () => {
       expect(health.ok).toBe(true);
       expect(health.activeClients).toBe(0);
 
-      const unauthRes = await fetch(`${baseUrl}/api/config`);
-      expect(unauthRes.status).toBe(401);
+      // Legacy HTTP config route is removed (replaced by WS config/update).
+      const removedConfigRes = await fetch(`${baseUrl}/api/config`);
+      expect(removedConfigRes.status).toBe(404);
+
+      const unauthShutdown = await fetch(`${baseUrl}/api/shutdown`, { method: 'POST' });
+      expect(unauthShutdown.status).toBe(401);
 
       const authHeaders = {
         Authorization: `Bearer ${info.token}`,
         'Content-Type': 'application/json',
       };
-
-      const patchRes = await fetch(`${baseUrl}/api/config`, {
-        method: 'PATCH',
-        headers: authHeaders,
-        body: JSON.stringify({ defaultAgent: 'pi', defaultModel: 'model-x' }),
-      });
-      expect(patchRes.status).toBe(200);
-      const patched = (await patchRes.json()) as { defaultAgent: string; defaultModel: string };
-      expect(patched.defaultAgent).toBe('pi');
-      expect(patched.defaultModel).toBe('model-x');
 
       const notFoundRes = await fetch(`${baseUrl}/api/unknown`, { headers: authHeaders });
       expect(notFoundRes.status).toBe(404);
@@ -152,7 +174,7 @@ describe('DaemonServer HTTP & WS', () => {
     }
   });
 
-  it('serves dashboard HTML and loopback APIs without bearer token', async () => {
+  it('serves dashboard HTML and handles dashboard/keepalive operations over WS RPC', async () => {
     const homeDir = makeTempDir();
     const server = new DaemonServer({ host: '127.0.0.1', port: 0, homeDir });
     try {
@@ -164,9 +186,13 @@ describe('DaemonServer HTTP & WS', () => {
       expect(htmlRes.headers.get('content-type')).toContain('text/html');
       expect(await htmlRes.text()).toContain('<title>Dune</title>');
 
-      const apiRes = await fetch(`${base}/api/dashboard`);
-      expect(apiRes.status).toBe(200);
-      const payload = (await apiRes.json()) as {
+      const ws = new WebSocket(`ws://${info.host}:${info.port}/ws`);
+      await new Promise<void>((resolve, reject) => {
+        ws.once('open', () => resolve());
+        ws.once('error', reject);
+      });
+
+      const apiRes = await wsRpc<{
         daemon: { port: number; workspaceCount: number; globalKeepalivePaused: boolean };
         keepaliveConfig: { enabledAgents: string[]; intervalSeconds: number; maxDurationMinutes: number };
         range: string;
@@ -178,7 +204,9 @@ describe('DaemonServer HTTP & WS', () => {
         previousPeriodLabel: string;
         sessions: unknown[];
         archivedSessions: unknown[];
-      };
+      }>(ws, 'dashboard/get', {});
+      expect(apiRes.ok).toBe(true);
+      const payload = apiRes.data;
       expect(payload.daemon.port).toBe(info.port);
       expect(payload.daemon.globalKeepalivePaused).toBe(false);
       expect(payload.keepaliveConfig.intervalSeconds).toBeGreaterThan(0);
@@ -191,55 +219,41 @@ describe('DaemonServer HTTP & WS', () => {
       expect(payload.sessions).toEqual([]);
       expect(payload.archivedSessions).toEqual([]);
 
-      const weekRes = await fetch(`${base}/api/dashboard?range=week`);
-      expect(weekRes.status).toBe(200);
-      const weekPayload = (await weekRes.json()) as {
+      const weekRes = await wsRpc<{
         range: string;
         periodSeries: unknown[];
         previousPeriodLabel: string;
-      };
-      expect(weekPayload.range).toBe('week');
-      expect(weekPayload.periodSeries).toHaveLength(7);
-      expect(weekPayload.previousPeriodLabel).toBe('vs last week');
+      }>(ws, 'dashboard/get', { range: 'week' });
+      expect(weekRes.ok).toBe(true);
+      expect(weekRes.data.range).toBe('week');
+      expect(weekRes.data.periodSeries).toHaveLength(7);
+      expect(weekRes.data.previousPeriodLabel).toBe('vs last week');
 
-      const monthRes = await fetch(`${base}/api/dashboard?range=month`);
-      expect(monthRes.status).toBe(200);
-      const monthPayload = (await monthRes.json()) as {
+      const monthRes = await wsRpc<{
         range: string;
         periodSeries: unknown[];
         previousPeriodLabel: string;
-      };
-      expect(monthPayload.range).toBe('month');
-      expect(monthPayload.periodSeries.length).toBeGreaterThanOrEqual(28);
-      expect(monthPayload.previousPeriodLabel).toBe('vs last month');
+      }>(ws, 'dashboard/get', { range: 'month' });
+      expect(monthRes.ok).toBe(true);
+      expect(monthRes.data.range).toBe('month');
+      expect(monthRes.data.periodSeries.length).toBeGreaterThanOrEqual(28);
+      expect(monthRes.data.previousPeriodLabel).toBe('vs last month');
 
-      const pauseRes = await fetch(`${base}/api/keepalive/pause`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ paused: true }),
-      });
-      expect(pauseRes.status).toBe(200);
-      expect(await pauseRes.json()).toEqual({ ok: true, paused: true });
+      const pauseRes = await wsRpc(ws, 'keepalive/togglePause', { paused: true });
+      expect(pauseRes.ok).toBe(true);
+      expect(pauseRes.data).toEqual({ paused: true });
 
-      const bulkRes = await fetch(`${base}/api/keepalive/bulk`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ enabled: false }),
-      });
-      expect(bulkRes.status).toBe(200);
-      expect(await bulkRes.json()).toEqual({ ok: true, enabled: false, updatedCount: 0 });
+      const bulkRes = await wsRpc(ws, 'keepalive/bulk', { enabled: false });
+      expect(bulkRes.ok).toBe(true);
+      expect(bulkRes.data).toEqual({ ok: true, enabled: false, updatedCount: 0 });
 
-      const cfgPatchRes = await fetch(`${base}/api/dashboard/config`, {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          keepaliveAgents: ['agy', 'pi'],
-          keepaliveIntervalSeconds: 180,
-          keepaliveMaxDurationMinutes: 90,
-        }),
+      const cfgPatchRes = await wsRpc(ws, 'dashboard/updateConfig', {
+        keepaliveAgents: ['agy', 'pi'],
+        keepaliveIntervalSeconds: 180,
+        keepaliveMaxDurationMinutes: 90,
       });
-      expect(cfgPatchRes.status).toBe(200);
-      expect(await cfgPatchRes.json()).toEqual({
+      expect(cfgPatchRes.ok).toBe(true);
+      expect(cfgPatchRes.data).toEqual({
         ok: true,
         keepaliveConfig: {
           enabledAgents: ['agy', 'pi'],
@@ -248,29 +262,23 @@ describe('DaemonServer HTTP & WS', () => {
         },
       });
 
-      const badToggle = await fetch(`${base}/api/keepalive/session`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ enabled: false }),
+      const okToggle = await wsRpc(ws, 'keepalive/session', {
+        workspaceKey: '/repo-test',
+        agentId: 'agy',
+        sessionId: 'sess-1',
+        enabled: false,
       });
-      expect(badToggle.status).toBe(400);
+      expect(okToggle.ok).toBe(true);
+      expect(okToggle.data).toEqual({ ok: true, enabled: false });
 
-      const okToggle = await fetch(`${base}/api/keepalive/session`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          workspaceKey: '/repo-test',
-          agentId: 'agy',
-          sessionId: 'sess-1',
-          enabled: false,
-        }),
-      });
-      expect(okToggle.status).toBe(200);
-      expect(await okToggle.json()).toEqual({ ok: true, enabled: false });
+      // Removed legacy HTTP business endpoints return 404.
+      const cfgRemoved = await fetch(`${base}/api/config`);
+      expect(cfgRemoved.status).toBe(404);
+      const dashRemoved = await fetch(`${base}/api/dashboard`);
+      expect(dashRemoved.status).toBe(404);
 
-      // Existing config endpoint remains token-protected.
-      const cfgUnauth = await fetch(`${base}/api/config`);
-      expect(cfgUnauth.status).toBe(401);
+      ws.close();
+      await new Promise<void>((resolve) => ws.once('close', () => resolve()));
     } finally {
       await server.close();
     }
@@ -380,9 +388,7 @@ describe('DaemonServer HTTP & WS', () => {
       // Give WS message handler one event-loop turn to record the subscription.
       await new Promise((resolve) => setTimeout(resolve, 25));
 
-      const apiRes = await fetch(`${base}/api/dashboard`);
-      expect(apiRes.status).toBe(200);
-      const payload = (await apiRes.json()) as {
+      const apiRes = await wsRpc<{
         sessions: Array<{
           sessionId: string;
           isOpen: boolean;
@@ -391,7 +397,9 @@ describe('DaemonServer HTTP & WS', () => {
           unreadCount: number;
           needsAttention: boolean;
         }>;
-      };
+      }>(ws, 'dashboard/get', {});
+      expect(apiRes.ok).toBe(true);
+      const payload = apiRes.data;
       expect(payload.sessions).toHaveLength(1);
       expect(payload.sessions[0]).toMatchObject({
         sessionId: 'resumed-sess-1',
@@ -536,9 +544,7 @@ describe('DaemonServer HTTP & WS', () => {
       }
       await new Promise((resolve) => setTimeout(resolve, 25));
 
-      const apiRes = await fetch(`${base}/api/dashboard`);
-      expect(apiRes.status).toBe(200);
-      const payload = (await apiRes.json()) as {
+      const apiRes = await wsRpc<{
         pricingUpdatedAt: number | null;
         sessions: Array<{
           sessionId: string;
@@ -546,7 +552,9 @@ describe('DaemonServer HTTP & WS', () => {
           costSource: 'reported' | 'estimated' | null;
           estimatedCacheSavedUsd: number | null;
         }>;
-      };
+      }>(ws, 'dashboard/get', {});
+      expect(apiRes.ok).toBe(true);
+      const payload = apiRes.data;
       expect(payload.pricingUpdatedAt).toBe(t0);
       const byId = new Map(payload.sessions.map((s) => [s.sessionId, s]));
 
@@ -639,11 +647,11 @@ describe('DaemonServer HTTP & WS', () => {
 
       await new Promise((resolve) => setTimeout(resolve, 25));
 
-      const apiRes = await fetch(`${base}/api/dashboard`);
-      expect(apiRes.status).toBe(200);
-      const payload = (await apiRes.json()) as {
+      const apiRes = await wsRpc<{
         sessions: Array<{ sessionId: string }>;
-      };
+      }>(ws, 'dashboard/get', {});
+      expect(apiRes.ok).toBe(true);
+      const payload = apiRes.data;
       expect(payload.sessions).toHaveLength(0);
 
       ws.send(
@@ -659,11 +667,11 @@ describe('DaemonServer HTTP & WS', () => {
 
       await new Promise((resolve) => setTimeout(resolve, 25));
 
-      const apiRes2 = await fetch(`${base}/api/dashboard`);
-      expect(apiRes2.status).toBe(200);
-      const payload2 = (await apiRes2.json()) as {
+      const apiRes2 = await wsRpc<{
         sessions: Array<{ sessionId: string }>;
-      };
+      }>(ws, 'dashboard/get', {});
+      expect(apiRes2.ok).toBe(true);
+      const payload2 = apiRes2.data;
       expect(payload2.sessions).toHaveLength(0);
 
       ws.close();

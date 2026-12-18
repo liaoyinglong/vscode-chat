@@ -40,31 +40,6 @@ function createSessionReadTestApp(opts: {
       activeClients: 0,
       activeSubscriptions: 0,
     }),
-    getDashboardPayload: () => ({ ok: true }),
-    focusSession: () => 0,
-    setSessionKeepaliveEnabled: () => {},
-    setGlobalKeepalivePaused: () => {},
-    setAllSessionsKeepaliveEnabled: () => 0,
-    getConfig: () => config,
-    updateConfig: () => config,
-    getLanInfo: () => ({
-      lanEnabled: false,
-      bindHost: '127.0.0.1',
-      port: 53827,
-      addresses: [],
-      urls: [],
-    }),
-    listPairingTokens: () => [],
-    createPairingToken: () => {
-      throw new Error('not implemented');
-    },
-    revokePairingToken: () => false,
-    listKnownWorkspaces: () => [],
-    addKnownWorkspace: () => {
-      throw new Error('not implemented');
-    },
-    removeKnownWorkspace: () => false,
-    refreshQuotas: async () => ({}),
     readSession: opts.readSession,
     sendSession: async () => {
       throw new Error('not implemented');
