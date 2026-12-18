@@ -307,3 +307,16 @@ export class ModelPricingService {
     }
   }
 }
+
+import { Context as _PricingCtx, Layer as _PricingLayer } from 'effect';
+
+export class ModelPricingServiceTag extends _PricingCtx.Service<
+  ModelPricingServiceTag,
+  ModelPricingService
+>()('duneagent/ModelPricingService') {}
+
+export function makeModelPricingLayer(
+  options: ModelPricingServiceOptions = {}
+): _PricingLayer.Layer<ModelPricingServiceTag> {
+  return _PricingLayer.succeed(ModelPricingServiceTag, new ModelPricingService(options));
+}

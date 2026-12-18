@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { Context, Effect, Layer } from 'effect';
 import type { AgentId, ModelOptionItem, SessionConfigState } from '@vscode-chat/shared';
 import { getDaemonHomeDir } from './config.js';
 
@@ -201,4 +202,33 @@ export function buildSessionConfigFromCache(
     effortConfigId: cached.effortConfigId,
     availableEfforts: cached.availableEfforts,
   };
+}
+
+export interface ModelConfigCacheServiceApi {
+  readonly load: (agentId: AgentId) => Effect.Effect<CachedAgentModelConfig | null>;
+  readonly save: (
+    agentId: AgentId,
+    config: SessionConfigState
+  ) => Effect.Effect<void>;
+  readonly buildFromCache: (agentId: AgentId) => Effect.Effect<SessionConfigState | null>;
+}
+
+export class ModelConfigCacheService extends Context.Service<
+  ModelConfigCacheService,
+  ModelConfigCacheServiceApi
+>()('duneagent/ModelConfigCacheService') {}
+
+export function makeModelConfigCacheLayer(
+  options: { readonly homeDir?: string } = {}
+): Layer.Layer<ModelConfigCacheService> {
+  return Layer.succeed(ModelConfigCacheService, {
+    load: (agentId) => Effect.sync(() => loadCachedAgentModelConfig(agentId, options.homeDir)),
+    save: (agentId, config) =>
+      Effect.sync(() => saveCachedAgentModelConfig(agentId, config, options.homeDir)),
+    buildFromCache: (agentId) =>
+      Effect.sync(() => {
+        const cached = loadCachedAgentModelConfig(agentId, options.homeDir);
+        return cached ? buildSessionConfigFromCache(cached) : null;
+      }),
+  });
 }

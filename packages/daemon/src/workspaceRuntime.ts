@@ -759,32 +759,42 @@ export class WorkspaceRuntime {
   }
 }
 
+export interface WorkspaceRuntimeManagerOptions {
+  homeDir?: string;
+  sqliteStore?: DuneSqliteStore;
+  getConfig: () => DaemonConfig;
+  modelPricing?: Pick<ModelPricingService, 'estimateCost'>;
+  log?: (msg: string) => void;
+  onEvent?: WorkspaceEventListener;
+}
+
 export class WorkspaceRuntimeManager {
   private readonly workspaces = new Map<string, WorkspaceRuntime>();
   private readonly homeDir?: string;
   private readonly sqliteStore: DuneSqliteStore;
+  private readonly ownsSqliteStore: boolean;
   private readonly getConfig: () => DaemonConfig;
   private readonly modelPricing?: Pick<ModelPricingService, 'estimateCost'>;
   private readonly log: (msg: string) => void;
   private readonly onEvent?: WorkspaceEventListener;
   private globalKeepalivePaused = false;
 
-  constructor(options: {
-    homeDir?: string;
-    getConfig: () => DaemonConfig;
-    modelPricing?: Pick<ModelPricingService, 'estimateCost'>;
-    log?: (msg: string) => void;
-    onEvent?: WorkspaceEventListener;
-  }) {
+  constructor(options: WorkspaceRuntimeManagerOptions) {
     this.homeDir = options.homeDir;
     this.getConfig = options.getConfig;
     this.modelPricing = options.modelPricing;
     this.log = options.log ?? (() => {});
     this.onEvent = options.onEvent;
-    this.sqliteStore = new DuneSqliteStore({
-      homeDir: this.homeDir,
-      log: this.log,
-    });
+    if (options.sqliteStore) {
+      this.sqliteStore = options.sqliteStore;
+      this.ownsSqliteStore = false;
+    } else {
+      this.sqliteStore = new DuneSqliteStore({
+        homeDir: this.homeDir,
+        log: this.log,
+      });
+      this.ownsSqliteStore = true;
+    }
   }
 
   public getOrCreate(cwd: string): WorkspaceRuntime {
@@ -899,6 +909,8 @@ export class WorkspaceRuntimeManager {
       ws.dispose();
     }
     this.workspaces.clear();
-    this.sqliteStore.close();
+    if (this.ownsSqliteStore) {
+      this.sqliteStore.close();
+    }
   }
 }

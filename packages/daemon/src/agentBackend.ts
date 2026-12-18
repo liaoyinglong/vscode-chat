@@ -80,3 +80,67 @@ export interface AgentBackend {
   deleteSession?(sessionId: string): Promise<void>;
   dispose(): void;
 }
+
+import {
+  Context as _BackendCtx,
+  Effect as _BackendEffect,
+  Layer as _BackendLayer,
+  PubSub as _BackendPubSub,
+  type Scope as _BackendScope,
+  Stream as _BackendStream,
+} from 'effect';
+
+export interface ScopedAgentBackend {
+  readonly backend: AgentBackend;
+  readonly events: _BackendStream.Stream<AgentEvent>;
+}
+
+/**
+ * Wraps an `AgentBackend` in an Effect `Scope` and bridges its listener
+ * callback to a `PubSub` / `Stream`, guaranteeing deterministic disposal.
+ */
+export function acquireScopedAgentBackend(
+  create: () => AgentBackend
+): _BackendEffect.Effect<ScopedAgentBackend, never, _BackendScope.Scope> {
+  return _BackendEffect.gen(function* () {
+    const pubsub = yield* _BackendPubSub.unbounded<AgentEvent>();
+    const backend = yield* _BackendEffect.acquireRelease(
+      _BackendEffect.sync(create),
+      (b) => _BackendEffect.sync(() => b.dispose())
+    );
+    const unsubscribe = backend.onEvent((event) => {
+      _BackendPubSub.publishUnsafe(pubsub, event);
+    });
+    yield* _BackendEffect.addFinalizer(() =>
+      _BackendEffect.sync(() => {
+        unsubscribe();
+      })
+    );
+    return {
+      backend,
+      events: _BackendStream.fromPubSub(pubsub),
+    };
+  });
+}
+
+export interface AgentBackendFactoryApi {
+  readonly create: (
+    agentId: AgentId,
+    options: {
+      readonly cwd: string;
+      readonly command: string;
+      readonly args?: string[];
+    }
+  ) => _BackendEffect.Effect<ScopedAgentBackend, never, _BackendScope.Scope>;
+}
+
+export class AgentBackendFactoryService extends _BackendCtx.Service<
+  AgentBackendFactoryService,
+  AgentBackendFactoryApi
+>()('duneagent/AgentBackendFactoryService') {}
+
+export function makeAgentBackendFactoryLayer(
+  factory: AgentBackendFactoryApi['create']
+): _BackendLayer.Layer<AgentBackendFactoryService> {
+  return _BackendLayer.succeed(AgentBackendFactoryService, { create: factory });
+}

@@ -195,3 +195,30 @@ export function mergeSlashItems(
 
   return merged;
 }
+
+import { Context as _SkillCtx, Effect as _SkillEffect, Layer as _SkillLayer } from 'effect';
+
+export interface SkillScannerServiceApi {
+  readonly scanLocalSkills: (
+    agentId: AgentId,
+    workspaceCwd: string
+  ) => _SkillEffect.Effect<SlashCommandItem[]>;
+  readonly mergeSlashItems: (
+    backendItems: SlashCommandItem[],
+    localSkills: SlashCommandItem[]
+  ) => SlashCommandItem[];
+}
+
+export class SkillScannerService extends _SkillCtx.Service<
+  SkillScannerService,
+  SkillScannerServiceApi
+>()('duneagent/SkillScannerService') {}
+
+export const SkillScannerLive: _SkillLayer.Layer<SkillScannerService> = _SkillLayer.succeed(
+  SkillScannerService,
+  {
+    scanLocalSkills: (agentId, workspaceCwd) =>
+      _SkillEffect.promise(() => scanLocalSkills(agentId, workspaceCwd)),
+    mergeSlashItems,
+  }
+);

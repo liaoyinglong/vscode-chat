@@ -1,3 +1,4 @@
+import { Context, Effect, Layer } from 'effect';
 import type {
   AcpToolCallPayload,
   AgentMessageFrom,
@@ -409,4 +410,12 @@ export class SessionStore {
       session.updatedAt = Date.now();
     }
   }
+}
+
+export class SessionStoreService extends Context.Service<SessionStoreService, SessionStore>()(
+  'duneagent/SessionStoreService'
+) {}
+
+export function makeSessionStoreLayer(store?: SessionStore): Layer.Layer<SessionStoreService> {
+  return Layer.succeed(SessionStoreService, store ?? new SessionStore());
 }

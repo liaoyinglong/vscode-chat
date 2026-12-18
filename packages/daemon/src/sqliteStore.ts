@@ -2,6 +2,7 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { Context, Effect, Layer, Schedule } from 'effect';
 import type { AgentId, CacheDropInfo, PersistedTurnImage } from '@vscode-chat/shared/protocol';
 import { getDaemonHomeDir } from './config.js';
 
@@ -144,6 +145,7 @@ export function resolveUsageRange(range: DashboardUsageRange, now = new Date()):
 
 export interface DuneSqliteStoreOptions {
   homeDir?: string;
+  dbPath?: string;
   maxAgeMs?: number;
   maxTotalBytes?: number;
   gcIntervalMs?: number;
@@ -177,13 +179,15 @@ export class DuneSqliteStore {
 
   constructor(options: DuneSqliteStoreOptions = {}) {
     const baseDir = getDaemonHomeDir(options.homeDir);
-    this.dbPath = path.join(baseDir, 'dune.db');
+    this.dbPath = options.dbPath ?? path.join(baseDir, 'dune.db');
     this.attachmentsDir = path.join(baseDir, 'attachments');
     this.maxAgeMs = options.maxAgeMs ?? DEFAULT_ATTACHMENT_MAX_AGE_MS;
     this.maxTotalBytes = options.maxTotalBytes ?? DEFAULT_ATTACHMENT_MAX_TOTAL_BYTES;
     this.log = options.log ?? (() => {});
 
-    fs.mkdirSync(this.attachmentsDir, { recursive: true });
+    if (this.dbPath !== ':memory:') {
+      fs.mkdirSync(this.attachmentsDir, { recursive: true });
+    }
     this.db = new DatabaseSync(this.dbPath);
     this.initSchema();
 
@@ -1169,4 +1173,44 @@ export class DuneSqliteStore {
     }
     this.db.close();
   }
+}
+
+export class SqliteStoreService extends Context.Service<SqliteStoreService, DuneSqliteStore>()(
+  'duneagent/SqliteStoreService'
+) {}
+
+/**
+ * Provides a scoped `DuneSqliteStore` whose periodic GC runs on an Effect
+ * `Schedule` fiber rather than a raw `setInterval`, ensuring deterministic
+ * cleanup when the owning `Scope` closes.
+ */
+export function makeSqliteStoreLayer(
+  options: DuneSqliteStoreOptions = {}
+): Layer.Layer<SqliteStoreService> {
+  const intervalMs = options.gcIntervalMs ?? DEFAULT_GC_INTERVAL_MS;
+  return Layer.effect(
+    SqliteStoreService,
+    Effect.gen(function* () {
+      const store = yield* Effect.acquireRelease(
+        Effect.sync(() => new DuneSqliteStore({ ...options, gcIntervalMs: 0 })),
+        (s) => Effect.sync(() => s.close())
+      );
+      if (intervalMs > 0) {
+        yield* Effect.repeat(
+          Effect.try({
+            try: () => store.runGarbageCollection(),
+            catch: (err) => err,
+          }).pipe(
+            Effect.catch((err) =>
+              Effect.logWarning(
+                `sqlite gc failed: ${err instanceof Error ? err.message : String(err)}`
+              )
+            )
+          ),
+          Schedule.spaced(`${intervalMs} millis`)
+        ).pipe(Effect.forkScoped);
+      }
+      return store;
+    })
+  );
 }
