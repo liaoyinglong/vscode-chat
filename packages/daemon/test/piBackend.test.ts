@@ -247,12 +247,16 @@ describe('PiBackend protocol parsing', () => {
   it('extracts user prompt title even when preceded by a large system message', async () => {
     const tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), 'pi-home-'));
     const prevHome = process.env.HOME;
+    const prevUserProfile = process.env.USERPROFILE;
     process.env.HOME = tmpHome;
+    process.env.USERPROFILE = tmpHome;
     try {
-      const sessionDir = path.join(tmpHome, '.pi', 'agent', 'sessions', '--repo--');
+      const repoCwd = path.resolve('/repo');
+      const encodedDir = `--${repoCwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`;
+      const sessionDir = path.join(tmpHome, '.pi', 'agent', 'sessions', encodedDir);
       await fs.mkdir(sessionDir, { recursive: true });
       const lines = [
-        JSON.stringify({ type: 'session', id: 'sess-big-sys', cwd: '/repo' }),
+        JSON.stringify({ type: 'session', id: 'sess-big-sys', cwd: repoCwd }),
         JSON.stringify({
           type: 'message',
           message: { role: 'system', content: 'x'.repeat(70_000) },
@@ -267,8 +271,8 @@ describe('PiBackend protocol parsing', () => {
       ];
       await fs.writeFile(path.join(sessionDir, 'sess-big-sys.jsonl'), lines.join('\n') + '\n');
 
-      const backend = new PiBackend({ cwd: '/repo', command: 'pi' });
-      const summaries = await backend.listSessions('/repo');
+      const backend = new PiBackend({ cwd: repoCwd, command: 'pi' });
+      const summaries = await backend.listSessions(repoCwd);
       expect(summaries).toHaveLength(1);
       expect(summaries[0]).toMatchObject({
         sessionId: 'sess-big-sys',
@@ -280,6 +284,11 @@ describe('PiBackend protocol parsing', () => {
         delete process.env.HOME;
       } else {
         process.env.HOME = prevHome;
+      }
+      if (prevUserProfile === undefined) {
+        delete process.env.USERPROFILE;
+      } else {
+        process.env.USERPROFILE = prevUserProfile;
       }
       await fs.rm(tmpHome, { recursive: true, force: true });
     }
