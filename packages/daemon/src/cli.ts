@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { getDaemonHomeDir } from './config.js';
 import type { ReadSessionResult } from './httpApp.js';
+import type { SendSessionResult } from './sessionMessaging.js';
 import {
   appendDaemonLog,
   ensureDaemonRunning,
@@ -18,6 +19,12 @@ import { DAEMON_VERSION, DEFAULT_DAEMON_PORT, DaemonServer } from './server.js';
 export interface ParsedArgs {
   command: string;
   sessionId?: string;
+  message?: string;
+  fromSessionId?: string;
+  fromTitle?: string;
+  hop?: number;
+  maxHops?: number;
+  wait: boolean;
   full: boolean;
   raw: boolean;
   foreground: boolean;
@@ -38,9 +45,15 @@ export function parseArgs(argv: string[]): ParsedArgs {
   } else if (command === 'session') {
     cursor += 1;
     const sub = args[cursor] ?? 'help';
-    command = sub === 'read' ? 'session:read' : `session:${sub}`;
+    command = sub === 'read' || sub === 'send' ? `session:${sub}` : `session:${sub}`;
   }
   let sessionId: string | undefined;
+  let message: string | undefined;
+  let fromSessionId: string | undefined;
+  let fromTitle: string | undefined;
+  let hop: number | undefined;
+  let maxHops: number | undefined;
+  let wait = false;
   let full = false;
   let raw = false;
   let foreground = false;
@@ -62,18 +75,58 @@ export function parseArgs(argv: string[]): ParsedArgs {
       full = true;
     } else if (token === '--raw') {
       raw = true;
+    } else if (token === '--wait') {
+      wait = true;
+    } else if (token === '--from' && args[i + 1]) {
+      fromSessionId = args[++i];
+    } else if (token === '--from-title' && args[i + 1]) {
+      fromTitle = args[++i];
+    } else if (token === '--hop' && args[i + 1]) {
+      const parsedHop = Number.parseInt(args[++i], 10);
+      if (Number.isFinite(parsedHop)) {
+        hop = parsedHop;
+      }
+    } else if (token === '--max-hops' && args[i + 1]) {
+      const parsedMaxHops = Number.parseInt(args[++i], 10);
+      if (Number.isFinite(parsedMaxHops)) {
+        maxHops = parsedMaxHops;
+      }
     } else if (token === '--host' && args[i + 1]) {
       host = args[++i];
     } else if (token === '--port' && args[i + 1]) {
       port = Number.parseInt(args[++i], 10) || 0;
     } else if (token === '--home' && args[i + 1]) {
       homeDir = args[++i];
-    } else if (command === 'session:read' && !token.startsWith('-') && !sessionId) {
-      sessionId = token;
+    } else if (
+      (command === 'session:read' || command === 'session:send') &&
+      !token.startsWith('-')
+    ) {
+      if (!sessionId) {
+        sessionId = token;
+      } else if (command === 'session:send' && !message) {
+        message = token;
+      }
     }
   }
 
-  return { command, sessionId, full, raw, foreground, ifRunning, json, host, port, homeDir };
+  return {
+    command,
+    sessionId,
+    message,
+    fromSessionId,
+    fromTitle,
+    hop,
+    maxHops,
+    wait,
+    full,
+    raw,
+    foreground,
+    ifRunning,
+    json,
+    host,
+    port,
+    homeDir,
+  };
 }
 
 function printUsage(): void {
@@ -87,6 +140,7 @@ function printUsage(): void {
       '  daemon restart           Restart the daemon (use --if-running to skip if stopped)',
       '  daemon status            Show daemon status',
       '  session read <id>        Read cleaned session history (auto-starts daemon if stopped)',
+      '  session send <id> <msg>  Send a message to another session (auto-starts daemon if stopped)',
       '  version                  Show duneagent version',
       '',
       'Options:',
@@ -94,6 +148,11 @@ function printUsage(): void {
       '  --if-running       With restart, do nothing if daemon is not running',
       '  --full             With session read, return full cleaned history without truncation',
       '  --raw              With session read, return raw turns JSON',
+      '  --from <id>        With session send, sender session ID for reply instructions',
+      '  --from-title <t>   With session send, optional sender session title',
+      '  --hop <n>          With session send, current hop count (default: 1)',
+      '  --max-hops <n>     With session send, maximum allowed hops (default: 6)',
+      '  --wait             With session send, wait for target turn completion and print reply',
       '  --host <host>      Bind host (default: 0.0.0.0)',
       '  --port <port>      Bind port (default: 53827, falls back if in use)',
       '  --home <dir>       Override config/state directory (~/.config/duneagent)',
@@ -318,6 +377,58 @@ async function main(): Promise<void> {
         console.log(JSON.stringify(payload, null, 2));
       } else {
         console.log(payload.formattedText ?? '');
+      }
+      return;
+    }
+
+    case 'session:send': {
+      if (!parsed.sessionId || !parsed.message) {
+        console.error(
+          'Usage: duneagent session send <session-id> <message> [--from <id>] [--wait] [--max-hops <n>] [--json]'
+        );
+        process.exitCode = 1;
+        return;
+      }
+      const state = await ensureDaemonRunning({
+        homeDir,
+        host: parsed.host,
+        port: parsed.port,
+      });
+      const url = new URL(
+        `http://${toClientHost(state.host)}:${state.port}/api/sessions/${encodeURIComponent(parsed.sessionId)}/send`
+      );
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}),
+        },
+        body: JSON.stringify({
+          message: parsed.message,
+          ...(parsed.fromSessionId ? { fromSessionId: parsed.fromSessionId } : {}),
+          ...(parsed.fromTitle ? { fromTitle: parsed.fromTitle } : {}),
+          ...(parsed.hop !== undefined ? { hop: parsed.hop } : {}),
+          ...(parsed.maxHops !== undefined ? { maxHops: parsed.maxHops } : {}),
+          ...(parsed.wait ? { wait: true } : {}),
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        console.error(
+          `Failed to send message (${res.status}): ${body?.error ?? res.statusText}`
+        );
+        process.exitCode = 1;
+        return;
+      }
+      const payload = (await res.json()) as SendSessionResult;
+      if (parsed.json) {
+        console.log(JSON.stringify(payload, null, 2));
+      } else if (parsed.wait) {
+        console.log(payload.reply ?? '');
+      } else {
+        console.log(
+          `Sent message to session ${payload.sessionId} (${payload.agentId}, hop ${payload.hop}/${payload.maxHops}).`
+        );
       }
       return;
     }

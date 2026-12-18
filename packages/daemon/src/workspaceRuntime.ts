@@ -1,6 +1,7 @@
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 import type {
   AgentId,
+  AgentMessageFrom,
   CacheDropInfo,
   ContextUsageState,
   HistorySessionRef,
@@ -392,7 +393,8 @@ export class WorkspaceRuntime {
     displayPrompt: string,
     isKeepalive = false,
     skillRefs?: PersistedTurnSkillRef[],
-    historyRefs?: HistorySessionRef[]
+    historyRefs?: HistorySessionRef[],
+    agentMessageFrom?: AgentMessageFrom
   ): Promise<void> {
     const rt = this.runtimes[agentId];
     if (!rt.backend.hasLiveSession(sessionId)) {
@@ -412,7 +414,8 @@ export class WorkspaceRuntime {
       displayPrompt,
       savedImages,
       skillRefs,
-      historyRefs
+      historyRefs,
+      agentMessageFrom
     );
     if (promptImages.length > 0) {
       try {

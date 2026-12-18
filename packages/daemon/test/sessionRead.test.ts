@@ -66,6 +66,9 @@ function createSessionReadTestApp(opts: {
     removeKnownWorkspace: () => false,
     refreshQuotas: async () => ({}),
     readSession: opts.readSession,
+    sendSession: async () => {
+      throw new Error('not implemented');
+    },
     requestShutdown: () => {},
   });
 

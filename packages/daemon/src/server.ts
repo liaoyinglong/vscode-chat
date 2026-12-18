@@ -16,7 +16,7 @@ import type {
   PairingTokenRecord,
   PairingTokenSummary,
 } from '@vscode-chat/shared/daemonProtocol';
-import type { AgentId, PersistedTurn } from '@vscode-chat/shared/protocol';
+import type { AgentId, AgentMessageFrom, PersistedSession } from '@vscode-chat/shared/protocol';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   type DaemonConfig,
@@ -29,6 +29,13 @@ import {
 } from './config.js';
 import { formatHistoryRefsContext } from './historyContext.js';
 import { createDaemonHttpApp, type ReadSessionResult } from './httpApp.js';
+import {
+  DEFAULT_AGENT_MESSAGE_MAX_HOPS,
+  formatAgentMessageEnvelope,
+  SendSessionError,
+  type SendSessionOptions,
+  type SendSessionResult,
+} from './sessionMessaging.js';
 import { formatKeepalivePrompt, type OpenSessionDescriptor } from './keepalive.js';
 import { ModelPricingService } from './modelPricingService.js';
 import { type DashboardUsageRange, resolveUsageRange } from './sqliteStore.js';
@@ -210,6 +217,7 @@ export class DaemonServer {
       removeKnownWorkspace: (cwd) => this.removeKnownWorkspace(cwd),
       refreshQuotas: () => this.quotaCache.getAll({ force: true }),
       readSession: (sessionId, options) => this.readSessionById(sessionId, options),
+      sendSession: (sessionId, options) => this.sendSessionById(sessionId, options),
       requestShutdown: () => {
         setImmediate(() => {
           this.onShutdownRequested?.();
@@ -539,47 +547,22 @@ export class DaemonServer {
     return true;
   }
 
-  public async readSessionById(
-    sessionId: string,
-    options?: { full?: boolean; raw?: boolean }
-  ): Promise<ReadSessionResult | null> {
+  private async resolveSessionLocation(
+    sessionId: string
+  ): Promise<{ ws: WorkspaceRuntime; agentId: AgentId; session: PersistedSession } | null> {
     const trimmed = sessionId.trim();
     if (!trimmed) {
       return null;
     }
 
-    const formatFound = (
-      ws: WorkspaceRuntime,
-      agentId: AgentId,
-      session: { id: string; title: string; createdAt: number; updatedAt: number; turns: PersistedTurn[] }
-    ): ReadSessionResult => {
-      const base: ReadSessionResult = {
-        sessionId: session.id,
-        agentId,
-        workspaceKey: ws.workspaceKey,
-        cwd: ws.cwd,
-        title: session.title || 'New Thread',
-        createdAt: session.createdAt,
-        updatedAt: session.updatedAt,
-      };
-      if (options?.raw) {
-        return { ...base, turns: session.turns };
-      }
-      return {
-        ...base,
-        formattedText: formatHistoryRefsContext(
-          [{ title: base.title, agentId, turns: session.turns }],
-          options?.full ? Number.MAX_SAFE_INTEGER : undefined
-        ),
-      };
-    };
-
-    const tryFindLoaded = async (ws: WorkspaceRuntime): Promise<ReadSessionResult | null> => {
+    const tryFindLoaded = async (
+      ws: WorkspaceRuntime
+    ): Promise<{ ws: WorkspaceRuntime; agentId: AgentId; session: PersistedSession } | null> => {
       for (const agentId of ['agy', 'pi'] as const) {
         if (ws.getRuntime(agentId).store.getSessions().some((s) => s.id === trimmed)) {
           const loaded = await ws.ensureSessionLoaded(agentId, trimmed);
           if (loaded) {
-            return formatFound(ws, agentId, loaded);
+            return { ws, agentId, session: loaded };
           }
         }
       }
@@ -607,7 +590,7 @@ export class DaemonServer {
           const ws = this.workspaceManager.getOrCreate(cwd);
           const loaded = await ws.ensureSessionLoaded(agentId, trimmed);
           if (loaded) {
-            return formatFound(ws, agentId, loaded);
+            return { ws, agentId, session: loaded };
           }
         }
       }
@@ -631,6 +614,192 @@ export class DaemonServer {
     }
 
     return null;
+  }
+
+  private findLoadedSessionTitle(sessionId: string): string | undefined {
+    for (const ws of this.workspaceManager.list()) {
+      for (const agentId of ['agy', 'pi'] as const) {
+        const match = ws.getRuntime(agentId).store.getSessions().find((s) => s.id === sessionId);
+        if (match?.title && match.title !== 'New Thread') {
+          return match.title;
+        }
+      }
+    }
+    return undefined;
+  }
+
+  public async readSessionById(
+    sessionId: string,
+    options?: { full?: boolean; raw?: boolean }
+  ): Promise<ReadSessionResult | null> {
+    const found = await this.resolveSessionLocation(sessionId);
+    if (!found) {
+      return null;
+    }
+    const { ws, agentId, session } = found;
+    const base: ReadSessionResult = {
+      sessionId: session.id,
+      agentId,
+      workspaceKey: ws.workspaceKey,
+      cwd: ws.cwd,
+      title: session.title || 'New Thread',
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt,
+    };
+    if (options?.raw) {
+      return { ...base, turns: session.turns };
+    }
+    return {
+      ...base,
+      formattedText: formatHistoryRefsContext(
+        [{ title: base.title, agentId, turns: session.turns }],
+        options?.full ? Number.MAX_SAFE_INTEGER : undefined
+      ),
+    };
+  }
+
+  private async waitForTurnCompletion(
+    ws: WorkspaceRuntime,
+    agentId: AgentId,
+    sessionId: string,
+    timeoutMs = 120_000
+  ): Promise<string> {
+    const store = ws.getRuntime(agentId).store;
+    const deadline = Date.now() + timeoutMs;
+    while (store.isSessionStreaming(sessionId) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    const loaded = store.getSessions().find((s) => s.id === sessionId);
+    const lastTurn = loaded?.turns[loaded.turns.length - 1];
+    if (lastTurn?.role === 'assistant') {
+      if (lastTurn.error) {
+        throw new Error(lastTurn.error);
+      }
+      return lastTurn.text;
+    }
+    return '';
+  }
+
+  public async sendSessionById(
+    targetSessionId: string,
+    options: SendSessionOptions
+  ): Promise<SendSessionResult> {
+    const targetId = targetSessionId.trim();
+    if (!targetId) {
+      throw new SendSessionError('Session ID is required', 400);
+    }
+    const message = options.message.trim();
+    if (!message) {
+      throw new SendSessionError('Message is required', 400);
+    }
+    const fromSessionId = options.fromSessionId?.trim() || undefined;
+    if (fromSessionId && fromSessionId === targetId) {
+      throw new SendSessionError('Cannot send a message to the same session', 400);
+    }
+    const hop = options.hop !== undefined && Number.isFinite(options.hop) ? Math.max(1, Math.floor(options.hop)) : 1;
+    const maxHops =
+      options.maxHops !== undefined && Number.isFinite(options.maxHops)
+        ? Math.max(0, Math.floor(options.maxHops))
+        : DEFAULT_AGENT_MESSAGE_MAX_HOPS;
+    if (hop > maxHops) {
+      throw new SendSessionError(`Max agent message hops (${maxHops}) exceeded`, 429);
+    }
+
+    const found = await this.resolveSessionLocation(targetId);
+    if (!found) {
+      throw new SendSessionError('Session not found', 404);
+    }
+    const { ws, agentId, session } = found;
+
+    const replyState = ws.getSessionReplyState(agentId, targetId);
+    if (replyState.state === 'responding' || replyState.state === 'running_tool') {
+      throw new SendSessionError('Target session currently has a turn in progress', 409);
+    }
+
+    const fromTitle =
+      options.fromTitle?.trim() || (fromSessionId ? this.findLoadedSessionTitle(fromSessionId) : undefined);
+
+    const envelope = formatAgentMessageEnvelope({
+      targetSessionId: targetId,
+      message,
+      fromSessionId,
+      fromTitle,
+      hop,
+      maxHops,
+    });
+
+    const agentMessageFrom: AgentMessageFrom = {
+      sessionId: fromSessionId ?? 'external',
+      ...(fromTitle ? { title: fromTitle } : {}),
+      hop,
+    };
+
+    const timestamp = Date.now();
+    this.broadcastToWorkspace(ws.workspaceKey, agentId, {
+      type: 'daemon/userTurnAppended',
+      payload: {
+        sessionId: targetId,
+        prompt: message,
+        timestamp,
+        agentMessageFrom,
+      },
+    });
+
+    const sendPromise = ws
+      .sendPrompt(agentId, targetId, envelope, message, false, undefined, undefined, agentMessageFrom)
+      .then(() => {
+        this.broadcastToWorkspace(ws.workspaceKey, agentId, {
+          type: 'daemon/sessionsUpdated',
+          payload: { sessions: ws.getRuntime(agentId).store.getSessions() },
+        });
+        const status = ws.getKeepaliveStatus(agentId, targetId);
+        if (status) {
+          this.broadcastToWorkspace(ws.workspaceKey, agentId, {
+            type: 'daemon/keepaliveStatus',
+            payload: { sessionId: targetId, status },
+          });
+        }
+      });
+
+    const title = session.title || 'New Thread';
+
+    if (options.wait) {
+      await sendPromise;
+      const reply = await this.waitForTurnCompletion(ws, agentId, targetId);
+      return {
+        ok: true,
+        status: 'completed',
+        sessionId: targetId,
+        agentId,
+        workspaceKey: ws.workspaceKey,
+        cwd: ws.cwd,
+        title,
+        hop,
+        maxHops,
+        reply,
+      };
+    }
+
+    void sendPromise.catch((err) => {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      this.log(`[session-send] ${ws.workspaceKey} ${agentId}:${targetId} failed: ${errMsg}`);
+      this.broadcastToWorkspace(ws.workspaceKey, agentId, {
+        type: 'acp/error',
+        payload: { agentId, sessionId: targetId, message: errMsg },
+      });
+    });
+
+    return {
+      ok: true,
+      status: 'sent',
+      sessionId: targetId,
+      agentId,
+      workspaceKey: ws.workspaceKey,
+      cwd: ws.cwd,
+      title,
+      hop,
+      maxHops,
+    };
   }
 
   private isLoopbackAddress(remoteAddress?: string): boolean {

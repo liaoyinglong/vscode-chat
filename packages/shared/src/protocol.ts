@@ -100,6 +100,12 @@ export function splitReferencedSkillsSuffix(text: string): {
   };
 }
 
+export interface AgentMessageFrom {
+  sessionId: string;
+  title?: string;
+  hop?: number;
+}
+
 export interface PersistedTurn {
   id: string;
   role: 'user' | 'assistant';
@@ -109,6 +115,7 @@ export interface PersistedTurn {
   images?: PersistedTurnImage[];
   skillRefs?: PersistedTurnSkillRef[];
   historyRefs?: HistorySessionRef[];
+  agentMessageFrom?: AgentMessageFrom;
   isStreaming?: boolean;
   stopReason?: string;
   error?: string;

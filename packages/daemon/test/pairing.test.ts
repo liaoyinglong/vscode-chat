@@ -111,6 +111,9 @@ function createTestApp(opts: { remoteAddress: string; homeDir: string; workspace
     },
     refreshQuotas: async () => ({}),
     readSession: async () => null,
+    sendSession: async () => {
+      throw new Error('not implemented');
+    },
     requestShutdown: () => {},
   });
 

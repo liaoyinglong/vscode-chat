@@ -14,6 +14,11 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { DaemonConfig } from './config.js';
 import type { DashboardUsageRange } from './sqliteStore.js';
+import {
+  SendSessionError,
+  type SendSessionOptions,
+  type SendSessionResult,
+} from './sessionMessaging.js';
 
 const DASHBOARD_MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -108,6 +113,7 @@ export interface DaemonHttpDeps {
     sessionId: string,
     options: { full: boolean; raw: boolean }
   ) => Promise<ReadSessionResult | null>;
+  sendSession: (sessionId: string, options: SendSessionOptions) => Promise<SendSessionResult>;
   requestShutdown: () => void;
 }
 
@@ -132,6 +138,14 @@ const pauseBodySchema = z.object({
 const sessionReadQuerySchema = z.object({
   full: z.enum(['1', 'true']).optional(),
   raw: z.enum(['1', 'true']).optional(),
+});
+const sendSessionBodySchema = z.object({
+  message: z.string().min(1),
+  fromSessionId: z.string().min(1).optional(),
+  fromTitle: z.string().optional(),
+  hop: z.number().int().min(1).optional(),
+  maxHops: z.number().int().min(0).optional(),
+  wait: z.boolean().optional(),
 });
 const bulkBodySchema = z.object({
   enabled: z.boolean(),
@@ -432,6 +446,45 @@ export function createDaemonHttpApp(deps: DaemonHttpDeps) {
           return c.json({ error: 'Session not found' }, 404);
         }
         return c.json(result, 200);
+      }
+    )
+    .post(
+      '/api/sessions/:id/send',
+      async (c, next) => {
+        if (
+          !isAuthorizedDashboard(
+            c.env.incoming,
+            c.req.header('authorization'),
+            c.req.header('cookie')
+          )
+        ) {
+          return c.json({ error: 'Unauthorized' }, 401);
+        }
+        await next();
+      },
+      zValidator('json', sendSessionBodySchema),
+      async (c) => {
+        const id = c.req.param('id').trim();
+        if (!id) {
+          return c.json({ error: 'Session ID is required' }, 400);
+        }
+        const body = c.req.valid('json');
+        try {
+          const result = await deps.sendSession(id, {
+            message: body.message,
+            fromSessionId: body.fromSessionId,
+            fromTitle: body.fromTitle,
+            hop: body.hop,
+            maxHops: body.maxHops,
+            wait: body.wait,
+          });
+          return c.json(result, 200);
+        } catch (err) {
+          if (err instanceof SendSessionError) {
+            return c.json({ error: err.message }, err.statusCode);
+          }
+          return c.json({ error: err instanceof Error ? err.message : String(err) }, 500);
+        }
       }
     )
     .post(

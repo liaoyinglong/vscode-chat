@@ -4,6 +4,7 @@ import type {
   AcpToolCallPayload,
   AcpTurnFinishedPayload,
   AgentId,
+  AgentMessageFrom,
   ContextUsageState,
   HistorySessionRef,
   HistorySessionSummary,
@@ -84,6 +85,7 @@ export type DaemonBroadcastEvent =
         isKeepalive?: boolean;
         skillRefs?: PersistedTurnSkillRef[];
         historyRefs?: HistorySessionRef[];
+        agentMessageFrom?: AgentMessageFrom;
       };
     }
   | { type: 'daemon/keepaliveStatus'; payload: { sessionId: string; status: KeepaliveSessionStatus } }
