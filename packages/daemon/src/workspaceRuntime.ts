@@ -27,6 +27,11 @@ import {
   prependHistoryContextToPrompt,
   type ReferencedHistorySessionInput,
 } from './historyContext.js';
+import {
+  buildSessionConfigFromCache,
+  loadCachedAgentModelConfig,
+  saveCachedAgentModelConfig,
+} from './modelConfigCache.js';
 import type { ModelPricingService } from './modelPricingService.js';
 import { PiBackend } from './piBackend.js';
 import { type SessionReplyState, SessionStore } from './sessionStore.js';
@@ -227,6 +232,7 @@ export class WorkspaceRuntime {
             effort: event.payload.config.effortId || undefined,
           });
         }
+        saveCachedAgentModelConfig(agentId, event.payload.config, this.homeDir);
         break;
       default:
         break;
@@ -481,6 +487,23 @@ export class WorkspaceRuntime {
 
   public getSessionConfig(agentId: AgentId, sessionId: string | null): SessionConfigState | null {
     return this.runtimes[agentId].backend.getSessionConfig(sessionId);
+  }
+
+  public getInitialSessionConfig(agentId: AgentId): SessionConfigState | null {
+    const live = this.runtimes[agentId].backend.sessionConfig;
+    if (live) {
+      return live;
+    }
+    const cached = loadCachedAgentModelConfig(agentId, this.homeDir);
+    if (!cached) {
+      return null;
+    }
+    const cfg = this.getConfig();
+    const lastUsed = this.persistedState.lastUsedConfig[agentId];
+    return buildSessionConfigFromCache(cached, {
+      modelId: lastUsed?.model || cfg.defaultModel,
+      effortId: lastUsed?.effort || cfg.defaultEffort,
+    });
   }
 
   public getSessionUsage(agentId: AgentId, sessionId: string | null): ContextUsageState | null {

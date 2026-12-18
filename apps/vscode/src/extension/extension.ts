@@ -596,6 +596,12 @@ export function activate(context: vscode.ExtensionContext): void {
         type: 'acp/connectionState',
         payload: { agentId, state: mirror.connectionState, error: mirror.connectionError },
       });
+      if (res.sessionConfig) {
+        broadcastToAgent(agentId, {
+          type: 'acp/sessionConfig',
+          payload: { agentId, config: res.sessionConfig },
+        });
+      }
       if (shouldUpdateSessions) {
         broadcastToAgent(agentId, {
           type: 'host/sessionsUpdated',
@@ -891,7 +897,11 @@ export function activate(context: vscode.ExtensionContext): void {
             type: 'host/sessionsUpdated',
             payload: { sessions: mirrors[nextAgent].sessions },
           });
-          void initializeAgentFromDaemon(nextAgent);
+          if (!mirrors[nextAgent].sessionConfig) {
+            await initializeAgentFromDaemon(nextAgent);
+          } else {
+            void initializeAgentFromDaemon(nextAgent);
+          }
           void syncSessionsFromDaemon(nextAgent);
           if (message.payload.ensureConfig && !mirrors[nextAgent].sessionConfig) {
             const created = await daemon.request('sessions/create', {

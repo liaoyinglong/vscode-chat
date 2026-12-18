@@ -1096,7 +1096,7 @@ export class DaemonServer {
           connectionState: rt.backend.connectionState,
           connectionError: rt.backend.connectionError,
           sessions: rt.store.getSessions(),
-          sessionConfig: rt.backend.sessionConfig,
+          sessionConfig: ws.getInitialSessionConfig(agentId),
           slashCommands,
           gitBranch,
           keepalivePaused: ws.keepalive.isPaused(),
