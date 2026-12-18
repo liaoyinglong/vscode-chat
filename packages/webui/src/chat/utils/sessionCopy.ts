@@ -1,9 +1,10 @@
 export function buildSessionReadPrompt(sessionId: string, title?: string): string {
   const cleanTitle = title?.trim();
-  if (cleanTitle && cleanTitle !== 'New Thread') {
-    return `请运行 \`duneagent session read ${sessionId}\` 读取我在另一个会话「${cleanTitle}」中的上下文。`;
-  }
-  return `请运行 \`duneagent session read ${sessionId}\` 读取我在另一个会话中的上下文。`;
+  const targetDesc =
+    cleanTitle && cleanTitle !== 'New Thread'
+      ? `我在另一个会话「${cleanTitle}」`
+      : '我在另一个会话';
+  return `你可以运行 \`duneagent session read ${sessionId}\` 读取${targetDesc}中的上下文，或运行 \`duneagent session send ${sessionId} "<消息>"\` 直接向该会话发送消息。`;
 }
 
 export async function copySessionReadPrompt(sessionId: string, title?: string): Promise<boolean> {

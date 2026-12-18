@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show }
 import { rewriteFileLinksToRelative } from '@vscode-chat/shared/fileLink';
 import {
   splitReferencedSkillsSuffix,
+  type AgentMessageFrom,
   type CacheDropInfo,
   type HistorySessionRef,
   type PersistedTurnSkillRef,
@@ -950,6 +951,27 @@ function TurnMetaBar(props: {
   );
 }
 
+function AgentMessageFromChip(props: { from: AgentMessageFrom }) {
+  const label = () => {
+    const title = props.from.title?.trim();
+    const base =
+      title && title !== 'New Thread'
+        ? `来自会话「${title}」(${props.from.sessionId})`
+        : `来自会话 ${props.from.sessionId}`;
+    return props.from.hop ? `${base} · 第 ${props.from.hop} 跳` : base;
+  };
+  return (
+    <div {...stylex.props(styles.userSkillRefsWrap)}>
+      <span
+        {...stylex.props(styles.userSkillRefsToggle)}
+        title={`From session: ${props.from.sessionId}`}
+      >
+        <span>{label()}</span>
+      </span>
+    </div>
+  );
+}
+
 function HistoryRefsChip(props: { refs: HistorySessionRef[] }) {
   const [expanded, setExpanded] = createSignal(false);
   const label = () =>
@@ -1596,6 +1618,9 @@ export function ChatTimeline(props: {
                                 </div>
                               </Show>
                             </div>
+                            <Show when={turn.agentMessageFrom}>
+                              <AgentMessageFromChip from={turn.agentMessageFrom!} />
+                            </Show>
                             <Show when={turn.historyRefs && turn.historyRefs.length > 0}>
                               <HistoryRefsChip refs={turn.historyRefs!} />
                             </Show>

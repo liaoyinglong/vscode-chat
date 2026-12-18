@@ -1178,12 +1178,19 @@ export function ChatsView(props: ChatsViewProps) {
       const ts = typeof p.timestamp === 'number' ? p.timestamp : Date.now();
       const skillRefs = Array.isArray(p.skillRefs) ? (p.skillRefs as PersistedTurnSkillRef[]) : undefined;
       const historyRefs = Array.isArray(p.historyRefs) ? (p.historyRefs as HistorySessionRef[]) : undefined;
+      const agentMessageFrom =
+        p.agentMessageFrom && typeof p.agentMessageFrom === 'object'
+          ? (p.agentMessageFrom as ChatTurn['agentMessageFrom'])
+          : undefined;
       setTurns((prev) => {
         const last = prev[prev.length - 1];
         if (last && last.role === 'user' && last.text === text && Math.abs(last.timestamp - ts) < 5000) {
           return prev;
         }
-        return [...prev, { id: `user-${ts}`, role: 'user', text, timestamp: ts, skillRefs, historyRefs }];
+        return [
+          ...prev,
+          { id: `user-${ts}`, role: 'user', text, timestamp: ts, skillRefs, historyRefs, agentMessageFrom },
+        ];
       });
       queueMicrotask(scrollToBottom);
       return;
@@ -1925,6 +1932,7 @@ export function ChatsView(props: ChatsViewProps) {
                   text: t.text,
                   thought: t.thought,
                   skillRefs: t.skillRefs,
+                  agentMessageFrom: t.agentMessageFrom,
                   error: t.error,
                   isStreaming: t.isStreaming,
                   createdAt: t.timestamp,

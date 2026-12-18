@@ -434,7 +434,8 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
 
         case 'daemon/userTurnAppended': {
-          const { sessionId, prompt, timestamp, isKeepalive, skillRefs, historyRefs } = event.payload;
+          const { sessionId, prompt, timestamp, isKeepalive, skillRefs, historyRefs, agentMessageFrom } =
+            event.payload;
           if (isKeepalive) {
             activeKeepaliveTurns.add(`${agentId}:${sessionId}`);
           }
@@ -465,6 +466,7 @@ export function activate(context: vscode.ExtensionContext): void {
               text: prompt,
               ...(skillRefs && skillRefs.length > 0 ? { skillRefs } : {}),
               ...(historyRefs && historyRefs.length > 0 ? { historyRefs } : {}),
+              ...(agentMessageFrom ? { agentMessageFrom } : {}),
               createdAt: timestamp,
             });
           }

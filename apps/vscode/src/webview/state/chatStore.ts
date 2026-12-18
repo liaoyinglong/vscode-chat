@@ -129,11 +129,15 @@ function hydrateSessions(
           : prev && prev.role === 'user' && prev.text === t.text
             ? prev.historyRefs
             : undefined;
+      const hydratedAgentMessageFrom =
+        t.agentMessageFrom ??
+        (prev && prev.role === 'user' && prev.text === t.text ? prev.agentMessageFrom : undefined);
       return {
         ...t,
         images: hydratedImages,
         ...(hydratedSkillRefs ? { skillRefs: hydratedSkillRefs } : {}),
         ...(hydratedHistoryRefs ? { historyRefs: hydratedHistoryRefs } : {}),
+        ...(hydratedAgentMessageFrom ? { agentMessageFrom: hydratedAgentMessageFrom } : {}),
       };
     });
     const lastPrev = prevTurns[prevTurns.length - 1];

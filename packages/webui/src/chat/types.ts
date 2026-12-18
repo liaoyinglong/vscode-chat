@@ -2,6 +2,7 @@ import type {
   AcpConnectionState,
   AgentDescriptor,
   AgentId,
+  AgentMessageFrom,
   CacheDropInfo,
   ChatUiSettings,
   ContextUsageState,
@@ -44,6 +45,7 @@ export interface ChatTurn {
   images?: ChatTurnImage[];
   skillRefs?: PersistedTurnSkillRef[];
   historyRefs?: HistorySessionRef[];
+  agentMessageFrom?: AgentMessageFrom;
   thought?: string;
   toolCalls?: ToolCallItem[];
   isStreaming?: boolean;

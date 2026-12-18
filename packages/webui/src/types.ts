@@ -1,3 +1,5 @@
+import type { AgentMessageFrom } from '@vscode-chat/shared/protocol';
+
 export type UsageRange = 'day' | 'week' | 'month';
 export type AgentId = 'agy' | 'pi';
 export type ReplyState = 'idle' | 'responding' | 'running_tool' | 'error';
@@ -192,6 +194,7 @@ export interface ChatTurn {
   timestamp: number;
   toolCalls?: ChatToolCall[];
   skillRefs?: PersistedTurnSkillRef[];
+  agentMessageFrom?: AgentMessageFrom;
   error?: string;
   isStreaming?: boolean;
 }
