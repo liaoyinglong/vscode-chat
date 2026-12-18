@@ -5,7 +5,7 @@ const ensureDaemonRunning = vi.fn();
 const getRunningDaemon = vi.fn();
 const requestDaemonShutdown = vi.fn();
 
-vi.mock('@vscode-chat/daemon', () => ({
+vi.mock('@vscode-chat/daemon/client', () => ({
   ensureDaemonRunning,
   getRunningDaemon,
   requestDaemonShutdown,

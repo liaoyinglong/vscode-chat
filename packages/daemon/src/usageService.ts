@@ -1,6 +1,9 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { QuotaWindow, UsageQuotaState } from '@vscode-chat/shared/protocol';
+import { resolveQuotaGroupKey, type QuotaGroupKey } from './client.js';
+
+export { resolveQuotaGroupKey, type QuotaGroupKey };
 
 const execFileAsync = promisify(execFile);
 
@@ -25,16 +28,6 @@ interface AgyUsageResponse {
       groups?: AgyUsageGroup[];
     };
   };
-}
-
-export type QuotaGroupKey = 'gemini' | 'claude_gpt';
-
-export function resolveQuotaGroupKey(modelId?: string): QuotaGroupKey {
-  const normalized = (modelId ?? '').toLowerCase();
-  if (normalized.includes('claude') || normalized.includes('gpt') || normalized.includes('oss')) {
-    return 'claude_gpt';
-  }
-  return 'gemini';
 }
 
 function parseGroupToQuotaState(group: AgyUsageGroup, checkedAt: string): UsageQuotaState {
@@ -254,4 +247,31 @@ export async function readGitBranch(cwd: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+import { Context as _UsageCtx, Effect as _UsageEffect, Layer as _UsageLayer } from 'effect';
+
+export interface UsageServiceApi {
+  readonly quotaCache: DaemonQuotaCache;
+  readonly getQuotas: (options?: {
+    force?: boolean;
+    cwd?: string;
+  }) => _UsageEffect.Effect<Partial<Record<QuotaGroupKey, UsageQuotaState>>>;
+  readonly getGitBranch: (cwd: string) => _UsageEffect.Effect<string | null>;
+}
+
+export class UsageService extends _UsageCtx.Service<UsageService, UsageServiceApi>()(
+  'duneagent/UsageService'
+) {}
+
+export function makeUsageLayer(options: {
+  readonly getAgyCommand: () => string;
+  readonly onUpdated?: (quotas: Partial<Record<QuotaGroupKey, UsageQuotaState>>) => void;
+}): _UsageLayer.Layer<UsageService> {
+  const quotaCache = new DaemonQuotaCache(options);
+  return _UsageLayer.succeed(UsageService, {
+    quotaCache,
+    getQuotas: (opts) => _UsageEffect.promise(() => quotaCache.getAll(opts)),
+    getGitBranch: (cwd) => _UsageEffect.promise(() => readGitBranch(cwd)),
+  });
 }

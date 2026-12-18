@@ -13,7 +13,7 @@ import {
   ensureDaemonRunning,
   getRunningDaemon,
   requestDaemonShutdown,
-} from '@vscode-chat/daemon';
+} from '@vscode-chat/daemon/client';
 import { WebSocket } from 'ws';
 
 export interface DaemonEventPayload {

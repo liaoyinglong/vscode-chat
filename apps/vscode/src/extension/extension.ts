@@ -9,7 +9,7 @@ import {
   normalizeWorkspacePath,
   resolveQuotaGroupKey,
   saveDaemonConfig,
-} from '@vscode-chat/daemon';
+} from '@vscode-chat/daemon/client';
 import type { DaemonConfigPayload } from '@vscode-chat/shared/daemonProtocol';
 import type {
   AcpConnectionState,
