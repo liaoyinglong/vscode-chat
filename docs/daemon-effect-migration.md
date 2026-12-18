@@ -25,7 +25,7 @@ Effect v4 将原 `@effect/platform` 的核心抽象合并进了 `effect` 主包�
 | 模块 | 现有方案 | Effect v4 方案 |
 | :--- | :--- | :--- |
 | **核心运行时 / DI** | 手写类 + 构造函数 `new` | `effect`（`ServiceMap`、`Layer`、`Scope`、`Ref`、`PubSub`、`Data.TaggedError`） |
-| **Schema 与校验** | `zod` + `@hono/zod-validator` | `effect/Schema`（**仅限 `packages/daemon` 内部校验**，不向 `shared`/`webui`/`apps/vscode` 渗透 `effect` 运行时） |
+| **Schema 与校验** | `zod` + `@hono/zod-validator` | `effect/Schema`（**统一沉淀到 `packages/shared` 作为单一真相源**，`daemon`/`webui`/`apps/vscode` 三端共享类型与运行时编解码；仅引入纯平台无关的 `effect` 主包，`@effect/platform-node` 与 `node:sqlite` 严格限制在 `packages/daemon` 服务端） |
 | **HTTP 基础设施外壳** | `hono` + `@hono/node-server`（含大量业务 REST） | `effect` 极简 `HttpRouter` + `@effect/platform-node`（`NodeHttpServer`、`NodeRuntime`），仅保留 `/dashboard*`、`/api/auth/*`、`/health`、`/api/shutdown`、`/api/sessions/:id`、`/api/sessions/:id/send`、`/ws`（废弃 `GET/PATCH /api/config`，统一走 WS `config/update`） |
 | **WebSocket 服务** | `ws` + 手写 `clientSubs` Map | `effect` `Socket` + `HttpServerRequest.upgrade` + **`Ref`（连接与订阅注册表）+ `PubSub`/单连接写队列**（保留 `activeClients`/`activeSubscriptions` 统计与 `PanelSubscription` 状态） |
 | **定时与调度** | `setInterval`（`keepaliveTimer`、`sqliteStore.gcTimer`）+ `Date.now()` | `Schedule` + `Fiber` + `Clock` |
@@ -34,13 +34,14 @@ Effect v4 将原 `@effect/platform` 的核心抽象合并进了 `effect` 主包�
 
 ### 2.2 跨包契约与运行时边界影响
 
-- **`apps/vscode`（需解耦非 Effect 共享原语，保持 WS 协议兼容）**：
+- **`apps/vscode`（允许接入纯 `effect`，但必须隔离服务端 Node 运行时）**：
   - 当前 `apps/vscode/src/extension/daemonClient.ts` 与 `extension.ts` 直接从 `@vscode-chat/daemon`（`packages/daemon/src/index.ts`）导入 `ensureDaemonRunning`、`getRunningDaemon`、`requestDaemonShutdown`、`DEFAULT_DAEMON_CONFIG`、`getDaemonConfigPath`、`loadDaemonConfig`、`saveDaemonConfig`、`normalizeWorkspacePath`、`resolveQuotaGroupKey`，并经 `apps/vscode/vite.config.ext.mts` 打包进运行在 Electron Node 环境的 `dist/extension.js`。
-  - 迁移时需将这些无 Effect 依赖的轻量客户端/配置/生命周期原语抽离到独立子导出（如 `@vscode-chat/daemon/client`）或下沉至 `@vscode-chat/shared`，确保 `apps/vscode` 不引入 `effect` / `@effect/platform-node` 运行时；同时保持 WebSocket JSON 消息格式（`DaemonClientMessage`、`DaemonServerMessage`、`DaemonBroadcastEvent`）完全兼容。
-- **`packages/shared`（扩展 WS RPC 契约）**：
-  - 扩展 `packages/shared/src/daemonProtocol.ts` 中的 `DaemonRpcMethod`、`DaemonRpcRequestMap`、`DaemonRpcResponseMap`，补充原 HTTP 业务接口对应的 RPC 定义（`dashboard/*`、`pairing/*`、`workspaces/*`、`keepalive/session`、`keepalive/bulk`、`quotas/refresh` 等），保持纯 TypeScript 类型零运行时依赖。
-- **`packages/webui`（需同步改造全部业务调用方并清理跨包依赖）**：
+  - 允许 `apps/vscode` 接入纯平台无关的 `effect` / `effect/Schema`（消费 `packages/shared` 的单一契约真相源）；但由于 VS Code Extension Host 的 Electron Node 不一定满足 `@effect/platform-node` >= 22.19 或 `node:sqlite`，仍需将上述客户端/配置/生命周期原语抽离到独立子导出（如 `@vscode-chat/daemon/client`）或下沉至 `@vscode-chat/shared`，避免把 daemon 服务端代码打进插件包。本次迁移保持 WebSocket JSON 消息格式兼容，不重写扩展主逻辑。
+- **`packages/shared`（升级为 `effect/Schema` 契约单一真相源）**：
+  - 引入纯平台无关的 `effect`（`4.x`），将 `packages/shared/src/daemonProtocol.ts` 中的 `DaemonClientMessage`、`DaemonServerMessage`、`DaemonBroadcastEvent` 及全部 WS RPC（含补充的 `dashboard/*`、`pairing/*`、`workspaces/*`、`keepalive/session`、`keepalive/bulk`、`quotas/refresh` 等）统一用 `effect/Schema` 定义，消除 daemon 校验与客户端类型双份维护。
+- **`packages/webui`（同步改造业务调用方、复用共享 Schema 并清理 Hono 依赖）**：
   - 除 `packages/webui/src/api.ts`（原通过 `hono/client` 的 `hc<DaemonAppType>('/')` 调用）外，还需一并改造直接裸调业务 `fetch` 的 `App.tsx`（`/api/workspaces`）、`ChatsView.tsx`（`/api/workspaces`）、`PairingView.tsx`（`/api/pairing*`、`/api/workspaces`）以及 `wsClient.ts`。
+  - 允许 `packages/webui` 复用 `packages/shared` 的 `effect/Schema` 做 WS RPC 强类型与运行时解码校验（严格禁止引入 `@effect/platform-node` / `node:*`；本次不重写 SolidJS 组件状态层）。
   - 登录/登出/探活（`/api/auth/pair`、`/api/auth/logout`、`/api/auth/me`、`/health`）继续走轻量 `fetch`，其余业务统一走强类型 WS RPC Client。
   - 移除 Hono 时同步清理 `packages/webui/package.json` 中的 `hono` 与 `@vscode-chat/daemon` 依赖，以及 `packages/daemon/package.json` 中的 `exports["./httpApp"]`。
 
@@ -92,8 +93,8 @@ Infrastructure Layer
 > 约束：每个里程碑完成后均需通过 `pnpm run check`（`lint:ast && typecheck && test && build`），且迁移期间不擅自重启正在运行的 `duneagent` 守护进程。
 
 ### M1：Effect v4 底座、工具链准入与可观测性基建
-- **工具链准入 Gate**：在 `packages/daemon` 安装 `effect`、`@effect/platform-node`、`@effect/vitest`（统一 `4.x`），先跑通 1 个最小 `ServiceMap + Layer + HttpRouter + Socket + TestClock` 冒烟用例，验证当前 `typescript ^7.0.2`、`vitest ^5.1.2`、`@types/node ^26.6.12` 下的 `pnpm run check`（若 `@effect/vitest` 暂不兼容 Vitest 5，先落地轻封装 Vitest `itEffect` helper 备选）。
-- **解耦扩展端依赖边界**：抽离供 `apps/vscode` 使用的无 Effect 共享原语（`@vscode-chat/daemon/client` 或下沉至 `@vscode-chat/shared`），保证扩展端不引入 `effect` 运行时。
+- **工具链准入 Gate**：在 `packages/shared` 与 `packages/daemon` 安装同版本 `effect`（`4.x`），在 `packages/daemon` 安装 `@effect/platform-node`、`@effect/vitest`（`4.x`）；先跑通 1 个最小 `ServiceMap + Layer + HttpRouter + Socket + Schema + TestClock` 冒烟用例，验证当前 `typescript ^7.0.2`、`vitest ^5.1.2`、`@types/node ^26.6.12` 以及 `packages/webui` / `apps/vscode`（Vite 8 / Rolldown）打包 `effect/Schema` 后的 `pnpm run check` 与产物体积（若 `@effect/vitest` 暂不兼容 Vitest 5，先落地轻封装 Vitest `itEffect` helper 备选）。
+- **解耦扩展端服务端运行时边界**：抽离供 `apps/vscode` 使用的客户端/配置/生命周期原语（`@vscode-chat/daemon/client` 或下沉至 `@vscode-chat/shared`），允许使用纯 `effect` / `effect/Schema`，但严格隔离 `@effect/platform-node` 与 `node:sqlite`。
 - 定义基础错误体系（`Data.TaggedError` 覆盖 Config / Store / Backend / Auth / Rpc / SessionMessaging，对齐 `sessionMessaging.ts` 中的 `SendSessionError`），消除静默吞错。
 - 搭建结构化 Logger 与 Tracing 上下文规范（见 3.1 节：单一写入者 NDJSON 异步落盘 + Windows 安全轮转 + `traceId`/`workspaceKey`/`sessionId`/`agentId` 注解），遵守 `rules/no-console.yml`。
 
@@ -122,7 +123,7 @@ Infrastructure Layer
 - 此阶段**暂保留现有 HTTP 路由语义**，确保既有 `server.test.ts`、`pairing.test.ts`、`sessionRead.test.ts`、`sessionSend.test.ts` 全部绿灯通过，同时落实 `EADDRINUSE` 端口回退与 WS Upgrade 连接级 `isLoopback` 上下文。
 
 ### M5b：业务接口收敛至 WS RPC 与 `packages/webui` 同步改造
-- 扩展 `packages/shared/src/daemonProtocol.ts`，新增 `dashboard/*`、`pairing/*`、`workspaces/*`、`keepalive/session`、`keepalive/bulk`、`quotas/refresh` 等强类型 WS RPC 契约，并在 `pairing/*` 中强校验连接级 `isLoopback`。
+- 在 `packages/shared/src/daemonProtocol.ts` 中以 `effect/Schema` 统一定义并扩展全部 WS RPC 与广播事件契约（新增 `dashboard/*`、`pairing/*`、`workspaces/*`、`keepalive/session`、`keepalive/bulk`、`quotas/refresh`），实现 `daemon` / `webui` / `apps/vscode` 三端单一真相源，并在 `pairing/*` 中强校验连接级 `isLoopback`。
 - HTTP 层收缩为极简外壳，仅保留：
   1. `/dashboard` & `/dashboard/*`（WebUI 静态资源托管）
   2. `/api/auth/pair`、`/api/auth/logout`、`/api/auth/me`（浏览器 `HttpOnly` Cookie 鉴权，供后续 WS 握手携带）
@@ -133,6 +134,6 @@ Infrastructure Layer
 - 同步改造 `packages/webui` 全部业务调用方（`api.ts`、`wsClient.ts`、`App.tsx`、`ChatsView.tsx`、`PairingView.tsx`），清理 `packages/webui/package.json` 的 `hono` / `@vscode-chat/daemon` 依赖及 `packages/daemon/package.json` 的 `exports["./httpApp"]`。
 
 ### M6：CLI / Lifecycle 收尾与全链路验证
-- 更新 `cli.ts`、`lifecycle.ts` 与 `index.ts`：daemon 主进程使用 `NodeRuntime.runMain` 组装完整 `MainLive` Layer，同时确保 `apps/vscode` 仅依赖无 Effect 客户端入口、`lifecycle.ts` 遵守 3.1 节日志单一写入者策略。
+- 更新 `cli.ts`、`lifecycle.ts` 与 `index.ts`：daemon 主进程使用 `NodeRuntime.runMain` 组装完整 `MainLive` Layer，同时确保 `apps/vscode` 仅依赖不含 `@effect/platform-node` / `node:sqlite` 的客户端入口、`lifecycle.ts` 遵守 3.1 节日志单一写入者策略。
 - 补齐 `DaemonServer` HTTP + WS 端到端测试（含 `TestLayer`、LAN vs Loopback 权限边界、端口回退）及真实进程级 Smoke 测试。
 - 同步更新 [testing-roadmap.md](./testing-roadmap.md) 与相关文档，确保全仓库 `pnpm run check` 绿灯通过。
