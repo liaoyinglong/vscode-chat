@@ -8,6 +8,8 @@ export interface ActiveStepsState {
   toolCallId: string;
   /** True when the user has sent at least one newer turn after the turn containing these steps. */
   hasLaterUserTurn: boolean;
+  /** True when the turn containing these steps is still actively streaming. */
+  isTurnStreaming: boolean;
 }
 
 /**
@@ -31,6 +33,7 @@ export function findLatestActiveSteps(turns: readonly ChatTurn[]): ActiveStepsSt
             turnId: turn.id,
             toolCallId: call.toolCallId,
             hasLaterUserTurn,
+            isTurnStreaming: Boolean(turn.isStreaming),
           };
         }
       }

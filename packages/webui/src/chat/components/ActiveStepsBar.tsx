@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import type { ChatTurn } from '../types';
 import { findLatestActiveSteps } from '../utils/activeSteps';
 import { CheckIcon, ChevronDownIcon, CloseIcon } from './Icons';
@@ -192,11 +192,27 @@ const styles = stylex.create({
   },
 });
 
+function useIsMobileViewport(): () => boolean {
+  const query =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 768px)')
+      : null;
+  const [isMobile, setIsMobile] = createSignal(Boolean(query?.matches));
+  if (query) {
+    const onChange = (event: MediaQueryListEvent) => setIsMobile(event.matches);
+    query.addEventListener('change', onChange);
+    onCleanup(() => query.removeEventListener('change', onChange));
+  }
+  return isMobile;
+}
+
 export function ActiveStepsBar(props: { turns: readonly ChatTurn[] }) {
   const activeSteps = createMemo(() => findLatestActiveSteps(props.turns));
-  const [expanded, setExpanded] = createSignal(true);
+  const isMobile = useIsMobileViewport();
+  const [expanded, setExpanded] = createSignal(false);
   const [dismissedKey, setDismissedKey] = createSignal<string | null>(null);
   let lastSeenKey: string | null = null;
+  let lastStreaming = false;
 
   const stepsKey = createMemo(() => {
     const current = activeSteps();
@@ -208,16 +224,24 @@ export function ActiveStepsBar(props: { turns: readonly ChatTurn[] }) {
   });
 
   createEffect(() => {
+    const current = activeSteps();
     const key = stepsKey();
-    if (!key) {
+    if (!current || !key) {
       lastSeenKey = null;
+      lastStreaming = false;
       return;
     }
+    const streaming = current.isTurnStreaming;
     if (key !== lastSeenKey) {
       lastSeenKey = key;
-      setExpanded(true);
+      // On mobile always start collapsed; on desktop only auto-expand while actively streaming.
+      setExpanded(streaming && !isMobile());
       setDismissedKey(null);
+    } else if (lastStreaming && !streaming) {
+      // Auto-collapse once the turn finishes so stale in_progress steps don't linger expanded.
+      setExpanded(false);
     }
+    lastStreaming = streaming;
   });
 
   const visibleSteps = createMemo(() => {
@@ -245,12 +269,13 @@ export function ActiveStepsBar(props: { turns: readonly ChatTurn[] }) {
     return 'All steps completed';
   });
 
-  const stepBadgeStyle = (status: string) => {
+  const stepBadgeStyle = (status: string, isTurnStreaming: boolean) => {
     switch (status) {
       case 'failed':
         return styles.statusFailed;
       case 'in_progress':
-        return styles.statusRunning;
+        // Do not highlight stale in_progress steps once the turn has stopped streaming.
+        return isTurnStreaming ? styles.statusRunning : undefined;
       default:
         return undefined;
     }
@@ -321,7 +346,12 @@ export function ActiveStepsBar(props: { turns: readonly ChatTurn[] }) {
                           </Show>
                         }
                       >
-                        <span {...stylex.props(styles.statusBadge, stepBadgeStyle(step.status))}>
+                        <span
+                          {...stylex.props(
+                            styles.statusBadge,
+                            stepBadgeStyle(step.status, current().isTurnStreaming)
+                          )}
+                        >
                           {step.status}
                         </span>
                       </Show>

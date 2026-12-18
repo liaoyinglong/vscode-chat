@@ -61,10 +61,47 @@ describe('findLatestActiveSteps', () => {
     expect(result?.turnIndex).toBe(1);
     expect(result?.toolCallId).toBe('tc-2');
     expect(result?.hasLaterUserTurn).toBe(false);
+    expect(result?.isTurnStreaming).toBe(false);
     expect(result?.data.steps).toEqual([
       { title: 'Step A', status: 'done' },
       { title: 'Step B', status: 'in_progress' },
     ]);
+  });
+
+  it('tracks isTurnStreaming accurately from the turn emitting the latest steps', () => {
+    const streaming = findLatestActiveSteps([
+      makeTurn({ id: 'u1', role: 'user', text: 'run' }),
+      makeTurn({
+        id: 'a1',
+        role: 'assistant',
+        isStreaming: true,
+        toolCalls: [
+          {
+            toolCallId: 'tc-1',
+            title: 'update_steps',
+            rawInput: { steps: [{ title: 'Working', status: 'in_progress' }] },
+          },
+        ],
+      }),
+    ]);
+    expect(streaming?.isTurnStreaming).toBe(true);
+
+    const finished = findLatestActiveSteps([
+      makeTurn({ id: 'u1', role: 'user', text: 'run' }),
+      makeTurn({
+        id: 'a1',
+        role: 'assistant',
+        isStreaming: false,
+        toolCalls: [
+          {
+            toolCallId: 'tc-1',
+            title: 'update_steps',
+            rawInput: { steps: [{ title: 'Working', status: 'in_progress' }] },
+          },
+        ],
+      }),
+    ]);
+    expect(finished?.isTurnStreaming).toBe(false);
   });
 
   it('marks hasLaterUserTurn true once the user sends a new turn without new steps', () => {
