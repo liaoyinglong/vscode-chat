@@ -2,7 +2,7 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as path from 'node:path';
-import { getRequestListener } from '@hono/node-server';
+import { toNodeRequestListener } from './httpApp.js';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 import type {
   DaemonBroadcastEvent,
@@ -225,7 +225,7 @@ export class DaemonServer {
         });
       },
     });
-    const listener = getRequestListener(httpApp.fetch);
+    const listener = toNodeRequestListener(httpApp.fetch);
     this.httpServer = http.createServer(listener);
 
     this.wss = new WebSocketServer({ noServer: true });
@@ -252,7 +252,7 @@ export class DaemonServer {
         return;
       }
       this.wss.handleUpgrade(req, socket, head, (ws) => {
-        this.handleWsConnection(ws);
+        this.handleWsConnection(ws, { isLoopback: isLoopbackWs, token });
       });
     });
   }
@@ -1124,7 +1124,10 @@ export class DaemonServer {
     return this.config;
   }
 
-  private handleWsConnection(ws: WebSocket): void {
+  private handleWsConnection(
+    ws: WebSocket,
+    auth: { isLoopback: boolean; token: string | null } = { isLoopback: false, token: null }
+  ): void {
     const panels = new Map<string, PanelSubscription>();
     this.clientSubs.set(ws, panels);
 
@@ -1164,7 +1167,7 @@ export class DaemonServer {
         return;
       }
       if (msg.type === 'req') {
-        void this.handleRpcRequest(ws, msg.id, msg.method, msg.params);
+        void this.handleRpcRequest(ws, msg.id, msg.method, msg.params, auth);
       }
     });
 
@@ -1332,10 +1335,11 @@ export class DaemonServer {
     ws: WebSocket,
     id: string,
     method: DaemonRpcMethod,
-    rawParams: unknown
+    rawParams: unknown,
+    auth: { isLoopback: boolean; token: string | null } = { isLoopback: false, token: null }
   ): Promise<void> {
     try {
-      const data = await this.dispatchRpc(method, rawParams);
+      const data = await this.dispatchRpc(method, rawParams, auth);
       this.sendWs(ws, { type: 'res', id, ok: true, data });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -1343,7 +1347,11 @@ export class DaemonServer {
     }
   }
 
-  private async dispatchRpc(method: DaemonRpcMethod, rawParams: unknown): Promise<unknown> {
+  private async dispatchRpc(
+    method: DaemonRpcMethod,
+    rawParams: unknown,
+    auth: { isLoopback: boolean; token: string | null } = { isLoopback: false, token: null }
+  ): Promise<unknown> {
     switch (method) {
       case 'workspace/init': {
         const params = rawParams as DaemonRpcRequestMap['workspace/init'];
@@ -1516,7 +1524,15 @@ export class DaemonServer {
       }
 
       case 'keepalive/togglePause': {
-        const params = rawParams as DaemonRpcRequestMap['keepalive/togglePause'];
+        const params = (rawParams ?? {}) as DaemonRpcRequestMap['keepalive/togglePause'];
+        if (!params.cwd) {
+          const paused = typeof params.paused === 'boolean' ? params.paused : !this.workspaceManager.isGlobalKeepalivePaused();
+          this.workspaceManager.setGlobalKeepalivePaused(paused);
+          for (const ws of this.workspaceManager.list()) {
+            this.broadcastKeepaliveStatusesForWorkspace(ws);
+          }
+          return { paused } satisfies DaemonRpcResponseMap['keepalive/togglePause'];
+        }
         const ws = this.workspaceManager.getOrCreate(params.cwd);
         const paused =
           typeof params.paused === 'boolean'
@@ -1547,6 +1563,155 @@ export class DaemonServer {
         const ws = this.workspaceManager.getOrCreate(params.cwd);
         const commands = await ws.getSlashCommands(params.agentId);
         return { commands } satisfies DaemonRpcResponseMap['slashCommands/get'];
+      }
+
+      case 'dashboard/get': {
+        const params = (rawParams ?? {}) as DaemonRpcRequestMap['dashboard/get'];
+        const range = params.range ?? 'day';
+        return this.buildDashboardPayload(range);
+      }
+
+      case 'dashboard/focus': {
+        const params = rawParams as DaemonRpcRequestMap['dashboard/focus'];
+        const delivered = this.broadcastToWorkspace(
+          normalizeWorkspacePath(params.workspaceKey),
+          params.agentId,
+          {
+            type: 'daemon/focusSession',
+            payload: { agentId: params.agentId, sessionId: params.sessionId },
+          }
+        );
+        return { ok: true, delivered } satisfies DaemonRpcResponseMap['dashboard/focus'];
+      }
+
+      case 'dashboard/updateConfig': {
+        const params = rawParams as DaemonRpcRequestMap['dashboard/updateConfig'];
+        const updated = this.updateConfig(params);
+        for (const ws of this.workspaceManager.list()) {
+          this.broadcastKeepaliveStatusesForWorkspace(ws);
+        }
+        return {
+          ok: true,
+          keepaliveConfig: {
+            enabledAgents: updated.keepaliveAgents,
+            intervalSeconds: updated.keepaliveIntervalSeconds,
+            maxDurationMinutes: updated.keepaliveMaxDurationMinutes,
+          },
+        } satisfies DaemonRpcResponseMap['dashboard/updateConfig'];
+      }
+
+      case 'keepalive/session': {
+        const params = rawParams as DaemonRpcRequestMap['keepalive/session'];
+        const applied = this.workspaceManager.setSessionKeepaliveEnabled(
+          params.workspaceKey,
+          params.agentId,
+          params.sessionId,
+          params.enabled
+        );
+        if (applied) {
+          const ws = this.findWorkspaceByKey(params.workspaceKey);
+          const status = ws?.getKeepaliveStatus(params.agentId, params.sessionId) ?? null;
+          if (status) {
+            this.broadcastToWorkspace(params.workspaceKey, params.agentId, {
+              type: 'daemon/keepaliveStatus',
+              payload: { sessionId: params.sessionId, status },
+            });
+          }
+        }
+        return { ok: true, enabled: params.enabled } satisfies DaemonRpcResponseMap['keepalive/session'];
+      }
+
+      case 'keepalive/bulk': {
+        const params = rawParams as DaemonRpcRequestMap['keepalive/bulk'];
+        const updatedCount = this.workspaceManager.setAllSessionsKeepaliveEnabled(params.enabled);
+        for (const ws of this.workspaceManager.list()) {
+          this.broadcastKeepaliveStatusesForWorkspace(ws);
+        }
+        return {
+          ok: true,
+          enabled: params.enabled,
+          updatedCount,
+        } satisfies DaemonRpcResponseMap['keepalive/bulk'];
+      }
+
+      case 'quotas/refresh': {
+        const quotas = await this.quotaCache.getAll({ force: true });
+        return { ok: true, quotas } satisfies DaemonRpcResponseMap['quotas/refresh'];
+      }
+
+      case 'workspaces/list': {
+        return {
+          workspaces: this.listKnownWorkspaces(),
+        } satisfies DaemonRpcResponseMap['workspaces/list'];
+      }
+
+      case 'workspaces/add': {
+        const params = rawParams as DaemonRpcRequestMap['workspaces/add'];
+        const workspace = this.addKnownWorkspace(params.cwd);
+        return { ok: true, workspace } satisfies DaemonRpcResponseMap['workspaces/add'];
+      }
+
+      case 'workspaces/remove': {
+        const params = rawParams as DaemonRpcRequestMap['workspaces/remove'];
+        return {
+          ok: true,
+          removed: this.removeKnownWorkspace(params.cwd),
+        } satisfies DaemonRpcResponseMap['workspaces/remove'];
+      }
+
+      case 'pairing/get': {
+        if (!auth.isLoopback) {
+          throw new Error('Pairing administration is only accessible from localhost');
+        }
+        return {
+          lan: this.getLanInfo(),
+          tokens: this.listPairingTokenSummaries(),
+        } satisfies DaemonRpcResponseMap['pairing/get'];
+      }
+
+      case 'pairing/setLan': {
+        if (!auth.isLoopback) {
+          throw new Error('Pairing administration is only accessible from localhost');
+        }
+        const params = rawParams as DaemonRpcRequestMap['pairing/setLan'];
+        this.updateConfig({ lanEnabled: params.enabled });
+        return { ok: true, lan: this.getLanInfo() } satisfies DaemonRpcResponseMap['pairing/setLan'];
+      }
+
+      case 'pairing/createToken': {
+        if (!auth.isLoopback) {
+          throw new Error('Pairing administration is only accessible from localhost');
+        }
+        const params = (rawParams ?? {}) as DaemonRpcRequestMap['pairing/createToken'];
+        const created = this.createPairingToken(params.label);
+        const lan = this.getLanInfo();
+        const pairingUrls = lan.urls.map(
+          (u) => `${u}?token=${encodeURIComponent(created.token)}`
+        );
+        return {
+          ok: true,
+          token: created,
+          summary: {
+            id: created.id,
+            label: created.label,
+            createdAt: created.createdAt,
+            lastUsedAt: created.lastUsedAt,
+            tokenPrefix: created.token.slice(0, 6),
+          },
+          pairingUrls,
+          localhostUrl: `http://127.0.0.1:${lan.port}/dashboard?token=${encodeURIComponent(created.token)}`,
+        } satisfies DaemonRpcResponseMap['pairing/createToken'];
+      }
+
+      case 'pairing/revokeToken': {
+        if (!auth.isLoopback) {
+          throw new Error('Pairing administration is only accessible from localhost');
+        }
+        const params = rawParams as DaemonRpcRequestMap['pairing/revokeToken'];
+        if (!this.revokePairingToken(params.id)) {
+          throw new Error('Token not found');
+        }
+        return { ok: true, id: params.id } satisfies DaemonRpcResponseMap['pairing/revokeToken'];
       }
 
       default:

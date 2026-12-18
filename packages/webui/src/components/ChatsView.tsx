@@ -10,6 +10,7 @@ import type {
   SessionConfigState,
   SlashCommandItem,
 } from '../types';
+import { rpcCall } from '../api';
 import { wsClient, type WsEventEnvelope } from '../wsClient';
 import {
   ActiveStepsBar,
@@ -1488,13 +1489,7 @@ export function ChatsView(props: ChatsViewProps) {
     const cwd = quickPath().trim();
     if (!cwd) return;
     try {
-      const res = await fetch('/api/workspaces', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cwd }),
-      });
-      const body = (await res.json()) as { error?: string; workspace?: { cwd: string } };
-      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      const body = await rpcCall('workspaces/add', { cwd });
       setQuickPath('');
       setShowAddPath(false);
       await props.onRefreshWorkspaces();

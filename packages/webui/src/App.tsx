@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
-import { api } from './api';
+import { rpcCall } from './api';
 import { A, Route, Router, useLocation, useNavigate, useSearchParams } from '@solidjs/router';
 import type {
   AgentId,
@@ -421,10 +421,8 @@ function AppShell() {
 
   const loadWorkspaces = async () => {
     try {
-      const res = await fetch('/api/workspaces', { cache: 'no-store' });
-      if (!res.ok) return;
-      const body = (await res.json()) as { workspaces: KnownWorkspaceItem[] };
-      setWorkspaces(body.workspaces ?? []);
+      const body = await rpcCall('workspaces/list', {});
+      setWorkspaces((body.workspaces ?? []) as KnownWorkspaceItem[]);
     } catch {
       // ignore transient errors
     }
@@ -449,12 +447,9 @@ function AppShell() {
     }
     inFlight = true;
     try {
-      const res = await api.api.dashboard.$get(
-        { query: { range: requestedRange } },
-        { init: { cache: 'no-store' } }
-      );
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const payload = (await res.json()) as unknown as DashboardPayload;
+      const payload = (await rpcCall('dashboard/get', {
+        range: requestedRange,
+      })) as DashboardPayload;
       setData(payload);
       setFetchedAt(Date.now());
       setErrorMsg('');
@@ -478,8 +473,7 @@ function AppShell() {
 
   const toggleGlobalPause = async (paused: boolean) => {
     try {
-      const res = await api.api.keepalive.pause.$post({ json: { paused } });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await rpcCall('keepalive/togglePause', { paused });
       toast(paused ? 'Keepalive paused' : 'Keepalive resumed');
       await load();
     } catch (err) {
@@ -489,15 +483,12 @@ function AppShell() {
 
   const toggleSessionKeepalive = async (s: DashboardSession, nextEnabled: boolean) => {
     try {
-      const res = await api.api.keepalive.session.$post({
-        json: {
-          workspaceKey: s.workspaceKey,
-          agentId: s.agentId,
-          sessionId: s.sessionId,
-          enabled: nextEnabled,
-        },
+      await rpcCall('keepalive/session', {
+        workspaceKey: s.workspaceKey,
+        agentId: s.agentId,
+        sessionId: s.sessionId,
+        enabled: nextEnabled,
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       toast(nextEnabled ? 'Keepalive enabled' : 'Keepalive paused');
       await load();
     } catch (err) {
@@ -507,8 +498,7 @@ function AppShell() {
 
   const bulkToggle = async (enabled: boolean) => {
     try {
-      const res = await api.api.keepalive.bulk.$post({ json: { enabled } });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await rpcCall('keepalive/bulk', { enabled });
       toast(enabled ? 'Turned all on' : 'Turned all off');
       await load();
     } catch (err) {
@@ -519,8 +509,7 @@ function AppShell() {
   const refreshQuota = async () => {
     setRefreshingQuota(true);
     try {
-      const res = await api.api.quotas.refresh.$post();
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await rpcCall('quotas/refresh', {});
       await load();
       toast('Quota refreshed');
     } catch (err) {
@@ -536,8 +525,7 @@ function AppShell() {
     keepaliveMaxDurationMinutes: number;
   }): Promise<boolean> => {
     try {
-      const res = await api.api.dashboard.config.$patch({ json: patch });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await rpcCall('dashboard/updateConfig', patch);
       toast('Settings saved');
       await load();
       return true;

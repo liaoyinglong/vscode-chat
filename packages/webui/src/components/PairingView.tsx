@@ -2,6 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import { For, Show, createMemo, createSignal, onMount } from 'solid-js';
 import { renderSVG } from 'uqr';
 import type { AuthState, KnownWorkspaceItem, PairingOverview } from '../types';
+import { rpcCall } from '../api';
 import { fmtAgo } from '../utils';
 
 const styles = stylex.create({
@@ -572,11 +573,8 @@ export function PairingView(props: PairingViewProps) {
       return;
     }
     try {
-      const res = await fetch('/api/pairing');
-      if (!res.ok) {
-        return;
-      }
-      setPairing((await res.json()) as PairingOverview);
+      const overview = await rpcCall('pairing/get', {});
+      setPairing(overview as unknown as PairingOverview);
     } catch {
       // ignore transient errors
     }
@@ -600,14 +598,7 @@ export function PairingView(props: PairingViewProps) {
     const current = lanEnabled();
     setBusy(true);
     try {
-      const res = await fetch('/api/pairing/lan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled: !current }),
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
+      await rpcCall('pairing/setLan', { enabled: !current });
       await loadPairing();
       props.onNotify(!current ? 'LAN access enabled' : 'LAN access disabled');
     } catch (err) {
@@ -621,19 +612,7 @@ export function PairingView(props: PairingViewProps) {
     ev.preventDefault();
     setBusy(true);
     try {
-      const res = await fetch('/api/pairing/tokens', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ label: label().trim() || 'Phone' }),
-      });
-      const body = (await res.json()) as {
-        error?: string;
-        pairingUrls?: string[];
-        localhostUrl?: string;
-      };
-      if (!res.ok) {
-        throw new Error(body.error || `HTTP ${res.status}`);
-      }
+      const body = await rpcCall('pairing/createToken', { label: label().trim() || 'Phone' });
       const primary = body.pairingUrls?.[0] ?? body.localhostUrl ?? null;
       setCreatedUrl(primary);
       await loadPairing();
@@ -648,12 +627,7 @@ export function PairingView(props: PairingViewProps) {
   const revokeToken = async (id: string) => {
     setBusy(true);
     try {
-      const res = await fetch(`/api/pairing/tokens/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
+      await rpcCall('pairing/revokeToken', { id });
       await loadPairing();
       props.onNotify('Token revoked');
     } catch (err) {
@@ -669,15 +643,7 @@ export function PairingView(props: PairingViewProps) {
     if (!cwd) return;
     setBusy(true);
     try {
-      const res = await fetch('/api/workspaces', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cwd }),
-      });
-      const body = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        throw new Error(body.error || `HTTP ${res.status}`);
-      }
+      await rpcCall('workspaces/add', { cwd });
       setNewPath('');
       await props.onRefreshWorkspaces();
       props.onNotify('Workspace added');
@@ -691,11 +657,7 @@ export function PairingView(props: PairingViewProps) {
   const removeWorkspace = async (cwd: string) => {
     setBusy(true);
     try {
-      await fetch('/api/workspaces', {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cwd }),
-      });
+      await rpcCall('workspaces/remove', { cwd });
       await props.onRefreshWorkspaces();
       props.onNotify('Workspace removed');
     } catch (err) {

@@ -17,10 +17,8 @@
   "dependencies": {
     "@solidjs/router": "^0.15.4",
     "@stylexjs/stylex": "^0.19.2",
-    "@vscode-chat/daemon": "workspace:*",
     "@vscode-chat/shared": "workspace:*",
     "beautiful-mermaid": "^1.1.3",
-    "hono": "^5.0.2",
     "marked": "^18.4.1",
     "solid-js": "^1.9.20",
     "uqr": "^0.1.3"

@@ -1,4 +1,4 @@
-import { api } from './api';
+import { rpcCall } from './api';
 import type {
   AgentId,
   ArchivedSession,
@@ -212,15 +212,11 @@ export function buildFocusFolderUrl(workspaceKey: string, fallbackHref: string):
 export function focusSessionInVsCode(s: { workspaceKey: string; agentId: AgentId; sessionId: string }): void {
   const fallbackHref = buildVscodeOpenUrl(s);
   const focusFolderUrl = buildFocusFolderUrl(s.workspaceKey, fallbackHref);
-  void api.api.dashboard.focus
-    .$post({
-      json: {
-        workspaceKey: s.workspaceKey,
-        agentId: s.agentId,
-        sessionId: s.sessionId,
-      },
-    })
-    .then((res) => (res.ok ? res.json() : { delivered: 0 }))
+  void rpcCall('dashboard/focus', {
+    workspaceKey: s.workspaceKey,
+    agentId: s.agentId,
+    sessionId: s.sessionId,
+  })
     .then((data) => {
       if (data && (data.delivered ?? 0) > 0) {
         window.location.href = focusFolderUrl;

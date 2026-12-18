@@ -1,4 +1,20 @@
-import { hc } from 'hono/client';
-import type { DaemonAppType } from '@vscode-chat/daemon/httpApp';
+import type {
+  DaemonRpcMethod,
+  DaemonRpcRequestMap,
+  DaemonRpcResponseMap,
+} from '@vscode-chat/shared/daemonProtocol';
+import { wsClient } from './wsClient';
 
-export const api = hc<DaemonAppType>('/');
+/**
+ * Typed WebSocket RPC helper replacing `hono/client` (`hc<DaemonAppType>`).
+ * Auth/probe routes (`/api/auth/*`, `/health`) continue to use lightweight `fetch`.
+ */
+export function rpcCall<M extends DaemonRpcMethod>(
+  method: M,
+  params: DaemonRpcRequestMap[M]
+): Promise<DaemonRpcResponseMap[M]> {
+  return wsClient.request<DaemonRpcResponseMap[M]>(
+    method,
+    params as unknown as Record<string, unknown>
+  );
+}

@@ -1,3 +1,4 @@
+import { Schema } from 'effect';
 import type {
   AcpConnectionState,
   AcpTextChunkPayload,
@@ -115,9 +116,38 @@ export type DaemonRpcMethod =
   | 'config/setOption'
   | 'config/update'
   | 'keepalive/togglePause'
+  | 'keepalive/session'
+  | 'keepalive/bulk'
   | 'quota/get'
+  | 'quotas/refresh'
   | 'git/branch'
-  | 'slashCommands/get';
+  | 'slashCommands/get'
+  | 'dashboard/get'
+  | 'dashboard/focus'
+  | 'dashboard/updateConfig'
+  | 'workspaces/list'
+  | 'workspaces/add'
+  | 'workspaces/remove'
+  | 'pairing/get'
+  | 'pairing/setLan'
+  | 'pairing/createToken'
+  | 'pairing/revokeToken';
+
+export interface DaemonLanInfoPayload {
+  lanEnabled: boolean;
+  bindHost: string;
+  port: number;
+  addresses: string[];
+  urls: string[];
+}
+
+export interface DaemonKnownWorkspacePayload {
+  cwd: string;
+  workspaceKey: string;
+  name: string;
+  isActive: boolean;
+  sessionCount: number;
+}
 
 export interface DaemonRpcRequestMap {
   'workspace/init': { cwd: string; agentId?: AgentId };
@@ -144,10 +174,32 @@ export interface DaemonRpcRequestMap {
     value: string;
   };
   'config/update': { patch: Partial<DaemonConfigPayload> };
-  'keepalive/togglePause': { cwd: string; paused?: boolean };
+  'keepalive/togglePause': { cwd?: string; paused?: boolean };
+  'keepalive/session': {
+    workspaceKey: string;
+    agentId: AgentId;
+    sessionId: string;
+    enabled: boolean;
+  };
+  'keepalive/bulk': { enabled: boolean };
   'quota/get': { cwd: string; modelId?: string; force?: boolean };
+  'quotas/refresh': Record<string, never>;
   'git/branch': { cwd: string };
   'slashCommands/get': { cwd: string; agentId: AgentId };
+  'dashboard/get': { range?: 'day' | 'week' | 'month' };
+  'dashboard/focus': { workspaceKey: string; agentId: AgentId; sessionId: string };
+  'dashboard/updateConfig': {
+    keepaliveAgents?: AgentId[];
+    keepaliveIntervalSeconds?: number;
+    keepaliveMaxDurationMinutes?: number;
+  };
+  'workspaces/list': Record<string, never>;
+  'workspaces/add': { cwd: string };
+  'workspaces/remove': { cwd: string };
+  'pairing/get': Record<string, never>;
+  'pairing/setLan': { enabled: boolean };
+  'pairing/createToken': { label?: string };
+  'pairing/revokeToken': { id: string };
 }
 
 export interface DaemonRpcResponseMap {
@@ -183,10 +235,79 @@ export interface DaemonRpcResponseMap {
   'config/setOption': { sessionConfig: SessionConfigState | null };
   'config/update': { config: DaemonConfigPayload };
   'keepalive/togglePause': { paused: boolean };
+  'keepalive/session': { ok: true; enabled: boolean };
+  'keepalive/bulk': { ok: true; enabled: boolean; updatedCount: number };
   'quota/get': { quota: UsageQuotaState };
+  'quotas/refresh': { ok: true; quotas: unknown };
   'git/branch': { branch: string | null };
   'slashCommands/get': { commands: SlashCommandItem[] };
+  'dashboard/get': unknown;
+  'dashboard/focus': { ok: true; delivered: number };
+  'dashboard/updateConfig': {
+    ok: true;
+    keepaliveConfig: {
+      enabledAgents: AgentId[];
+      intervalSeconds: number;
+      maxDurationMinutes: number;
+    };
+  };
+  'workspaces/list': { workspaces: DaemonKnownWorkspacePayload[] };
+  'workspaces/add': { ok: true; workspace: { cwd: string; workspaceKey: string; name: string } };
+  'workspaces/remove': { ok: true; removed: boolean };
+  'pairing/get': { lan: DaemonLanInfoPayload; tokens: PairingTokenSummary[] };
+  'pairing/setLan': { ok: true; lan: DaemonLanInfoPayload };
+  'pairing/createToken': {
+    ok: true;
+    token: PairingTokenRecord;
+    summary: PairingTokenSummary;
+    pairingUrls: string[];
+    localhostUrl: string;
+  };
+  'pairing/revokeToken': { ok: true; id: string };
 }
+
+/**
+ * Shared platform-independent `effect/Schema` definitions for WS RPC envelopes
+ * consumed across `packages/daemon`, `packages/webui`, and `apps/vscode`.
+ */
+export const AgentIdSchema = Schema.Literals(['agy', 'pi']);
+export const UsageRangeSchema = Schema.Literals(['day', 'week', 'month']);
+export const DaemonRpcMethodSchema = Schema.Literals([
+  'workspace/init',
+  'sessions/sync',
+  'sessions/listAll',
+  'sessions/create',
+  'sessions/load',
+  'sessions/delete',
+  'prompt/send',
+  'prompt/cancel',
+  'config/setOption',
+  'config/update',
+  'keepalive/togglePause',
+  'keepalive/session',
+  'keepalive/bulk',
+  'quota/get',
+  'quotas/refresh',
+  'git/branch',
+  'slashCommands/get',
+  'dashboard/get',
+  'dashboard/focus',
+  'dashboard/updateConfig',
+  'workspaces/list',
+  'workspaces/add',
+  'workspaces/remove',
+  'pairing/get',
+  'pairing/setLan',
+  'pairing/createToken',
+  'pairing/revokeToken',
+]);
+
+export const DaemonWsReqMessageSchema = Schema.Struct({
+  type: Schema.Literal('req'),
+  id: Schema.String,
+  method: DaemonRpcMethodSchema,
+  params: Schema.Unknown,
+});
 
 export type DaemonClientMessage =
   | {
