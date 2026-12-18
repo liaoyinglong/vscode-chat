@@ -1517,6 +1517,17 @@ export function ChatsView(props: ChatsViewProps) {
     wsClient.connect();
     const offEvent = wsClient.onEvent(handleWsEvent);
     const offStatus = wsClient.onStatus(setWsConnected);
+    const offReconnect = wsClient.onReconnect(() => {
+      const cwd = selectedCwd();
+      const sid = activeSessionId();
+      if (cwd) {
+        void initWorkspace(cwd, agentId()).then(() => {
+          if (sid) {
+            void loadSession(sid, cwd);
+          }
+        });
+      }
+    });
     if (props.initialWorkspace) {
       void initWorkspace(props.initialWorkspace, agentId()).then(() => {
         if (props.initialSessionId) {
@@ -1527,6 +1538,7 @@ export function ChatsView(props: ChatsViewProps) {
     onCleanup(() => {
       offEvent();
       offStatus();
+      offReconnect();
     });
   });
 

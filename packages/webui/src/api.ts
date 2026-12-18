@@ -11,10 +11,12 @@ import { wsClient } from './wsClient';
  */
 export function rpcCall<M extends DaemonRpcMethod>(
   method: M,
-  params: DaemonRpcRequestMap[M]
+  params: DaemonRpcRequestMap[M],
+  timeoutMs?: number
 ): Promise<DaemonRpcResponseMap[M]> {
   return wsClient.request<DaemonRpcResponseMap[M]>(
     method,
-    params as unknown as Record<string, unknown>
+    params as unknown as Record<string, unknown>,
+    timeoutMs
   );
 }

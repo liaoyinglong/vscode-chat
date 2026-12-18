@@ -1,6 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import { rpcCall } from './api';
+import { wsClient } from './wsClient';
 import { A, Route, Router, useLocation, useNavigate, useSearchParams } from '@solidjs/router';
 import type {
   AgentId,
@@ -447,9 +448,13 @@ function AppShell() {
     }
     inFlight = true;
     try {
-      const payload = (await rpcCall('dashboard/get', {
-        range: requestedRange,
-      })) as DashboardPayload;
+      const payload = (await rpcCall(
+        'dashboard/get',
+        {
+          range: requestedRange,
+        },
+        10_000
+      )) as DashboardPayload;
       setData(payload);
       setFetchedAt(Date.now());
       setErrorMsg('');
@@ -603,14 +608,23 @@ function AppShell() {
     const tickTimer = window.setInterval(() => setNow(Date.now()), 1000);
     const onFocus = () => {
       if (auth()?.authorized) {
+        wsClient.ensureConnected();
         void load();
       }
     };
     const onVisibility = () => {
       if (document.visibilityState === 'visible' && auth()?.authorized) {
+        wsClient.ensureConnected();
         void load();
+        void loadWorkspaces();
       }
     };
+    const offReconnect = wsClient.onReconnect(() => {
+      if (auth()?.authorized) {
+        void load();
+        void loadWorkspaces();
+      }
+    });
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);
     let vvTimer: number | undefined;
@@ -639,6 +653,7 @@ function AppShell() {
     onCleanup(() => {
       window.clearInterval(pollTimer);
       window.clearInterval(tickTimer);
+      offReconnect();
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibility);
       vv?.removeEventListener('resize', syncViewport);

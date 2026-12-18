@@ -12,6 +12,7 @@ export interface WsEventEnvelope {
 
 type EventListener = (msg: WsEventEnvelope) => void;
 type StatusListener = (connected: boolean) => void;
+type ReconnectListener = () => void;
 
 interface PendingRequest {
   resolve: (data: unknown) => void;
@@ -19,15 +20,25 @@ interface PendingRequest {
   timer: number;
 }
 
+const DEFAULT_STALE_AFTER_MS = 15_000;
+const BACKGROUND_FORCE_RECONNECT_MS = 10_000;
+const RECONNECT_DELAYS_MS = [500, 1000, 2000, 4000, 5000] as const;
+
 export class DashboardWsClient {
   private ws: WebSocket | null = null;
   private reqCounter = 0;
   private pending = new Map<string, PendingRequest>();
   private eventListeners = new Set<EventListener>();
   private statusListeners = new Set<StatusListener>();
+  private reconnectListeners = new Set<ReconnectListener>();
   private reconnectTimer: number | null = null;
+  private reconnectAttempt = 0;
+  private hasOpenedOnce = false;
   private closedManually = false;
   private connected = false;
+  private lastMessageAt = 0;
+  private lastHiddenAt: number | null = null;
+  private lifecycleBound = false;
   private lastSubscription: {
     clientPanelId: string;
     cwd: string;
@@ -59,6 +70,13 @@ export class DashboardWsClient {
     };
   }
 
+  public onReconnect(listener: ReconnectListener): () => void {
+    this.reconnectListeners.add(listener);
+    return () => {
+      this.reconnectListeners.delete(listener);
+    };
+  }
+
   private setConnected(next: boolean): void {
     if (this.connected === next) {
       return;
@@ -69,17 +87,110 @@ export class DashboardWsClient {
     }
   }
 
-  public connect(): void {
-    this.closedManually = false;
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+  private readonly handleVisibilityChange = (): void => {
+    if (typeof document === 'undefined') {
       return;
     }
+    if (document.visibilityState === 'hidden') {
+      this.lastHiddenAt = Date.now();
+      return;
+    }
+    if (this.closedManually) {
+      return;
+    }
+    const hiddenMs = this.lastHiddenAt === null ? 0 : Date.now() - this.lastHiddenAt;
+    this.lastHiddenAt = null;
+    if (hiddenMs >= BACKGROUND_FORCE_RECONNECT_MS) {
+      this.forceReconnect();
+    } else {
+      this.ensureConnected();
+    }
+  };
+
+  private readonly handlePageShow = (event: PageTransitionEvent): void => {
+    if (this.closedManually) {
+      return;
+    }
+    if (event.persisted) {
+      this.forceReconnect();
+    } else {
+      this.ensureConnected();
+    }
+  };
+
+  private readonly handleOnline = (): void => {
+    if (this.closedManually) {
+      return;
+    }
+    this.forceReconnect();
+  };
+
+  private bindLifecycleListeners(): void {
+    if (this.lifecycleBound) {
+      return;
+    }
+    this.lifecycleBound = true;
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pageshow', this.handlePageShow);
+      window.addEventListener('online', this.handleOnline);
+    }
+  }
+
+  private unbindLifecycleListeners(): void {
+    if (!this.lifecycleBound) {
+      return;
+    }
+    this.lifecycleBound = false;
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    }
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('pageshow', this.handlePageShow);
+      window.removeEventListener('online', this.handleOnline);
+    }
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private rejectAllPending(reason: string): void {
+    for (const [id, entry] of this.pending.entries()) {
+      window.clearTimeout(entry.timer);
+      entry.reject(new Error(reason));
+      this.pending.delete(id);
+    }
+  }
+
+  public connect(): void {
+    this.closedManually = false;
+    this.bindLifecycleListeners();
+    if (
+      this.ws &&
+      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
+    ) {
+      return;
+    }
+    this.clearReconnectTimer();
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${protocol}//${window.location.host}/ws`;
     const ws = new WebSocket(url);
     this.ws = ws;
 
     ws.addEventListener('open', () => {
+      if (this.ws !== ws) {
+        return;
+      }
+      const isReconnect = this.hasOpenedOnce;
+      this.hasOpenedOnce = true;
+      this.reconnectAttempt = 0;
+      this.lastMessageAt = Date.now();
       this.setConnected(true);
       if (this.lastSubscription) {
         this.sendRaw({
@@ -88,9 +199,18 @@ export class DashboardWsClient {
           unreadCount: 0,
         });
       }
+      if (isReconnect) {
+        for (const listener of this.reconnectListeners) {
+          listener();
+        }
+      }
     });
 
     ws.addEventListener('message', (event) => {
+      if (this.ws !== ws) {
+        return;
+      }
+      this.lastMessageAt = Date.now();
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(String(event.data)) as Record<string, unknown>;
@@ -120,13 +240,12 @@ export class DashboardWsClient {
     });
 
     ws.addEventListener('close', () => {
+      if (this.ws !== ws) {
+        return;
+      }
       this.ws = null;
       this.setConnected(false);
-      for (const [id, entry] of this.pending.entries()) {
-        window.clearTimeout(entry.timer);
-        entry.reject(new Error('WebSocket disconnected'));
-        this.pending.delete(id);
-      }
+      this.rejectAllPending('WebSocket disconnected');
       if (!this.closedManually) {
         this.scheduleReconnect();
       }
@@ -137,29 +256,78 @@ export class DashboardWsClient {
     });
   }
 
+  /**
+   * Immediately closes any existing/zombie WebSocket, rejects hanging RPCs so
+   * callers can retry right away, and opens a fresh connection.
+   */
+  public forceReconnect(): void {
+    this.closedManually = false;
+    this.clearReconnectTimer();
+    const prev = this.ws;
+    this.ws = null;
+    this.setConnected(false);
+    this.rejectAllPending('WebSocket reconnecting');
+    if (prev) {
+      try {
+        prev.close();
+      } catch {
+        // ignore close errors on zombie sockets
+      }
+    }
+    this.reconnectAttempt = 0;
+    this.connect();
+  }
+
+  /**
+   * Ensures there is a live WebSocket connection. If the socket is still marked
+   * OPEN but has not received any frame for `staleAfterMs` (common after mobile
+   * OS suspension), forces a fresh reconnect.
+   */
+  public ensureConnected(options?: { staleAfterMs?: number }): void {
+    if (this.closedManually) {
+      return;
+    }
+    const staleAfterMs = options?.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
+    if (!this.ws || (this.ws.readyState !== WebSocket.OPEN && this.ws.readyState !== WebSocket.CONNECTING)) {
+      this.clearReconnectTimer();
+      this.connect();
+      return;
+    }
+    if (
+      this.ws.readyState === WebSocket.OPEN &&
+      this.lastMessageAt > 0 &&
+      Date.now() - this.lastMessageAt >= staleAfterMs
+    ) {
+      this.forceReconnect();
+    }
+  }
+
   private scheduleReconnect(): void {
     if (this.reconnectTimer !== null) {
       return;
     }
+    const delay =
+      RECONNECT_DELAYS_MS[Math.min(this.reconnectAttempt, RECONNECT_DELAYS_MS.length - 1)]!;
+    this.reconnectAttempt += 1;
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
       if (!this.closedManually) {
         this.connect();
       }
-    }, 2000);
+    }, delay);
   }
 
   public disconnect(): void {
     this.closedManually = true;
-    if (this.reconnectTimer !== null) {
-      window.clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    if (this.ws) {
-      this.ws.close();
-      this.ws = null;
+    this.unbindLifecycleListeners();
+    this.clearReconnectTimer();
+    const prev = this.ws;
+    this.ws = null;
+    if (prev) {
+      prev.close();
     }
     this.setConnected(false);
+    this.rejectAllPending('WebSocket disconnected');
   }
 
   private sendRaw(payload: Record<string, unknown>): void {

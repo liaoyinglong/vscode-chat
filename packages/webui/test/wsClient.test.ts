@@ -124,7 +124,7 @@ describe('DashboardWsClient', () => {
     await expect(pending).rejects.toThrow('WebSocket disconnected');
     expect(client.isConnected()).toBe(false);
 
-    vi.advanceTimersByTime(2000);
+    vi.advanceTimersByTime(500);
     expect(FakeWebSocket.instances).toHaveLength(2);
     const ws2 = FakeWebSocket.instances[1]!;
     ws2.open();
@@ -141,6 +141,85 @@ describe('DashboardWsClient', () => {
     expect(resub.sessionId).toBe('sess-1');
 
     client.disconnect();
+  });
+
+  it('forces reconnect after long background suspension, fires onReconnect, and detects stale sockets', async () => {
+    const docListeners = new Map<string, Set<() => void>>();
+    const winListeners = new Map<string, Set<(ev?: unknown) => void>>();
+    let visibilityState: 'visible' | 'hidden' = 'visible';
+
+    vi.stubGlobal('document', {
+      get visibilityState() {
+        return visibilityState;
+      },
+      addEventListener(type: string, fn: () => void) {
+        const set = docListeners.get(type) ?? new Set();
+        set.add(fn);
+        docListeners.set(type, set);
+      },
+      removeEventListener(type: string, fn: () => void) {
+        docListeners.get(type)?.delete(fn);
+      },
+    });
+    vi.stubGlobal('window', {
+      location: { protocol: 'http:', host: '127.0.0.1:4310' },
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+      addEventListener(type: string, fn: (ev?: unknown) => void) {
+        const set = winListeners.get(type) ?? new Set();
+        set.add(fn);
+        winListeners.set(type, set);
+      },
+      removeEventListener(type: string, fn: (ev?: unknown) => void) {
+        winListeners.get(type)?.delete(fn);
+      },
+    });
+
+    const client = new DashboardWsClient();
+    const reconnects: number[] = [];
+    client.onReconnect(() => reconnects.push(Date.now()));
+
+    client.connect();
+    const ws1 = FakeWebSocket.instances[0]!;
+    ws1.open();
+    expect(reconnects).toHaveLength(0);
+
+    // Simulate a pending request hanging while phone goes to background for 15s (< 30s RPC timeout)
+    const hanging = client.request('dashboard/get', { range: 'day' });
+    visibilityState = 'hidden';
+    docListeners.get('visibilitychange')?.forEach((fn) => fn());
+
+    vi.advanceTimersByTime(15_000);
+    visibilityState = 'visible';
+    docListeners.get('visibilitychange')?.forEach((fn) => fn());
+
+    await expect(hanging).rejects.toThrow('WebSocket reconnecting');
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    const ws2 = FakeWebSocket.instances[1]!;
+    ws2.open();
+    expect(reconnects).toHaveLength(1);
+
+    // Stale OPEN socket triggers forceReconnect via ensureConnected
+    vi.advanceTimersByTime(20_000);
+    client.ensureConnected({ staleAfterMs: 15_000 });
+    expect(FakeWebSocket.instances).toHaveLength(3);
+    const ws3 = FakeWebSocket.instances[2]!;
+    ws3.open();
+    expect(reconnects).toHaveLength(2);
+
+    // bfcache pageshow forces reconnect
+    winListeners.get('pageshow')?.forEach((fn) => fn({ persisted: true }));
+    expect(FakeWebSocket.instances).toHaveLength(4);
+    const ws4 = FakeWebSocket.instances[3]!;
+    ws4.open();
+    expect(reconnects).toHaveLength(3);
+
+    // online event forces reconnect
+    winListeners.get('online')?.forEach((fn) => fn());
+    expect(FakeWebSocket.instances).toHaveLength(5);
+
+    client.disconnect();
+    vi.unstubAllGlobals();
   });
 
   it('rejects on RPC timeout, dispatches events, and ignores invalid JSON', async () => {
