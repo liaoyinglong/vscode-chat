@@ -1,5 +1,13 @@
 # Daemon Effect v4 Migration Roadmap
 
+> **状态：已完成并上线运行（2026-12-19）**
+>
+> - 实际安装的 `effect@4.2.1` 使用 `Context.Service`（无 `ServiceMap` 模块），`@effect/vitest@4.2.1` 原生兼容 Vitest 5，`@effect/platform-node/NodeWS` 托管 `WebSocket` / `WebSocketServer`（已移除直接依赖 `ws`、`@types/ws`、`hono`、`@hono/node-server`、`@hono/zod-validator`、`zod`）。
+> - `packages/daemon` 已由 `mainRuntime.ts` 的 `makeDaemonMainLayer` 驱动运行（`daemon.log` 为单一写入者 NDJSON 异步管道），`httpApp.ts` 已收缩为极简基础设施外壳，所有业务接口已收敛至强类型 WS RPC 并完成 `packages/webui` 切换。
+> - `apps/vscode` 已通过 `@vscode-chat/daemon/client` 隔离服务端运行时（`dist/extension.js` 中 `platform-node` / `node:sqlite` 命中数为 0）。
+> - Vite 8（Rolldown）打包 `effect/Schema` 实测：app 模式仅 `72.86 kB | gzip: 24.18 kB`；lib 模式未 tree-shake 前可达 `2609.46 kB | gzip: 618.68 kB`，后续若扩展端直接消费 `effect/Schema` 需留意 Rolldown tree-shaking 配置。
+> - 提交记录：`e339271`、`9e0217a`、`905e5d1`、`e801a3a`。
+
 ## 1. 背景与目标
 
 当前 `packages/daemon`（约 8,700 行源码，17 个 Vitest 测试文件 / 89 个用例）存在两个核心痛点：

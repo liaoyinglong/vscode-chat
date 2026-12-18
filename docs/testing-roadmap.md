@@ -4,10 +4,10 @@ Current baseline uses **Vitest** (`vitest run`) to cover pure helpers, storage, 
 
 ## Done (Unit / Integration)
 
-- `packages/shared` (13 tests): `detectCacheDrop`, `normalizeFileUriPath`, `parseFileReference`
-- `packages/daemon` (38 tests): `sqliteStore`, `sessionStore`, `config`, `skillScanner`, `keepalive`, `workspaceRuntime`, `server`, `acpClient`, `piBackend`, `usageService`, `lifecycle`
-- `apps/vscode` extension (5 tests): `workspaceContext`, `daemonClient`
-- `apps/vscode` webview (21 tests): `slashTrigger`, `inlineImages`, `toolCallFormat`, `chatStore`
+- `packages/shared` (20 tests): `fileLink`, `protocol`
+- `packages/daemon` (113+ tests): `sqliteStore`, `sessionStore`, `config`, `skillScanner`, `keepalive`, `workspaceRuntime`, `server`, `acpClient`, `piBackend`, `usageService`, `lifecycle`, `historyContext`, `modelConfigCache`, `modelPricingService`, `pairing`, `sessionRead`, `sessionSend`, `effectPoc`, `telemetry`, `m2Services`, `m3Runtime`, `m4Orchestration`, `m5aTransport`, `m5bWsRpc`, `mainRuntime`
+- `packages/webui` (6 tests): `activeSteps`, `sessionCopy`
+- `apps/vscode` extension (42+ tests): `workspaceContext`, `daemonClient`, `chatStore`, `slashTrigger`, `inlineImages`, `toolCallFormat`, `composerDnd`, `dragPasteboard`
 
 ## Remaining Unit / Integration
 
