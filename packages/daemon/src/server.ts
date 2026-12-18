@@ -18,6 +18,7 @@ import type {
 } from '@vscode-chat/shared/daemonProtocol';
 import type { AgentId, AgentMessageFrom, PersistedSession } from '@vscode-chat/shared/protocol';
 import { WebSocket, WebSocketServer } from '@effect/platform-node/NodeWS';
+import { Effect, type Layer } from 'effect';
 import {
   type DaemonConfig,
   generatePairingTokenRecord,
@@ -38,6 +39,7 @@ import {
 } from './sessionMessaging.js';
 import { formatKeepalivePrompt, type OpenSessionDescriptor } from './keepalive.js';
 import { ModelPricingService } from './modelPricingService.js';
+import { makePairingServiceLayer, PairingService } from './pairingService.js';
 import { type DashboardUsageRange, resolveUsageRange } from './sqliteStore.js';
 import { DaemonQuotaCache } from './usageService.js';
 import { type WorkspaceRuntime, WorkspaceRuntimeManager } from './workspaceRuntime.js';
@@ -85,6 +87,7 @@ export class DaemonServer {
   private config: DaemonConfig;
   private readonly quotaCache: DaemonQuotaCache;
   private readonly modelPricing: ModelPricingService;
+  private readonly pairingLayer: Layer.Layer<PairingService>;
   private readonly workspaceManager: WorkspaceRuntimeManager;
   private readonly httpServer: http.Server;
   private readonly wss: WebSocketServer;
@@ -108,6 +111,15 @@ export class DaemonServer {
         homeDir: this.homeDir,
         log: this.log,
       });
+    this.pairingLayer = makePairingServiceLayer({
+      getLanInfo: () => this.getLanInfo(),
+      setLanEnabled: (enabled) => {
+        this.updateConfig({ lanEnabled: enabled });
+      },
+      listTokens: () => this.listPairingTokenSummaries(),
+      createToken: (label) => this.createPairingToken(label),
+      revokeToken: (id) => this.revokePairingToken(id),
+    });
     this.quotaCache = new DaemonQuotaCache({
       getAgyCommand: () => this.config.agyCommand,
       onUpdated: (quotas) => {
@@ -1614,58 +1626,66 @@ export class DaemonServer {
       }
 
       case 'pairing/get': {
-        if (!auth.isLoopback) {
-          throw new Error('Pairing administration is only accessible from localhost');
-        }
-        return {
-          lan: this.getLanInfo(),
-          tokens: this.listPairingTokenSummaries(),
-        } satisfies DaemonRpcResponseMap['pairing/get'];
+        return Effect.runPromise(
+          Effect.gen(function* () {
+            const pairing = yield* PairingService;
+            const lan = yield* pairing.getLanInfo;
+            const tokens = yield* pairing.listTokens(auth.isLoopback);
+            return { lan, tokens } satisfies DaemonRpcResponseMap['pairing/get'];
+          }).pipe(Effect.provide(this.pairingLayer))
+        );
       }
 
       case 'pairing/setLan': {
-        if (!auth.isLoopback) {
-          throw new Error('Pairing administration is only accessible from localhost');
-        }
         const params = rawParams as DaemonRpcRequestMap['pairing/setLan'];
-        this.updateConfig({ lanEnabled: params.enabled });
-        return { ok: true, lan: this.getLanInfo() } satisfies DaemonRpcResponseMap['pairing/setLan'];
+        return Effect.runPromise(
+          Effect.gen(function* () {
+            const pairing = yield* PairingService;
+            const lan = yield* pairing.setLanEnabled(params.enabled, auth.isLoopback);
+            return { ok: true, lan } satisfies DaemonRpcResponseMap['pairing/setLan'];
+          }).pipe(Effect.provide(this.pairingLayer))
+        );
       }
 
       case 'pairing/createToken': {
-        if (!auth.isLoopback) {
-          throw new Error('Pairing administration is only accessible from localhost');
-        }
         const params = (rawParams ?? {}) as DaemonRpcRequestMap['pairing/createToken'];
-        const created = this.createPairingToken(params.label);
-        const lan = this.getLanInfo();
-        const pairingUrls = lan.urls.map(
-          (u) => `${u}?token=${encodeURIComponent(created.token)}`
+        return Effect.runPromise(
+          Effect.gen(function* () {
+            const pairing = yield* PairingService;
+            const created = yield* pairing.createToken(params.label, auth.isLoopback);
+            const lan = yield* pairing.getLanInfo;
+            const pairingUrls = lan.urls.map(
+              (u) => `${u}?token=${encodeURIComponent(created.token)}`
+            );
+            return {
+              ok: true,
+              token: created,
+              summary: {
+                id: created.id,
+                label: created.label,
+                createdAt: created.createdAt,
+                lastUsedAt: created.lastUsedAt,
+                tokenPrefix: created.token.slice(0, 6),
+              },
+              pairingUrls,
+              localhostUrl: `http://127.0.0.1:${lan.port}/dashboard?token=${encodeURIComponent(created.token)}`,
+            } satisfies DaemonRpcResponseMap['pairing/createToken'];
+          }).pipe(Effect.provide(this.pairingLayer))
         );
-        return {
-          ok: true,
-          token: created,
-          summary: {
-            id: created.id,
-            label: created.label,
-            createdAt: created.createdAt,
-            lastUsedAt: created.lastUsedAt,
-            tokenPrefix: created.token.slice(0, 6),
-          },
-          pairingUrls,
-          localhostUrl: `http://127.0.0.1:${lan.port}/dashboard?token=${encodeURIComponent(created.token)}`,
-        } satisfies DaemonRpcResponseMap['pairing/createToken'];
       }
 
       case 'pairing/revokeToken': {
-        if (!auth.isLoopback) {
-          throw new Error('Pairing administration is only accessible from localhost');
-        }
         const params = rawParams as DaemonRpcRequestMap['pairing/revokeToken'];
-        if (!this.revokePairingToken(params.id)) {
-          throw new Error('Token not found');
-        }
-        return { ok: true, id: params.id } satisfies DaemonRpcResponseMap['pairing/revokeToken'];
+        return Effect.runPromise(
+          Effect.gen(function* () {
+            const pairing = yield* PairingService;
+            const removed = yield* pairing.revokeToken(params.id, auth.isLoopback);
+            if (!removed) {
+              throw new Error('Token not found');
+            }
+            return { ok: true, id: params.id } satisfies DaemonRpcResponseMap['pairing/revokeToken'];
+          }).pipe(Effect.provide(this.pairingLayer))
+        );
       }
 
       default:
