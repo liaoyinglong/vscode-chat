@@ -3,7 +3,10 @@ import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js';
 import {
   ChatHostProvider,
   ChatTimeline,
+  CheckIcon,
   Composer,
+  CopyIcon,
+  copySessionReadPrompt,
   HistoryIcon,
   OpenTabIcon,
   PlusIcon,
@@ -199,6 +202,13 @@ const styles = stylex.create({
 
 export function App() {
   const [historyOpen, setHistoryOpen] = createSignal(false);
+  const [headerCopied, setHeaderCopied] = createSignal(false);
+  let headerCopyTimer: number | undefined;
+  onCleanup(() => {
+    if (headerCopyTimer !== undefined) {
+      window.clearTimeout(headerCopyTimer);
+    }
+  });
   const [pendingQuote, setPendingQuote] = createSignal<{
     seq: number;
     text: string;
@@ -390,6 +400,36 @@ export function App() {
         </div>
 
         <div {...stylex.props(styles.headerActions)}>
+          <Show when={chatState.activeSessionId}>
+            {(sid) => (
+              <button
+                type="button"
+                title={
+                  headerCopied()
+                    ? 'Copied session read prompt'
+                    : 'Copy session read prompt for external agent'
+                }
+                aria-label="Copy session read prompt"
+                {...stylex.props(styles.ghostBtn, styles.ghostIconBtn)}
+                onClick={() => {
+                  void copySessionReadPrompt(sid(), getActiveSession()?.title).then((ok) => {
+                    if (!ok) return;
+                    setHeaderCopied(true);
+                    if (headerCopyTimer !== undefined) {
+                      window.clearTimeout(headerCopyTimer);
+                    }
+                    headerCopyTimer = window.setTimeout(() => {
+                      setHeaderCopied(false);
+                    }, 1500);
+                  });
+                }}
+              >
+                <Show when={headerCopied()} fallback={<CopyIcon size={13} />}>
+                  <CheckIcon size={13} />
+                </Show>
+              </button>
+            )}
+          </Show>
           <button
             ref={historyBtnRef}
             type="button"

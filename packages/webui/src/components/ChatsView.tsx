@@ -14,7 +14,10 @@ import { wsClient, type WsEventEnvelope } from '../wsClient';
 import {
   ChatHostProvider,
   ChatTimeline,
+  CheckIcon,
   Composer,
+  CopyIcon,
+  copySessionReadPrompt,
   type ChatTurn as SharedChatTurn,
 } from '../chat';
 import type {
@@ -850,6 +853,33 @@ const styles = stylex.create({
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
   },
+  headerRight: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 0,
+  },
+  copySessionBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 28,
+    height: 28,
+    borderRadius: 7,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: 'var(--line)',
+    backgroundColor: {
+      default: 'var(--bg)',
+      ':hover': 'var(--surface-sunken)',
+    },
+    color: {
+      default: 'var(--muted)',
+      ':hover': 'var(--text)',
+    },
+    cursor: 'pointer',
+    flexShrink: 0,
+  },
   modelSelect: {
     height: 28,
     maxWidth: 185,
@@ -935,6 +965,13 @@ export function ChatsView(props: ChatsViewProps) {
     props.initialWorkspace ? [props.initialWorkspace] : []
   );
   const [activeSessionId, setActiveSessionId] = createSignal<string | null>(props.initialSessionId ?? null);
+  const [sessionCopied, setSessionCopied] = createSignal(false);
+  let sessionCopyTimer: number | undefined;
+  onCleanup(() => {
+    if (sessionCopyTimer !== undefined) {
+      window.clearTimeout(sessionCopyTimer);
+    }
+  });
   const [turns, setTurns] = createSignal<ChatTurn[]>([]);
   const [streaming, setStreaming] = createSignal(false);
   const [sessionConfig, setSessionConfig] = createSignal<SessionConfigState | null>(null);
@@ -1781,24 +1818,56 @@ export function ChatsView(props: ChatsViewProps) {
               </Show>
             </div>
           </div>
-          <Show when={activeSessionId() ? modelOption() : null}>
-            {(opt) => (
-              <select
-                {...stylex.props(styles.modelSelect)}
-                aria-label="Model"
-                value={opt().currentValue ?? ''}
-                onChange={(ev) => void handleModelChange(ev.currentTarget.value)}
-              >
-                <For each={opt().options ?? []}>
-                  {(choice) => (
-                    <option value={choice.value} selected={choice.value === (opt().currentValue ?? '')}>
-                      {choice.name}
-                    </option>
-                  )}
-                </For>
-              </select>
-            )}
-          </Show>
+          <div {...stylex.props(styles.headerRight)}>
+            <Show when={activeSessionId()}>
+              {(sid) => (
+                <button
+                  type="button"
+                  title={
+                    sessionCopied()
+                      ? 'Copied session read prompt'
+                      : 'Copy session read prompt for external agent'
+                  }
+                  aria-label="Copy session read prompt"
+                  {...stylex.props(styles.copySessionBtn)}
+                  onClick={() => {
+                    void copySessionReadPrompt(sid(), activeSession()?.title).then((ok) => {
+                      if (!ok) return;
+                      setSessionCopied(true);
+                      if (sessionCopyTimer !== undefined) {
+                        window.clearTimeout(sessionCopyTimer);
+                      }
+                      sessionCopyTimer = window.setTimeout(() => {
+                        setSessionCopied(false);
+                      }, 1500);
+                    });
+                  }}
+                >
+                  <Show when={sessionCopied()} fallback={<CopyIcon size={13} />}>
+                    <CheckIcon size={13} />
+                  </Show>
+                </button>
+              )}
+            </Show>
+            <Show when={activeSessionId() ? modelOption() : null}>
+              {(opt) => (
+                <select
+                  {...stylex.props(styles.modelSelect)}
+                  aria-label="Model"
+                  value={opt().currentValue ?? ''}
+                  onChange={(ev) => void handleModelChange(ev.currentTarget.value)}
+                >
+                  <For each={opt().options ?? []}>
+                    {(choice) => (
+                      <option value={choice.value} selected={choice.value === (opt().currentValue ?? '')}>
+                        {choice.name}
+                      </option>
+                    )}
+                  </For>
+                </select>
+              )}
+            </Show>
+          </div>
         </div>
 
         <Show

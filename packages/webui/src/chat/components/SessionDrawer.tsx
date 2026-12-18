@@ -2,7 +2,8 @@ import * as stylex from '@stylexjs/stylex';
 import type { AgentDescriptor, AgentId, HistorySessionSummary } from '@vscode-chat/shared/protocol';
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import type { ChatSessionState } from '../types';
-import { CloseIcon, SearchIcon } from './Icons';
+import { copySessionReadPrompt } from '../utils/sessionCopy';
+import { CheckIcon, CloseIcon, CopyIcon, SearchIcon } from './Icons';
 
 const styles = stylex.create({
   popover: {
@@ -118,6 +119,30 @@ const styles = stylex.create({
     fontWeight: 500,
     padding: '0 6px',
   },
+  copyBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    minWidth: '22px',
+    height: '22px',
+    padding: '0 4px',
+    borderRadius: '5px',
+    borderWidth: 0,
+    borderStyle: 'none',
+    backgroundColor: {
+      default: 'transparent',
+      ':hover': 'color-mix(in srgb, var(--vscode-foreground, #888) 14%, transparent)',
+    },
+    color: {
+      default: 'var(--vscode-descriptionForeground, #71717a)',
+      ':hover': 'var(--vscode-foreground, #e4e4e7)',
+    },
+    cursor: 'pointer',
+    flexShrink: 0,
+  },
+  copyBtnDone: {
+    color: 'var(--vscode-testing-iconPassed, #22c55e)',
+  },
   rowActive: {
     backgroundColor: 'var(--vscode-list-activeSelectionBackground, rgba(59, 130, 246, 0.16))',
     borderColor: 'var(--vscode-focusBorder, #3b82f6)',
@@ -209,6 +234,14 @@ export function SessionDrawer(props: {
   let searchInputRef: HTMLInputElement | undefined;
   const [query, setQuery] = createSignal('');
   const [confirmDeleteKey, setConfirmDeleteKey] = createSignal<string | null>(null);
+  const [copiedKey, setCopiedKey] = createSignal<string | null>(null);
+  let copyTimer: number | undefined;
+
+  onCleanup(() => {
+    if (copyTimer !== undefined) {
+      window.clearTimeout(copyTimer);
+    }
+  });
 
   const agentLabel = (agentId?: AgentId): string | undefined => {
     if (!agentId) return undefined;
@@ -388,6 +421,37 @@ export function SessionDrawer(props: {
                             : formatUpdatedAt(session.updatedAt)}
                       </span>
                     </span>
+                  </button>
+                  <button
+                    type="button"
+                    title={
+                      copiedKey() === key()
+                        ? 'Copied session read prompt'
+                        : 'Copy session read prompt for external agent'
+                    }
+                    aria-label={`Copy session read prompt ${session.title}`}
+                    {...stylex.props(
+                      styles.copyBtn,
+                      copiedKey() === key() && styles.copyBtnDone
+                    )}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const k = key();
+                      void copySessionReadPrompt(session.id, session.title).then((ok) => {
+                        if (!ok) return;
+                        setCopiedKey(k);
+                        if (copyTimer !== undefined) {
+                          window.clearTimeout(copyTimer);
+                        }
+                        copyTimer = window.setTimeout(() => {
+                          setCopiedKey((cur) => (cur === k ? null : cur));
+                        }, 1500);
+                      });
+                    }}
+                  >
+                    <Show when={copiedKey() === key()} fallback={<CopyIcon size={11} />}>
+                      <CheckIcon size={11} />
+                    </Show>
                   </button>
                   <button
                     type="button"
