@@ -110,6 +110,7 @@ function createTestApp(opts: { remoteAddress: string; homeDir: string; workspace
       return true;
     },
     refreshQuotas: async () => ({}),
+    readSession: async () => null,
     requestShutdown: () => {},
   });
 

@@ -9,7 +9,7 @@ import type {
   PairingTokenRecord,
   PairingTokenSummary,
 } from '@vscode-chat/shared/daemonProtocol';
-import type { AgentId } from '@vscode-chat/shared/protocol';
+import type { AgentId, PersistedTurn } from '@vscode-chat/shared/protocol';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { DaemonConfig } from './config.js';
@@ -67,6 +67,18 @@ export interface KnownWorkspacePayload {
   sessionCount: number;
 }
 
+export interface ReadSessionResult {
+  sessionId: string;
+  agentId: AgentId;
+  workspaceKey: string;
+  cwd: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  formattedText?: string;
+  turns?: PersistedTurn[];
+}
+
 export interface DaemonHttpDeps {
   isLoopbackAddress: (remoteAddress?: string) => boolean;
   isLanEnabled: () => boolean;
@@ -92,6 +104,10 @@ export interface DaemonHttpDeps {
   addKnownWorkspace: (cwd: string) => { cwd: string; workspaceKey: string; name: string };
   removeKnownWorkspace: (cwd: string) => boolean;
   refreshQuotas: () => Promise<unknown>;
+  readSession: (
+    sessionId: string,
+    options: { full: boolean; raw: boolean }
+  ) => Promise<ReadSessionResult | null>;
   requestShutdown: () => void;
 }
 
@@ -112,6 +128,10 @@ const sessionKeepaliveBodySchema = z.object({
 });
 const pauseBodySchema = z.object({
   paused: z.boolean(),
+});
+const sessionReadQuerySchema = z.object({
+  full: z.enum(['1', 'true']).optional(),
+  raw: z.enum(['1', 'true']).optional(),
 });
 const bulkBodySchema = z.object({
   enabled: z.boolean(),
@@ -387,6 +407,33 @@ export function createDaemonHttpApp(deps: DaemonHttpDeps) {
       }
       return c.json({ workspaces: deps.listKnownWorkspaces() }, 200);
     })
+    .get(
+      '/api/sessions/:id',
+      zValidator('query', sessionReadQuerySchema),
+      async (c) => {
+        if (
+          !isAuthorizedDashboard(
+            c.env.incoming,
+            c.req.header('authorization'),
+            c.req.header('cookie')
+          )
+        ) {
+          return c.json({ error: 'Unauthorized' }, 401);
+        }
+        const id = c.req.param('id').trim();
+        if (!id) {
+          return c.json({ error: 'Session ID is required' }, 400);
+        }
+        const query = c.req.valid('query');
+        const full = query.full === '1' || query.full === 'true';
+        const raw = query.raw === '1' || query.raw === 'true';
+        const result = await deps.readSession(id, { full, raw });
+        if (!result) {
+          return c.json({ error: 'Session not found' }, 404);
+        }
+        return c.json(result, 200);
+      }
+    )
     .post(
       '/api/workspaces',
       async (c, next) => {

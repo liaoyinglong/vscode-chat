@@ -1,5 +1,8 @@
 #!/usr/bin/env node
+import * as fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { getDaemonHomeDir } from './config.js';
+import type { ReadSessionResult } from './httpApp.js';
 import {
   appendDaemonLog,
   ensureDaemonRunning,
@@ -7,12 +10,16 @@ import {
   getRunningDaemon,
   removeDaemonState,
   requestDaemonShutdown,
+  toClientHost,
   writeDaemonState,
 } from './lifecycle.js';
 import { DAEMON_VERSION, DEFAULT_DAEMON_PORT, DaemonServer } from './server.js';
 
-interface ParsedArgs {
+export interface ParsedArgs {
   command: string;
+  sessionId?: string;
+  full: boolean;
+  raw: boolean;
   foreground: boolean;
   ifRunning: boolean;
   json: boolean;
@@ -21,14 +28,21 @@ interface ParsedArgs {
   homeDir?: string;
 }
 
-function parseArgs(argv: string[]): ParsedArgs {
+export function parseArgs(argv: string[]): ParsedArgs {
   const args = argv.slice(2);
   let cursor = 0;
   let command = args[cursor] ?? 'help';
   if (command === 'daemon') {
     cursor += 1;
     command = args[cursor] ?? 'status';
+  } else if (command === 'session') {
+    cursor += 1;
+    const sub = args[cursor] ?? 'help';
+    command = sub === 'read' ? 'session:read' : `session:${sub}`;
   }
+  let sessionId: string | undefined;
+  let full = false;
+  let raw = false;
   let foreground = false;
   let ifRunning = false;
   let json = false;
@@ -44,37 +58,46 @@ function parseArgs(argv: string[]): ParsedArgs {
       ifRunning = true;
     } else if (token === '--json') {
       json = true;
+    } else if (token === '--full') {
+      full = true;
+    } else if (token === '--raw') {
+      raw = true;
     } else if (token === '--host' && args[i + 1]) {
       host = args[++i];
     } else if (token === '--port' && args[i + 1]) {
       port = Number.parseInt(args[++i], 10) || 0;
     } else if (token === '--home' && args[i + 1]) {
       homeDir = args[++i];
+    } else if (command === 'session:read' && !token.startsWith('-') && !sessionId) {
+      sessionId = token;
     }
   }
 
-  return { command, foreground, ifRunning, json, host, port, homeDir };
+  return { command, sessionId, full, raw, foreground, ifRunning, json, host, port, homeDir };
 }
 
 function printUsage(): void {
   console.log(
     [
-      'Usage: duneagent daemon <command> [options]',
+      'Usage: duneagent <command> [options]',
       '',
       'Commands:',
-      '  daemon start    Start the resident daemon (or report if already running)',
-      '  daemon stop     Stop the running daemon',
-      '  daemon restart  Restart the daemon (use --if-running to skip if stopped)',
-      '  daemon status   Show daemon status',
-      '  version         Show duneagent version',
+      '  daemon start             Start the resident daemon (or report if already running)',
+      '  daemon stop              Stop the running daemon',
+      '  daemon restart           Restart the daemon (use --if-running to skip if stopped)',
+      '  daemon status            Show daemon status',
+      '  session read <id>        Read cleaned session history (auto-starts daemon if stopped)',
+      '  version                  Show duneagent version',
       '',
       'Options:',
       '  --foreground, -f   Run in foreground instead of detaching',
       '  --if-running       With restart, do nothing if daemon is not running',
+      '  --full             With session read, return full cleaned history without truncation',
+      '  --raw              With session read, return raw turns JSON',
       '  --host <host>      Bind host (default: 0.0.0.0)',
       '  --port <port>      Bind port (default: 53827, falls back if in use)',
       '  --home <dir>       Override config/state directory (~/.config/duneagent)',
-      '  --json             Output status as JSON',
+      '  --json             Output as JSON',
       '  --version, -v      Show duneagent version',
     ].join('\n')
   );
@@ -256,6 +279,49 @@ async function main(): Promise<void> {
       return;
     }
 
+    case 'session:read': {
+      if (!parsed.sessionId) {
+        console.error('Usage: duneagent session read <session-id> [--full] [--raw] [--json]');
+        process.exitCode = 1;
+        return;
+      }
+      const state = await ensureDaemonRunning({
+        homeDir,
+        host: parsed.host,
+        port: parsed.port,
+      });
+      const url = new URL(
+        `http://${toClientHost(state.host)}:${state.port}/api/sessions/${encodeURIComponent(parsed.sessionId)}`
+      );
+      if (parsed.full) {
+        url.searchParams.set('full', '1');
+      }
+      if (parsed.raw) {
+        url.searchParams.set('raw', '1');
+      }
+      const res = await fetch(url, {
+        headers: state.token ? { Authorization: `Bearer ${state.token}` } : undefined,
+      });
+      if (res.status === 404) {
+        console.error(`Session not found: ${parsed.sessionId}`);
+        process.exitCode = 1;
+        return;
+      }
+      if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        console.error(`Failed to read session (${res.status}): ${body || res.statusText}`);
+        process.exitCode = 1;
+        return;
+      }
+      const payload = (await res.json()) as ReadSessionResult;
+      if (parsed.json || parsed.raw) {
+        console.log(JSON.stringify(payload, null, 2));
+      } else {
+        console.log(payload.formattedText ?? '');
+      }
+      return;
+    }
+
     case '--version':
     case '-v':
     case 'version':
@@ -275,7 +341,21 @@ async function main(): Promise<void> {
   }
 }
 
-void main().catch((err) => {
-  console.error(err instanceof Error ? err.message : String(err));
-  process.exitCode = 1;
-});
+function isCliEntrypoint(): boolean {
+  const entry = process.argv[1];
+  if (!entry) {
+    return false;
+  }
+  try {
+    return import.meta.url === pathToFileURL(fs.realpathSync(entry)).href;
+  } catch {
+    return false;
+  }
+}
+
+if (isCliEntrypoint()) {
+  void main().catch((err) => {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+  });
+}

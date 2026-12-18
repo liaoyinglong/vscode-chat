@@ -226,7 +226,7 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
-function toClientHost(host: string): string {
+export function toClientHost(host: string): string {
   if (host === '0.0.0.0') return '127.0.0.1';
   if (host === '::') return '::1';
   return host;

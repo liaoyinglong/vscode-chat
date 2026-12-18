@@ -16,17 +16,19 @@ import type {
   PairingTokenRecord,
   PairingTokenSummary,
 } from '@vscode-chat/shared/daemonProtocol';
-import type { AgentId } from '@vscode-chat/shared/protocol';
+import type { AgentId, PersistedTurn } from '@vscode-chat/shared/protocol';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
   type DaemonConfig,
   generatePairingTokenRecord,
   listLanAddresses,
   loadDaemonConfig,
+  loadWorkspaceState,
   normalizeWorkspacePath,
   saveDaemonConfig,
 } from './config.js';
-import { createDaemonHttpApp } from './httpApp.js';
+import { formatHistoryRefsContext } from './historyContext.js';
+import { createDaemonHttpApp, type ReadSessionResult } from './httpApp.js';
 import { formatKeepalivePrompt, type OpenSessionDescriptor } from './keepalive.js';
 import { ModelPricingService } from './modelPricingService.js';
 import { type DashboardUsageRange, resolveUsageRange } from './sqliteStore.js';
@@ -207,6 +209,7 @@ export class DaemonServer {
       addKnownWorkspace: (cwd) => this.addKnownWorkspace(cwd),
       removeKnownWorkspace: (cwd) => this.removeKnownWorkspace(cwd),
       refreshQuotas: () => this.quotaCache.getAll({ force: true }),
+      readSession: (sessionId, options) => this.readSessionById(sessionId, options),
       requestShutdown: () => {
         setImmediate(() => {
           this.onShutdownRequested?.();
@@ -534,6 +537,100 @@ export class DaemonServer {
     }
     this.config = saveDaemonConfig({ knownWorkspaces: next }, this.homeDir);
     return true;
+  }
+
+  public async readSessionById(
+    sessionId: string,
+    options?: { full?: boolean; raw?: boolean }
+  ): Promise<ReadSessionResult | null> {
+    const trimmed = sessionId.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    const formatFound = (
+      ws: WorkspaceRuntime,
+      agentId: AgentId,
+      session: { id: string; title: string; createdAt: number; updatedAt: number; turns: PersistedTurn[] }
+    ): ReadSessionResult => {
+      const base: ReadSessionResult = {
+        sessionId: session.id,
+        agentId,
+        workspaceKey: ws.workspaceKey,
+        cwd: ws.cwd,
+        title: session.title || 'New Thread',
+        createdAt: session.createdAt,
+        updatedAt: session.updatedAt,
+      };
+      if (options?.raw) {
+        return { ...base, turns: session.turns };
+      }
+      return {
+        ...base,
+        formattedText: formatHistoryRefsContext(
+          [{ title: base.title, agentId, turns: session.turns }],
+          options?.full ? Number.MAX_SAFE_INTEGER : undefined
+        ),
+      };
+    };
+
+    const tryFindLoaded = async (ws: WorkspaceRuntime): Promise<ReadSessionResult | null> => {
+      for (const agentId of ['agy', 'pi'] as const) {
+        if (ws.getRuntime(agentId).store.getSessions().some((s) => s.id === trimmed)) {
+          const loaded = await ws.ensureSessionLoaded(agentId, trimmed);
+          if (loaded) {
+            return formatFound(ws, agentId, loaded);
+          }
+        }
+      }
+      return null;
+    };
+
+    for (const ws of this.workspaceManager.list()) {
+      const hit = await tryFindLoaded(ws);
+      if (hit) {
+        return hit;
+      }
+    }
+
+    const activeKeys = new Set(this.workspaceManager.list().map((w) => w.workspaceKey));
+    const knownCandidateCwds: string[] = [];
+    for (const cwd of this.config.knownWorkspaces) {
+      const key = normalizeWorkspacePath(cwd);
+      if (activeKeys.has(key) || !fs.existsSync(cwd)) {
+        continue;
+      }
+      knownCandidateCwds.push(cwd);
+      const state = loadWorkspaceState(cwd, this.homeDir);
+      for (const agentId of ['agy', 'pi'] as const) {
+        if (state.sessionSummaries[agentId]?.some((s) => s.id === trimmed)) {
+          const ws = this.workspaceManager.getOrCreate(cwd);
+          const loaded = await ws.ensureSessionLoaded(agentId, trimmed);
+          if (loaded) {
+            return formatFound(ws, agentId, loaded);
+          }
+        }
+      }
+    }
+
+    for (const ws of this.workspaceManager.list()) {
+      await Promise.allSettled([ws.syncSessions('agy'), ws.syncSessions('pi')]);
+      const hit = await tryFindLoaded(ws);
+      if (hit) {
+        return hit;
+      }
+    }
+
+    for (const cwd of knownCandidateCwds) {
+      const ws = this.workspaceManager.getOrCreate(cwd);
+      await Promise.allSettled([ws.syncSessions('agy'), ws.syncSessions('pi')]);
+      const hit = await tryFindLoaded(ws);
+      if (hit) {
+        return hit;
+      }
+    }
+
+    return null;
   }
 
   private isLoopbackAddress(remoteAddress?: string): boolean {
