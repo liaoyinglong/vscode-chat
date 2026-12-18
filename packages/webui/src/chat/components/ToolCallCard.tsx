@@ -1,8 +1,13 @@
 import * as stylex from '@stylexjs/stylex';
-import { createEffect, createSignal, For, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import { useChatHost } from '../hostContext';
 import type { ToolCallItem } from '../types';
-import { formatToolCallTitle } from '../utils/toolCallFormat';
+import {
+  formatToolCallTitle,
+  getToolFileReference,
+  groupCodemodeToolCalls,
+  type GroupedToolCallEntry,
+} from '../utils/toolCallFormat';
 import { ChevronDownIcon } from './Icons';
 
 const styles = stylex.create({
@@ -112,6 +117,18 @@ const styles = stylex.create({
     borderTopStyle: 'solid',
     borderTopColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 10%, transparent)',
   },
+  cardChild: {
+    paddingLeft: '14px',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 2.5%, transparent)',
+  },
+  childGuide: {
+    width: '2px',
+    alignSelf: 'stretch',
+    borderRadius: '1px',
+    backgroundColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 18%, transparent)',
+    flexShrink: 0,
+    marginRight: '2px',
+  },
   header: {
     display: 'flex',
     alignItems: 'center',
@@ -141,10 +158,6 @@ const styles = stylex.create({
     borderColor: 'color-mix(in srgb, var(--vscode-foreground, #888) 16%, transparent)',
     color: 'var(--vscode-descriptionForeground, #71717a)',
     flexShrink: 0,
-  },
-  statusCompleted: {
-    color: 'var(--vscode-testing-iconPassed, #10b981)',
-    borderColor: 'rgba(16, 185, 129, 0.35)',
   },
   statusFailed: {
     color: 'var(--vscode-errorForeground, #ef4444)',
@@ -188,37 +201,70 @@ const styles = stylex.create({
     fontSize: '11px',
     cursor: 'pointer',
   },
+  subCallsBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '3px',
+    padding: '2px 6px',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+  },
+  detailsHint: {
+    fontSize: '11px',
+    color: 'var(--vscode-descriptionForeground, #71717a)',
+    opacity: 0.8,
+    flexShrink: 0,
+  },
 });
 
 export function ToolCallCard(props: {
   item: ToolCallItem;
   embedded?: boolean;
   showDivider?: boolean;
+  isChild?: boolean;
+  childCount?: number;
+  childrenOpen?: boolean;
+  onToggleChildren?: () => void;
   onOpenDetails?: () => void;
 }) {
   const host = useChatHost();
-  const statusStyle = () => {
+  const formatted = () => formatToolCallTitle(props.item);
+  const fileRef = () => getToolFileReference(props.item);
+
+  const renderStatus = () => {
     switch (props.item.status) {
       case 'completed':
-        return styles.statusCompleted;
+        return (
+          <span
+            {...stylex.props(styles.groupDot, styles.dotDone)}
+            title="completed"
+            aria-label="completed"
+          />
+        );
       case 'failed':
-        return styles.statusFailed;
+        return (
+          <span {...stylex.props(styles.statusBadge, styles.statusFailed)}>failed</span>
+        );
       case 'in_progress':
       case 'pending':
-        return styles.statusRunning;
+        return (
+          <span {...stylex.props(styles.statusBadge, styles.statusRunning)}>running</span>
+        );
       default:
-        return undefined;
+        return (
+          <span {...stylex.props(styles.statusBadge)}>
+            {props.item.status ?? props.item.kind ?? 'tool'}
+          </span>
+        );
     }
   };
-
-  const formatted = () => formatToolCallTitle(props.item);
 
   return (
     <div
       {...stylex.props(
         styles.card,
         props.embedded && styles.cardEmbedded,
-        props.showDivider && styles.cardDivider
+        props.showDivider && styles.cardDivider,
+        props.isChild && styles.cardChild
       )}
     >
       <div
@@ -226,17 +272,38 @@ export function ToolCallCard(props: {
         onClick={() => props.onOpenDetails?.()}
       >
         <div {...stylex.props(styles.left)}>
-          <span {...stylex.props(styles.statusBadge, statusStyle())}>
-            {props.item.status ?? props.item.kind ?? 'tool'}
-          </span>
+          <Show when={props.isChild}>
+            <span {...stylex.props(styles.childGuide)} aria-hidden="true" />
+          </Show>
+          {renderStatus()}
           <Show when={formatted().badge}>
             {(badge) => <span {...stylex.props(styles.toolBadge)}>{badge()}</span>}
           </Show>
-          <span {...stylex.props(styles.title)} title={props.item.title}>
+          <span
+            {...stylex.props(styles.title)}
+            title={formatted().fullTitle ?? props.item.title}
+          >
             {formatted().title}
           </span>
         </div>
         <div {...stylex.props(styles.actions)}>
+          <Show when={props.childCount && props.childCount > 0}>
+            <button
+              type="button"
+              aria-expanded={props.childrenOpen}
+              title={props.childrenOpen ? 'Collapse sub-calls' : 'Expand sub-calls'}
+              {...stylex.props(styles.actionBtn, styles.subCallsBtn)}
+              onClick={(e) => {
+                e.stopPropagation();
+                props.onToggleChildren?.();
+              }}
+            >
+              <span>{props.childCount}</span>
+              <span {...stylex.props(styles.chevron, props.childrenOpen && styles.chevronOpen)}>
+                <ChevronDownIcon size={11} />
+              </span>
+            </button>
+          </Show>
           <Show when={props.item.diff}>
             {(diff) => (
               <button
@@ -256,10 +323,76 @@ export function ToolCallCard(props: {
               </button>
             )}
           </Show>
-          <span {...stylex.props(styles.statusBadge)}>Details</span>
+          <Show when={!props.item.diff && fileRef() && host.openFile}>
+            <button
+              type="button"
+              {...stylex.props(styles.actionBtn)}
+              onClick={(e) => {
+                e.stopPropagation();
+                const ref = fileRef();
+                if (ref) {
+                  host.openFile?.(ref);
+                }
+              }}
+            >
+              Open
+            </button>
+          </Show>
+          <span {...stylex.props(styles.detailsHint)}>Details</span>
         </div>
       </div>
     </div>
+  );
+}
+
+function GroupedToolEntryRow(props: {
+  entry: GroupedToolCallEntry;
+  showDivider: boolean;
+  onSelectToolCall?: (index: number) => void;
+}) {
+  const isActiveOrFailed = () => {
+    const items = [props.entry.item, ...props.entry.children.map((c) => c.item)];
+    return items.some(
+      (item) =>
+        item.status === 'in_progress' || item.status === 'pending' || item.status === 'failed'
+    );
+  };
+
+  const [childrenOpen, setChildrenOpen] = createSignal(isActiveOrFailed());
+
+  createEffect(() => {
+    if (isActiveOrFailed()) {
+      setChildrenOpen(true);
+    } else if (props.entry.item.status === 'completed') {
+      setChildrenOpen(false);
+    }
+  });
+
+  return (
+    <>
+      <ToolCallCard
+        item={props.entry.item}
+        embedded
+        showDivider={props.showDivider}
+        childCount={props.entry.children.length}
+        childrenOpen={childrenOpen()}
+        onToggleChildren={() => setChildrenOpen((prev) => !prev)}
+        onOpenDetails={() => props.onSelectToolCall?.(props.entry.index)}
+      />
+      <Show when={childrenOpen() && props.entry.children.length > 0}>
+        <For each={props.entry.children}>
+          {(child) => (
+            <ToolCallCard
+              item={child.item}
+              embedded
+              showDivider
+              isChild
+              onOpenDetails={() => props.onSelectToolCall?.(child.index)}
+            />
+          )}
+        </For>
+      </Show>
+    </>
   );
 }
 
@@ -276,17 +409,22 @@ export function ToolCallGroup(props: {
     setOpen(Boolean(props.defaultExpanded));
   });
 
+  const groupedEntries = createMemo(() => groupCodemodeToolCalls(props.items));
+
   const runningItem = () =>
-    props.items.find((item) => item.status === 'in_progress' || item.status === 'pending');
+    [...props.items]
+      .reverse()
+      .find((item) => item.status === 'in_progress' || item.status === 'pending');
 
   const failedCount = () => props.items.filter((item) => item.status === 'failed').length;
-  const completedCount = () => props.items.filter((item) => item.status === 'completed').length;
+  const completedCount = () =>
+    groupedEntries().filter((entry) => entry.item.status === 'completed').length;
   const diffCount = () => props.items.filter((item) => Boolean(item.diff)).length;
 
   const dotStyle = () => {
     if (runningItem()) return styles.dotRunning;
     if (failedCount() > 0) return styles.dotFailed;
-    if (completedCount() > 0) return styles.dotDone;
+    if (props.items.some((item) => item.status === 'completed')) return styles.dotDone;
     return undefined;
   };
 
@@ -298,14 +436,14 @@ export function ToolCallGroup(props: {
         ? `Running ${formatted.badge} · ${formatted.title}`
         : `Running ${formatted.title}`;
     }
-    const count = props.items.length;
+    const count = groupedEntries().length;
     return `Used ${count} ${count === 1 ? 'tool' : 'tools'}`;
   };
 
   const summaryMeta = () => {
     const parts: string[] = [];
     if (runningItem()) {
-      parts.push(`${completedCount()}/${props.items.length}`);
+      parts.push(`${completedCount()}/${groupedEntries().length}`);
     }
     if (failedCount() > 0) {
       parts.push(`${failedCount()} failed`);
@@ -345,13 +483,12 @@ export function ToolCallGroup(props: {
 
       <Show when={open()}>
         <div {...stylex.props(styles.groupList)}>
-          <For each={props.items}>
-            {(toolCall, idx) => (
-              <ToolCallCard
-                item={toolCall}
-                embedded
+          <For each={groupedEntries()}>
+            {(entry, idx) => (
+              <GroupedToolEntryRow
+                entry={entry}
                 showDivider={idx() > 0}
-                onOpenDetails={() => props.onSelectToolCall?.(idx())}
+                onSelectToolCall={props.onSelectToolCall}
               />
             )}
           </For>

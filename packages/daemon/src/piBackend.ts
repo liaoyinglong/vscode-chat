@@ -753,6 +753,11 @@ export class PiBackend implements AgentBackend {
     messages: Array<Record<string, unknown>>
   ): PersistedTurn[] {
     const turns: PersistedTurn[] = [];
+    const toolCallById = new Map<
+      string,
+      { turnToolCalls: AcpToolCallPayload[]; payload: AcpToolCallPayload }
+    >();
+
     for (let i = 0; i < messages.length; i += 1) {
       const m = messages[i];
       const role = m.role;
@@ -775,13 +780,16 @@ export class PiBackend implements AgentBackend {
           } else if (b.type === 'thinking' && typeof b.thinking === 'string') {
             thought += b.thinking;
           } else if (b.type === 'toolCall') {
-            toolCalls.push({
+            const toolCallId = String(b.id ?? `tc-${i}-${toolCalls.length}`);
+            const payload: AcpToolCallPayload = {
               sessionId,
-              toolCallId: String(b.id ?? `tc-${i}-${toolCalls.length}`),
+              toolCallId,
               title: String(b.name ?? 'tool'),
               status: 'completed',
               rawInput: b.arguments,
-            });
+            };
+            toolCalls.push(payload);
+            toolCallById.set(toolCallId, { turnToolCalls: toolCalls, payload });
           }
         }
         turns.push({
@@ -793,6 +801,34 @@ export class PiBackend implements AgentBackend {
           isStreaming: false,
           createdAt,
         });
+      } else if (role === 'toolResult' && typeof m.toolCallId === 'string') {
+        const entry = toolCallById.get(m.toolCallId);
+        if (!entry) continue;
+        entry.payload.status = m.isError ? 'failed' : 'completed';
+        const rawOutput: Record<string, unknown> = {};
+        if (m.content !== undefined) rawOutput.content = m.content;
+        if (m.details !== undefined) rawOutput.details = m.details;
+        if (Object.keys(rawOutput).length > 0) {
+          entry.payload.rawOutput = rawOutput;
+        }
+        const nested = m.nestedCalls as Record<string, unknown> | undefined;
+        const nestedCalls = Array.isArray(nested?.calls)
+          ? (nested.calls as Array<Record<string, unknown>>)
+          : [];
+        if (entry.payload.title.toLowerCase() === 'codemode' && nestedCalls.length > 0) {
+          const parentIdx = entry.turnToolCalls.indexOf(entry.payload);
+          if (parentIdx !== -1) {
+            const children: AcpToolCallPayload[] = nestedCalls.map((c, idx) => ({
+              sessionId,
+              toolCallId: String(c.id ?? `${m.toolCallId}/${idx + 1}`),
+              title: String(c.name ?? 'tool'),
+              status:
+                c.status === 'error' || c.status === 'failed' ? 'failed' : 'completed',
+              rawInput: c.arguments,
+            }));
+            entry.turnToolCalls.splice(parentIdx + 1, 0, ...children);
+          }
+        }
       }
     }
     return turns;

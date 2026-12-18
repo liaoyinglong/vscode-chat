@@ -3,6 +3,8 @@ import {
   extractRawOutputText,
   formatQuestionAnswers,
   formatToolCallTitle,
+  getToolFileReference,
+  groupCodemodeToolCalls,
   isCurrentWorkspaceCwd,
   parseQuestionSelections,
   parseStructuredAgyFastData,
@@ -235,5 +237,138 @@ describe('parseStructuredToolData (ask_question)', () => {
       selected: [[], []],
       others: ['', ''],
     });
+  });
+});
+
+describe('pi tool formatting and codemode grouping', () => {
+  it('formats read, edit, write, bash, grep, and ctx_* tools with concise summaries', () => {
+    expect(
+      formatToolCallTitle({
+        toolCallId: 'r1',
+        title: 'read',
+        rawInput: {
+          path: '/Users/dev/work/vscode-chat/packages/daemon/src/piBackend.ts',
+          offset: 10,
+          limit: 50,
+        },
+      })
+    ).toEqual({
+      badge: 'Read',
+      title: '…/daemon/src/piBackend.ts:10-59',
+      fullTitle: '/Users/dev/work/vscode-chat/packages/daemon/src/piBackend.ts',
+    });
+
+    expect(
+      formatToolCallTitle({
+        toolCallId: 'b1',
+        title: 'bash',
+        rawInput: { command: 'pnpm run\n  check' },
+      })
+    ).toEqual({
+      badge: 'Bash',
+      title: 'pnpm run check',
+      fullTitle: 'pnpm run\n  check',
+    });
+
+    expect(
+      formatToolCallTitle({
+        toolCallId: 'ce1',
+        title: 'ctx_execute',
+        rawInput: {
+          language: 'python',
+          code: 'import json, pathlib\nprint(len(list(pathlib.Path(".").iterdir())))',
+        },
+      })
+    ).toEqual({
+      badge: 'Execute',
+      title: 'python · print(len(list(pathlib.Path(".").iterdir())))',
+      fullTitle: 'print(len(list(pathlib.Path(".").iterdir())))',
+    });
+
+    expect(
+      formatToolCallTitle({
+        toolCallId: 'cs1',
+        title: 'ctx_search',
+        rawInput: { queries: ['piBackend', 'ToolCallCard'] },
+      })
+    ).toEqual({
+      badge: 'Search',
+      title: 'piBackend, ToolCallCard',
+      fullTitle: 'piBackend, ToolCallCard',
+    });
+
+    expect(
+      formatToolCallTitle({
+        toolCallId: 'cr1',
+        title: 'ctx_resume',
+        rawInput: { query: 'session-123' },
+      })
+    ).toEqual({
+      badge: 'Resume',
+      title: 'session-123',
+      fullTitle: 'session-123',
+    });
+
+    expect(
+      formatToolCallTitle({
+        toolCallId: 'cm1',
+        title: 'codemode',
+        rawInput: {
+          code: 'const r = await Promise.allSettled([tools.ctx_resume({}),tools.read({path:"a.ts"})]);',
+        },
+      })
+    ).toEqual({
+      badge: 'Codemode',
+      title: '2 calls (ctx_resume, read)',
+    });
+  });
+
+  it('extracts file reference from locations or rawInput', () => {
+    expect(
+      getToolFileReference({
+        toolCallId: 'r1',
+        title: 'read',
+        rawInput: { path: 'src/a.ts', offset: 5, limit: 20 },
+      })
+    ).toEqual({ path: 'src/a.ts', line: 5, endLine: 24 });
+
+    expect(
+      getToolFileReference({
+        toolCallId: 'b1',
+        title: 'bash',
+        rawInput: { command: 'ls' },
+      })
+    ).toBeNull();
+  });
+
+  it('folds completed codemode sub-calls under their parent while preserving indices', () => {
+    const items = [
+      {
+        toolCallId: 'cm-1',
+        title: 'codemode',
+        status: 'completed',
+        rawOutput: {
+          details: {
+            calls: [{ name: 'ctx_resume' }, { name: 'read' }, { name: 'bash' }],
+          },
+        },
+      },
+      { toolCallId: 'c-1', title: 'ctx_resume', status: 'completed' },
+      { toolCallId: 'c-2', title: 'read', status: 'completed' },
+      { toolCallId: 'c-3', title: 'bash', status: 'completed' },
+      {
+        toolCallId: 'cm-2',
+        title: 'codemode',
+        status: 'in_progress',
+      },
+      { toolCallId: 'c-4', title: 'ctx_search', status: 'in_progress' },
+    ];
+
+    const grouped = groupCodemodeToolCalls(items);
+    expect(grouped).toHaveLength(2);
+    expect(grouped[0].index).toBe(0);
+    expect(grouped[0].children.map((c) => c.index)).toEqual([1, 2, 3]);
+    expect(grouped[1].index).toBe(4);
+    expect(grouped[1].children.map((c) => c.index)).toEqual([5]);
   });
 });

@@ -12,8 +12,22 @@ export interface FormattedToolTitle {
   badge?: string;
   /** Human-readable title for cards, group summaries, and modal headers. */
   title: string;
+  /** Optional un-truncated text for hover tooltips. */
+  fullTitle?: string;
   /** Detected agy-fast tool kind when applicable. */
   agyFastKind?: AgyFastToolKind;
+}
+
+export interface ToolFileReference {
+  path: string;
+  line?: number;
+  endLine?: number;
+}
+
+export interface GroupedToolCallEntry {
+  item: ToolCallItem;
+  index: number;
+  children: Array<{ item: ToolCallItem; index: number }>;
 }
 
 export interface ParsedSearchQuerySection {
@@ -321,6 +335,101 @@ function parseQuestionsInput(input: Record<string, unknown> | null): ParsedQuest
   return questions.length > 0 ? questions : null;
 }
 
+function formatDisplayPath(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, '/').trim();
+  const isAbs = normalized.startsWith('/') || /^[a-zA-Z]:\//.test(normalized);
+  if (!isAbs) {
+    return normalized;
+  }
+  const parts = normalized.split('/').filter(Boolean);
+  if (parts.length <= 3) {
+    return normalized;
+  }
+  return `…/${parts.slice(-3).join('/')}`;
+}
+
+function extractLineRangeFromInput(
+  input: Record<string, unknown> | null
+): { startLine?: number; endLine?: number } {
+  if (!input) {
+    return {};
+  }
+  const offset = typeof input.offset === 'number' ? input.offset : undefined;
+  const limit = typeof input.limit === 'number' ? input.limit : undefined;
+  const startLine =
+    typeof input.StartLine === 'number'
+      ? input.StartLine
+      : typeof input.startLine === 'number'
+        ? input.startLine
+        : offset;
+  const endLine =
+    typeof input.EndLine === 'number'
+      ? input.EndLine
+      : typeof input.endLine === 'number'
+        ? input.endLine
+        : offset !== undefined && limit !== undefined
+          ? offset + limit - 1
+          : undefined;
+  return { startLine, endLine };
+}
+
+function formatPathWithLines(filePath: string, startLine?: number, endLine?: number): string {
+  const short = formatDisplayPath(filePath);
+  if (startLine !== undefined && endLine !== undefined) {
+    return `${short}:${startLine}-${endLine}`;
+  }
+  if (startLine !== undefined) {
+    return `${short}:${startLine}`;
+  }
+  return short;
+}
+
+function summarizeCodePreview(code: string): string | undefined {
+  const lines = code
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith('#') && !line.startsWith('//'));
+  if (lines.length === 0) {
+    return code
+      .split('\n')
+      .map((line) => line.trim())
+      .find((line) => line.length > 0);
+  }
+  const nonImport = lines.find(
+    (line) => !/^(?:import\s+|from\s+\S+\s+import\s+|const\s+\w+\s*=\s*require\()/.test(line)
+  );
+  return nonImport ?? lines[0];
+}
+
+function collapseWhitespace(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+export function getToolFileReference(item: ToolCallItem): ToolFileReference | null {
+  if (item.locations && item.locations.length > 0 && item.locations[0]?.path) {
+    return {
+      path: item.locations[0].path,
+      line: item.locations[0].line ?? undefined,
+    };
+  }
+  const rawInput = asRecord(item.rawInput);
+  const mcpCall = extractMcpToolCallInput(rawInput);
+  const input = mcpCall ? mcpCall.args : rawInput;
+  if (mcpCall) {
+    return null;
+  }
+  const filePath = asString(input?.Path) ?? asString(input?.path) ?? asString(input?.file_path);
+  if (!filePath) {
+    return null;
+  }
+  const { startLine, endLine } = extractLineRangeFromInput(input);
+  return {
+    path: filePath,
+    line: startLine,
+    endLine,
+  };
+}
+
 export function formatToolCallTitle(item: ToolCallItem): FormattedToolTitle {
   const rawTitle = item.title || item.toolCallId;
   const rawInput = asRecord(item.rawInput);
@@ -341,6 +450,7 @@ export function formatToolCallTitle(item: ToolCallItem): FormattedToolTitle {
 
   // Generic MCP naming cleanup: "Run mcp_<server>_<tool>" -> badge "<server>", title "<tool>"
   const stripped = rawTitle.replace(/^Run\s+/i, '').trim();
+  const normalizedName = stripped.toLowerCase();
   if (Array.isArray(input?.steps) && input.steps.length > 0) {
     const steps = input.steps
       .map((s) => {
@@ -369,14 +479,67 @@ export function formatToolCallTitle(item: ToolCallItem): FormattedToolTitle {
           : `${questions.length} questions · ${questions[0].question}`,
     };
   }
-  if (stripped === 'codemode' || typeof input?.code === 'string') {
+  if (normalizedName === 'ctx_execute' || normalizedName === 'ctx_execute_file') {
+    const language = asString(input?.language);
+    const intent = asString(input?.intent) ?? asString(input?.description);
+    const filePath = asString(input?.path) ?? asString(input?.file_path);
+    const codePreview = typeof input?.code === 'string' ? summarizeCodePreview(input.code) : undefined;
+    const detail = intent ?? (filePath ? formatDisplayPath(filePath) : undefined) ?? codePreview ?? 'Script';
+    return {
+      badge: 'Execute',
+      title: language && !intent ? `${language} · ${detail}` : detail,
+      fullTitle: intent ?? codePreview ?? filePath,
+    };
+  }
+  if (normalizedName === 'ctx_search') {
+    const queries = Array.isArray(input?.queries)
+      ? input.queries.map((q) => asString(q)).filter((v): v is string => Boolean(v))
+      : [];
+    const singleQuery = asString(input?.query);
+    const text = queries.length > 0 ? queries.join(', ') : singleQuery;
+    return {
+      badge: 'Search',
+      title: text ?? 'Context search',
+      fullTitle: text,
+    };
+  }
+  if (normalizedName === 'ctx_resume') {
+    const target = asString(input?.query) ?? asString(input?.session) ?? asString(input?.path);
+    return {
+      badge: 'Resume',
+      title: target ? formatDisplayPath(target) : 'Session context',
+      fullTitle: target,
+    };
+  }
+  if (normalizedName === 'ctx_fetch_and_index') {
+    const url = asString(input?.url);
+    return {
+      badge: 'Fetch',
+      title: url ?? 'Fetch & index',
+      fullTitle: url,
+    };
+  }
+  if (normalizedName === 'ctx_index') {
+    const target = asString(input?.path) ?? asString(input?.label);
+    return {
+      badge: 'Index',
+      title: target ? formatDisplayPath(target) : 'Index content',
+      fullTitle: target,
+    };
+  }
+  if (normalizedName === 'codemode' || (!normalizedName.startsWith('ctx_') && typeof input?.code === 'string')) {
     const outRec = asRecord(item.rawOutput);
     const details = asRecord(outRec?.details);
     const calls = Array.isArray(details?.calls) ? details.calls : [];
-    const callNames = calls
+    let callNames = calls
       .map((c) => asString(asRecord(c)?.name))
       .filter((n): n is string => Boolean(n));
-    const firstCodeLine = asString(input?.code)?.split('\n')[0]?.trim();
+    if (callNames.length === 0 && typeof input?.code === 'string') {
+      callNames = Array.from(input.code.matchAll(/\btools\.([a-zA-Z0-9_]+)\s*\(/g)).map(
+        (m) => m[1]
+      );
+    }
+    const firstCodeLine = typeof input?.code === 'string' ? summarizeCodePreview(input.code) : undefined;
     return {
       badge: 'Codemode',
       title:
@@ -404,7 +567,148 @@ export function formatToolCallTitle(item: ToolCallItem): FormattedToolTitle {
     };
   }
 
+  const filePath = asString(input?.Path) ?? asString(input?.path) ?? asString(input?.file_path);
+  const { startLine, endLine } = extractLineRangeFromInput(input);
+  if (normalizedName === 'read' || normalizedName === 'read_file' || normalizedName === 'view_file') {
+    return {
+      badge: 'Read',
+      title: filePath ? formatPathWithLines(filePath, startLine, endLine) : rawTitle,
+      fullTitle: filePath,
+    };
+  }
+  if (
+    normalizedName === 'edit' ||
+    normalizedName === 'edit_file' ||
+    normalizedName === 'replace_file_content'
+  ) {
+    return {
+      badge: 'Edit',
+      title: filePath ? formatPathWithLines(filePath, startLine, endLine) : rawTitle,
+      fullTitle: filePath,
+    };
+  }
+  if (
+    normalizedName === 'write' ||
+    normalizedName === 'write_file' ||
+    normalizedName === 'write_to_file' ||
+    normalizedName === 'create_file'
+  ) {
+    return {
+      badge: 'Write',
+      title: filePath ? formatDisplayPath(filePath) : rawTitle,
+      fullTitle: filePath,
+    };
+  }
+  if (
+    normalizedName === 'bash' ||
+    normalizedName === 'run_command' ||
+    normalizedName === 'execute_command'
+  ) {
+    const cmd =
+      asString(input?.command) ?? asString(input?.cmd) ?? asString(input?.CommandLine);
+    const summary = asString(input?.toolSummary) ?? (cmd ? collapseWhitespace(cmd) : undefined);
+    return {
+      badge: 'Bash',
+      title: summary ?? rawTitle,
+      fullTitle: cmd ?? summary,
+    };
+  }
+  if (normalizedName === 'grep' || normalizedName === 'grep_search') {
+    const pattern = asString(input?.pattern) ?? asString(input?.query);
+    const parts = [pattern, filePath ? `in ${formatDisplayPath(filePath)}` : undefined].filter(
+      Boolean
+    );
+    return {
+      badge: 'Grep',
+      title: parts.length > 0 ? parts.join(' ') : rawTitle,
+      fullTitle: pattern,
+    };
+  }
+  if (normalizedName === 'find' || normalizedName === 'glob' || normalizedName === 'ls') {
+    const pattern = asString(input?.pattern) ?? asString(input?.glob);
+    const parts = [pattern, filePath ? formatDisplayPath(filePath) : undefined].filter(Boolean);
+    return {
+      badge: normalizedName === 'ls' ? 'List' : 'Find',
+      title: parts.length > 0 ? parts.join(' · ') : rawTitle,
+      fullTitle: filePath ?? pattern,
+    };
+  }
+
   return { title: rawTitle };
+}
+
+function isCodemodeParent(item: ToolCallItem): boolean {
+  return item.title.replace(/^Run\s+/i, '').trim().toLowerCase() === 'codemode';
+}
+
+function extractCodemodeCallNames(item: ToolCallItem): string[] | null {
+  const outRec = asRecord(item.rawOutput);
+  const details = asRecord(outRec?.details);
+  if (!Array.isArray(details?.calls) || details.calls.length === 0) {
+    return null;
+  }
+  const names = details.calls
+    .map((c) => asString(asRecord(c)?.name)?.toLowerCase())
+    .filter((n): n is string => Boolean(n));
+  return names.length > 0 ? names : null;
+}
+
+export function groupCodemodeToolCalls(items: ToolCallItem[]): GroupedToolCallEntry[] {
+  const entries: GroupedToolCallEntry[] = [];
+  let i = 0;
+
+  while (i < items.length) {
+    const item = items[i];
+    if (!isCodemodeParent(item)) {
+      entries.push({ item, index: i, children: [] });
+      i += 1;
+      continue;
+    }
+
+    const children: Array<{ item: ToolCallItem; index: number }> = [];
+    const expectedNames = extractCodemodeCallNames(item);
+
+    if (expectedNames) {
+      let matched = 0;
+      while (
+        matched < expectedNames.length &&
+        i + 1 + matched < items.length
+      ) {
+        const candidate = items[i + 1 + matched];
+        const candidateName = candidate.title.replace(/^Run\s+/i, '').trim().toLowerCase();
+        if (candidateName !== expectedNames[matched]) {
+          break;
+        }
+        children.push({ item: candidate, index: i + 1 + matched });
+        matched += 1;
+      }
+      // Only fold if all expected sub-calls matched in sequence
+      if (matched === expectedNames.length) {
+        entries.push({ item, index: i, children });
+        i += 1 + matched;
+        continue;
+      }
+      entries.push({ item, index: i, children: [] });
+      i += 1;
+      continue;
+    }
+
+    if (item.status === 'in_progress' || item.status === 'pending') {
+      let j = i + 1;
+      while (j < items.length && !isCodemodeParent(items[j])) {
+        children.push({ item: items[j], index: j });
+        j += 1;
+      }
+      entries.push({ item, index: i, children });
+      i = j;
+      continue;
+    }
+
+    entries.push({ item, index: i, children: [] });
+    i += 1;
+  }
+
+  return entries;
 }
 
 function parseBatchSearchOutputSections(outputText?: string): Map<number, string> {

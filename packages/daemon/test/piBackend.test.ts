@@ -186,4 +186,58 @@ describe('PiBackend protocol parsing', () => {
     ]);
     backend.dispose();
   });
+
+  it('attaches toolResult output and expands codemode nestedCalls when converting history', () => {
+    const { backend, access } = createBackend();
+    const turns = access.convertPiMessagesToTurns('pi-2', [
+      {
+        role: 'assistant',
+        timestamp: 2000,
+        content: [
+          {
+            type: 'toolCall',
+            id: 'cm-1',
+            name: 'codemode',
+            arguments: { code: 'await tools.read({path:"a.ts"})' },
+          },
+        ],
+      },
+      {
+        role: 'toolResult',
+        toolCallId: 'cm-1',
+        toolName: 'codemode',
+        isError: false,
+        content: [{ type: 'text', text: 'file contents' }],
+        details: { calls: [{ id: 'cm-1/1', name: 'read', status: 'ok' }] },
+        nestedCalls: {
+          calls: [
+            { id: 'cm-1/1', name: 'read', status: 'ok', arguments: { path: 'a.ts' } },
+          ],
+        },
+      },
+    ]);
+
+    expect(turns).toHaveLength(1);
+    expect(turns[0].toolCalls).toEqual([
+      {
+        sessionId: 'pi-2',
+        toolCallId: 'cm-1',
+        title: 'codemode',
+        status: 'completed',
+        rawInput: { code: 'await tools.read({path:"a.ts"})' },
+        rawOutput: {
+          content: [{ type: 'text', text: 'file contents' }],
+          details: { calls: [{ id: 'cm-1/1', name: 'read', status: 'ok' }] },
+        },
+      },
+      {
+        sessionId: 'pi-2',
+        toolCallId: 'cm-1/1',
+        title: 'read',
+        status: 'completed',
+        rawInput: { path: 'a.ts' },
+      },
+    ]);
+    backend.dispose();
+  });
 });
