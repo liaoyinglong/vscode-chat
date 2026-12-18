@@ -439,8 +439,26 @@ export function activate(context: vscode.ExtensionContext): void {
             activeKeepaliveTurns.add(`${agentId}:${sessionId}`);
           }
           mirror.streamingSessions.add(sessionId);
-          const session = mirror.sessions.find((s) => s.id === sessionId);
-          if (session) {
+          let session = mirror.sessions.find((s) => s.id === sessionId);
+          if (!session) {
+            session = {
+              id: sessionId,
+              title: prompt.trim().slice(0, 48) || 'New Thread',
+              turns: [],
+              createdAt: timestamp,
+              updatedAt: timestamp,
+            };
+            mirror.sessions = [session, ...mirror.sessions];
+          }
+          const lastTurn = session.turns[session.turns.length - 1];
+          const isDuplicateUserTurn =
+            lastTurn?.role === 'user' &&
+            lastTurn.text === prompt &&
+            Math.abs(lastTurn.createdAt - timestamp) < 5000;
+          if (!isDuplicateUserTurn) {
+            if (session.turns.length === 0 && (!session.title || session.title === 'New Thread')) {
+              session.title = prompt.trim().slice(0, 48) || 'New Thread';
+            }
             session.turns.push({
               id: `u-${timestamp}-${Math.random().toString(36).slice(2, 6)}`,
               role: 'user',
@@ -449,12 +467,12 @@ export function activate(context: vscode.ExtensionContext): void {
               ...(historyRefs && historyRefs.length > 0 ? { historyRefs } : {}),
               createdAt: timestamp,
             });
-            session.updatedAt = timestamp;
-            broadcastToAgent(agentId, {
-              type: 'host/sessionsUpdated',
-              payload: { sessions: mirror.sessions },
-            });
           }
+          session.updatedAt = timestamp;
+          broadcastToAgent(agentId, {
+            type: 'host/sessionsUpdated',
+            payload: { sessions: mirror.sessions },
+          });
           syncAttentionIndicators();
           return;
         }

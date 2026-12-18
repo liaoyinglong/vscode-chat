@@ -109,36 +109,44 @@ function hydrateSessions(
   const order: string[] = [];
   for (const s of sessions) {
     const prevTurns = prevSessions[s.id]?.turns ?? [];
+    const mappedTurns = s.turns.map((t, idx) => {
+      const prev = prevTurns[idx];
+      const hydratedImages =
+        t.images && t.images.length > 0
+          ? t.images.map((img) => ({ ...img, id: `${t.id}:${img.token}` }))
+          : prev && prev.role === 'user' && prev.text === t.text
+            ? prev.images
+            : undefined;
+      const hydratedSkillRefs =
+        t.skillRefs && t.skillRefs.length > 0
+          ? t.skillRefs
+          : prev && prev.role === 'user' && prev.text === t.text
+            ? prev.skillRefs
+            : undefined;
+      const hydratedHistoryRefs =
+        t.historyRefs && t.historyRefs.length > 0
+          ? t.historyRefs
+          : prev && prev.role === 'user' && prev.text === t.text
+            ? prev.historyRefs
+            : undefined;
+      return {
+        ...t,
+        images: hydratedImages,
+        ...(hydratedSkillRefs ? { skillRefs: hydratedSkillRefs } : {}),
+        ...(hydratedHistoryRefs ? { historyRefs: hydratedHistoryRefs } : {}),
+      };
+    });
+    const lastPrev = prevTurns[prevTurns.length - 1];
+    const lastIncoming = mappedTurns[mappedTurns.length - 1];
     const turns =
       preserveExistingTurns && s.turns.length === 0 && prevTurns.length > 0
         ? prevTurns
-        : s.turns.map((t, idx) => {
-            const prev = prevTurns[idx];
-            const hydratedImages =
-              t.images && t.images.length > 0
-                ? t.images.map((img) => ({ ...img, id: `${t.id}:${img.token}` }))
-                : prev && prev.role === 'user' && prev.text === t.text
-                  ? prev.images
-                  : undefined;
-            const hydratedSkillRefs =
-              t.skillRefs && t.skillRefs.length > 0
-                ? t.skillRefs
-                : prev && prev.role === 'user' && prev.text === t.text
-                  ? prev.skillRefs
-                  : undefined;
-            const hydratedHistoryRefs =
-              t.historyRefs && t.historyRefs.length > 0
-                ? t.historyRefs
-                : prev && prev.role === 'user' && prev.text === t.text
-                  ? prev.historyRefs
-                  : undefined;
-            return {
-              ...t,
-              images: hydratedImages,
-              ...(hydratedSkillRefs ? { skillRefs: hydratedSkillRefs } : {}),
-              ...(hydratedHistoryRefs ? { historyRefs: hydratedHistoryRefs } : {}),
-            };
-          });
+        : preserveExistingTurns &&
+            lastPrev?.role === 'assistant' &&
+            lastPrev.isStreaming &&
+            lastIncoming?.role === 'user'
+          ? [...mappedTurns, lastPrev]
+          : mappedTurns;
     nextSessions[s.id] = {
       id: s.id,
       title: s.title,

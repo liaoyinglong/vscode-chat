@@ -278,4 +278,51 @@ describe('chatStore', () => {
       turns.slice(2).some((t) => (t.toolCalls?.length ?? 0) > 0)
     ).toBe(false);
   });
+
+  it('preserves streaming assistant turn and prepends user turn from host/sessionsUpdated', () => {
+    handleExtensionMessage({
+      type: 'acp/agentMessageChunk',
+      payload: { sessionId: 's-1', text: 'working on it' },
+    });
+    handleExtensionMessage({
+      type: 'acp/toolCall',
+      payload: {
+        sessionId: 's-1',
+        toolCallId: 'tc-stream-1',
+        title: 'Run check',
+        status: 'in_progress',
+      },
+    });
+    handleExtensionMessage({
+      type: 'host/sessionsUpdated',
+      payload: {
+        sessions: [
+          {
+            id: 's-1',
+            title: 'User prompt',
+            turns: [
+              {
+                id: 'u-1',
+                role: 'user',
+                text: 'User prompt',
+                createdAt: 10,
+              },
+            ],
+            createdAt: 1,
+            updatedAt: 10,
+          },
+        ],
+      },
+    });
+
+    const turns = getActiveSession()?.turns ?? [];
+    expect(turns).toHaveLength(2);
+    expect(turns[0]).toMatchObject({ role: 'user', text: 'User prompt' });
+    expect(turns[1]).toMatchObject({
+      role: 'assistant',
+      text: 'working on it',
+      isStreaming: true,
+    });
+    expect(turns[1].toolCalls).toHaveLength(1);
+  });
 });
