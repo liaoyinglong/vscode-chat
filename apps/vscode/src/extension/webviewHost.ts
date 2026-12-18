@@ -259,6 +259,10 @@ export function openChatTabPanel(
       localResourceRoots: [vscode.Uri.joinPath(options.extensionUri, 'dist', 'webview')],
     }
   );
+  panel.iconPath = {
+    light: vscode.Uri.joinPath(options.extensionUri, 'media', 'chat-icon-light.svg'),
+    dark: vscode.Uri.joinPath(options.extensionUri, 'media', 'chat-icon-dark.svg'),
+  };
 
   const bridge = attachWebviewBridge(
     panel.webview,
