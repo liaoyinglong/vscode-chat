@@ -43,6 +43,7 @@ import { makePairingServiceLayer, PairingService } from './pairingService.js';
 import { type DashboardUsageRange, resolveUsageRange } from './sqliteStore.js';
 import { DaemonQuotaCache } from './usageService.js';
 import { type WorkspaceRuntime, WorkspaceRuntimeManager } from './workspaceRuntime.js';
+import type { WsGatewayServiceApi } from './wsGateway.js';
 
 export const DAEMON_VERSION = '0.1.0';
 export const DEFAULT_DAEMON_PORT = 53827;
@@ -63,6 +64,7 @@ export interface DaemonServerOptions {
   homeDir?: string;
   sqliteStore?: import('./sqliteStore.js').DuneSqliteStore;
   modelPricing?: ModelPricingService;
+  wsGateway?: WsGatewayServiceApi;
   externalKeepaliveScheduler?: boolean;
   log?: (msg: string) => void;
   onShutdownRequested?: () => void;
@@ -88,6 +90,7 @@ export class DaemonServer {
   private readonly quotaCache: DaemonQuotaCache;
   private readonly modelPricing: ModelPricingService;
   private readonly pairingLayer: Layer.Layer<PairingService>;
+  private readonly wsGateway?: WsGatewayServiceApi;
   private readonly workspaceManager: WorkspaceRuntimeManager;
   private readonly httpServer: http.Server;
   private readonly wss: WebSocketServer;
@@ -104,6 +107,7 @@ export class DaemonServer {
     this.log = options.log ?? (() => {});
     this.onShutdownRequested = options.onShutdownRequested;
     this.externalKeepaliveScheduler = Boolean(options.externalKeepaliveScheduler);
+    this.wsGateway = options.wsGateway;
     this.config = loadDaemonConfig(this.homeDir);
     this.modelPricing =
       options.modelPricing ??
@@ -1095,7 +1099,11 @@ export class DaemonServer {
     auth: { isLoopback: boolean; token: string | null } = { isLoopback: false, token: null }
   ): void {
     const panels = new Map<string, PanelSubscription>();
+    const clientId = crypto.randomUUID();
     this.clientSubs.set(ws, panels);
+    if (this.wsGateway) {
+      Effect.runFork(this.wsGateway.registerClient(clientId, auth));
+    }
 
     ws.on('message', (raw) => {
       let msg: DaemonClientMessage;
@@ -1118,6 +1126,17 @@ export class DaemonServer {
               ? Math.floor(msg.unreadCount)
               : 0,
         });
+        if (this.wsGateway) {
+          Effect.runFork(
+            this.wsGateway.setSubscription({
+              clientId,
+              panelId: msg.clientPanelId,
+              workspaceKey,
+              agentId: msg.agentId,
+              sessionId: msg.sessionId,
+            })
+          );
+        }
         this.syncKeepaliveForWorkspace(workspaceKey);
         if (prev && prev.workspaceKey !== workspaceKey) {
           this.syncKeepaliveForWorkspace(prev.workspaceKey);
@@ -1127,6 +1146,9 @@ export class DaemonServer {
       if (msg.type === 'unsubscribe') {
         const prev = panels.get(msg.clientPanelId);
         panels.delete(msg.clientPanelId);
+        if (this.wsGateway) {
+          Effect.runFork(this.wsGateway.removeSubscription(clientId, msg.clientPanelId));
+        }
         if (prev) {
           this.syncKeepaliveForWorkspace(prev.workspaceKey);
         }
@@ -1143,6 +1165,9 @@ export class DaemonServer {
         affectedWorkspaces.add(sub.workspaceKey);
       }
       this.clientSubs.delete(ws);
+      if (this.wsGateway) {
+        Effect.runFork(this.wsGateway.unregisterClient(clientId));
+      }
       for (const workspaceKey of affectedWorkspaces) {
         this.syncKeepaliveForWorkspace(workspaceKey);
       }

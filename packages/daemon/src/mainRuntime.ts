@@ -71,6 +71,7 @@ export function runDaemonWithSignal(
     const sqliteStore = yield* SqliteStoreService;
     const modelPricing = yield* ModelPricingServiceTag;
     const keepaliveService = yield* KeepaliveService;
+    const wsGateway = yield* WsGatewayService;
     const homeDir = configService.homeDir;
 
     const services = yield* Effect.context<DaemonMainServices>();
@@ -89,6 +90,7 @@ export function runDaemonWithSignal(
       token: options.token,
       sqliteStore,
       modelPricing,
+      wsGateway,
       externalKeepaliveScheduler: true,
       log,
       onShutdownRequested: () => {

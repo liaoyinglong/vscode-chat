@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from '@effect/vitest';
 import { Deferred, Effect, Fiber, Layer } from 'effect';
 import { makeDaemonMainLayer, runDaemonWithSignal } from '../src/mainRuntime.js';
 import { makeMemoryLoggerLayer, type DaemonLogEntry } from '../src/telemetry.js';
+import { WsGatewayService } from '../src/wsGateway.js';
+import { WebSocket } from '@effect/platform-node/NodeWS';
 import type { StartedDaemonInfo } from '../src/server.js';
 
 const tempDirs: string[] = [];
@@ -162,5 +164,69 @@ describe('Effect MainLive production runtime', () => {
     } finally {
       (await import('../src/server.js')).DaemonServer.prototype.runKeepaliveTick = origRun;
     }
+  });
+
+  it('tracks live WebSocket client and subscription stats in WsGatewayService', async () => {
+    const dir = createTempDir();
+    const layer = makeDaemonMainLayer({ homeDir: dir, dbPath: ':memory:', useFileLogger: false });
+
+    const program = Effect.scoped(
+      Effect.gen(function* () {
+        const wsGateway = yield* WsGatewayService;
+        const started = yield* Deferred.make<StartedDaemonInfo>();
+        const shutdown = yield* Deferred.make<string>();
+
+        const fiber = yield* runDaemonWithSignal(
+          {
+            host: '127.0.0.1',
+            port: 0,
+            homeDir: dir,
+            token: 'tok-gateway',
+            writeStateFile: false,
+            onStarted: (info) => {
+              Effect.runFork(Deferred.succeed(started, info));
+            },
+          },
+          shutdown
+        ).pipe(Effect.forkScoped);
+
+        const info = yield* Deferred.await(started);
+        const ws = new WebSocket(`ws://${info.host}:${info.port}/ws`);
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve, reject) => {
+              ws.once('open', () => resolve());
+              ws.once('error', reject);
+            })
+        );
+
+        ws.send(
+          JSON.stringify({
+            type: 'subscribe',
+            clientPanelId: 'gw-panel',
+            cwd: dir,
+            agentId: 'agy',
+            sessionId: null,
+            unreadCount: 0,
+          })
+        );
+        yield* Effect.sleep('40 millis');
+        const activeStats = yield* wsGateway.getStats;
+        expect(activeStats).toEqual({ activeClients: 1, activeSubscriptions: 1 });
+
+        const closed = new Promise<void>((resolve) => ws.once('close', () => resolve()));
+        ws.close();
+        yield* Effect.promise(() => closed);
+        yield* Effect.sleep('40 millis');
+
+        const afterCloseStats = yield* wsGateway.getStats;
+        expect(afterCloseStats).toEqual({ activeClients: 0, activeSubscriptions: 0 });
+
+        yield* Deferred.succeed(shutdown, 'gateway-test');
+        yield* Fiber.join(fiber);
+      })
+    ).pipe(Effect.provide(layer));
+
+    await Effect.runPromise(program);
   });
 });
