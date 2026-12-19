@@ -173,10 +173,13 @@ export interface PersonalTaskItem {
   workspaceCwd: string | null;
   sessionId: string | null;
   backendAgentId: AgentId | null;
+  modelId: string | null;
+  effortId: string | null;
   source: 'user' | 'agent' | 'approval';
   handoffState: PersonalTaskHandoffState;
   autoTurnsUsed: number;
   lastMilestoneSummary: string | null;
+  lastReceiptText: string | null;
   lastMilestoneAt: number | null;
   lastDispatchedAt: number | null;
   dueAt: number | null;
@@ -281,6 +284,7 @@ export type DaemonRpcMethod =
   | 'personalAgent/tasks/update'
   | 'personalAgent/tasks/delete'
   | 'personalAgent/tasks/control'
+  | 'personalAgent/tasks/getReceipt'
   | 'personalAgent/approvals/create'
   | 'personalAgent/approvals/decide'
   | 'personalAgent/memories/create'
@@ -401,6 +405,7 @@ export interface DaemonRpcRequestMap {
     id: string;
     action: 'pause' | 'resume' | 'takeover' | 'stop';
   };
+  'personalAgent/tasks/getReceipt': { id: string };
   'personalAgent/approvals/create': {
     personalAgentId?: string;
     kind: PersonalApprovalKind;
@@ -496,6 +501,11 @@ export interface DaemonRpcResponseMap {
   'personalAgent/tasks/update': { task: PersonalTaskItem };
   'personalAgent/tasks/delete': { ok: true; id: string };
   'personalAgent/tasks/control': { task: PersonalTaskItem };
+  'personalAgent/tasks/getReceipt': {
+    task: PersonalTaskItem;
+    events: PersonalAgentMilestoneEvent[];
+    session: PersistedSession | null;
+  };
   'personalAgent/approvals/create': { approval: PersonalApprovalItem };
   'personalAgent/approvals/decide': {
     approval: PersonalApprovalItem;
@@ -554,6 +564,7 @@ export const DaemonRpcMethodSchema = Schema.Literals([
   'personalAgent/tasks/update',
   'personalAgent/tasks/delete',
   'personalAgent/tasks/control',
+  'personalAgent/tasks/getReceipt',
   'personalAgent/approvals/create',
   'personalAgent/approvals/decide',
   'personalAgent/memories/create',

@@ -305,10 +305,13 @@ export class DuneSqliteStore {
         workspace_cwd TEXT,
         session_id TEXT,
         backend_agent_id TEXT,
+        model_id TEXT,
+        effort_id TEXT,
         source TEXT NOT NULL DEFAULT 'user',
         handoff_state TEXT NOT NULL DEFAULT 'agent',
         auto_turns_used INTEGER NOT NULL DEFAULT 0,
         last_milestone_summary TEXT,
+        last_receipt_text TEXT,
         last_milestone_at INTEGER,
         last_dispatched_at INTEGER,
         due_at INTEGER,
@@ -427,6 +430,15 @@ export class DuneSqliteStore {
     }
     if (!taskColNames.has('last_dispatched_at')) {
       this.db.exec('ALTER TABLE personal_tasks ADD COLUMN last_dispatched_at INTEGER');
+    }
+    if (!taskColNames.has('model_id')) {
+      this.db.exec('ALTER TABLE personal_tasks ADD COLUMN model_id TEXT');
+    }
+    if (!taskColNames.has('effort_id')) {
+      this.db.exec('ALTER TABLE personal_tasks ADD COLUMN effort_id TEXT');
+    }
+    if (!taskColNames.has('last_receipt_text')) {
+      this.db.exec('ALTER TABLE personal_tasks ADD COLUMN last_receipt_text TEXT');
     }
   }
 

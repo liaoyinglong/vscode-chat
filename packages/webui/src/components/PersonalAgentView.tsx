@@ -27,6 +27,7 @@ import {
   ChatHostProvider,
   ChatTimeline,
   Composer,
+  MarkdownRenderer,
   type ChatTurn,
 } from '../chat';
 
@@ -602,6 +603,74 @@ const styles = stylex.create({
     flexWrap: 'wrap',
     gap: 8,
   },
+  drawerBackdrop: {
+    position: 'fixed',
+    inset: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.35)',
+    zIndex: 60,
+    display: 'flex',
+    justifyContent: 'flex-end',
+  },
+  drawerPanel: {
+    width: 'min(640px, 95vw)',
+    height: '100%',
+    backgroundColor: 'var(--bg)',
+    borderLeftWidth: 1,
+    borderLeftStyle: 'solid',
+    borderLeftColor: 'var(--line)',
+    display: 'flex',
+    flexDirection: 'column',
+    boxShadow: '-8px 0 32px rgba(0, 0, 0, 0.2)',
+  },
+  drawerHeader: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+    padding: 16,
+    borderBottomWidth: 1,
+    borderBottomStyle: 'solid',
+    borderBottomColor: 'var(--line)',
+    backgroundColor: 'var(--surface)',
+  },
+  drawerBody: {
+    flex: 1,
+    minHeight: 0,
+    overflowY: 'auto',
+    padding: 16,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 14,
+  },
+  receiptSection: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 8,
+    padding: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: 'var(--line)',
+    backgroundColor: 'var(--surface)',
+  },
+  receiptTurnCard: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 6,
+    padding: 10,
+    borderRadius: 6,
+    backgroundColor: 'var(--bg)',
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: 'var(--line)',
+    fontSize: 12,
+  },
+  clickableTitle: {
+    cursor: 'pointer',
+    ':hover': {
+      color: 'var(--accent)',
+    },
+  },
 });
 
 function formatPersonalAgentTurnText(text: string, isStreaming?: boolean): string {
@@ -636,33 +705,62 @@ function formatPersonalAgentTurnText(text: string, isStreaming?: boolean): strin
   return formatted.trim();
 }
 
-function mapPersistedTurns(session: PersistedSession | null): ChatTurn[] {
-  if (!session) return [];
-  return session.turns.map((turn: PersistedTurn, idx: number) => ({
-    id: turn.id || `${session.id}-${idx}-${turn.createdAt}`,
-    role: turn.role,
-    text:
-      turn.role === 'assistant'
-        ? formatPersonalAgentTurnText(turn.text, turn.isStreaming)
-        : turn.text,
-    thought: turn.thought,
-    toolCalls: turn.toolCalls,
-    images: turn.images?.map((img, imgIdx) => ({
-      id: `${turn.id || idx}-img-${imgIdx}`,
-      token: img.token,
-      mimeType: img.mimeType,
-      dataUrl: img.dataUrl,
-    })),
-    skillRefs: turn.skillRefs,
-    historyRefs: turn.historyRefs,
-    agentMessageFrom: turn.agentMessageFrom,
-    isStreaming: turn.isStreaming,
-    stopReason: turn.stopReason,
-    error: turn.error,
-    cacheDrop: turn.cacheDrop,
-    createdAt: turn.createdAt,
-    completedAt: turn.completedAt,
-  }));
+function mapPersistedTurns(
+  session: PersistedSession | null,
+  events: PersonalAgentMilestoneEvent[] = []
+): ChatTurn[] {
+  const baseTurns: ChatTurn[] = session
+    ? session.turns.map((turn: PersistedTurn, idx: number) => ({
+        id: turn.id || `${session.id}-${idx}-${turn.createdAt}`,
+        role: turn.role,
+        text:
+          turn.role === 'assistant'
+            ? formatPersonalAgentTurnText(turn.text, turn.isStreaming)
+            : turn.text,
+        thought: turn.thought,
+        toolCalls: turn.toolCalls,
+        images: turn.images?.map((img, imgIdx) => ({
+          id: `${turn.id || idx}-img-${imgIdx}`,
+          token: img.token,
+          mimeType: img.mimeType,
+          dataUrl: img.dataUrl,
+        })),
+        skillRefs: turn.skillRefs,
+        historyRefs: turn.historyRefs,
+        agentMessageFrom: turn.agentMessageFrom,
+        isStreaming: turn.isStreaming,
+        stopReason: turn.stopReason,
+        error: turn.error,
+        cacheDrop: turn.cacheDrop,
+        createdAt: turn.createdAt,
+        completedAt: turn.completedAt,
+      }))
+    : [];
+
+  const receiptTurns: ChatTurn[] = events
+    .filter(
+      (ev) =>
+        ev.kind === 'dispatched' ||
+        ev.kind === 'milestone_completed' ||
+        ev.kind === 'milestone_error'
+    )
+    .map((ev) => {
+      const text =
+        ev.kind === 'dispatched'
+          ? `> **已派发项目任务**：${ev.summary}`
+          : ev.kind === 'milestone_completed'
+            ? `**项目任务执行完成**\n\n${ev.summary}\n\n> 可在右侧「事项」中点击任务查看完整执行回执或跳转会话。`
+            : `**项目任务执行出错**\n\n${ev.summary}`;
+      return {
+        id: `pa-event-${ev.id}`,
+        role: 'assistant' as const,
+        text,
+        createdAt: ev.createdAt,
+        completedAt: ev.createdAt,
+      };
+    });
+
+  return [...baseTurns, ...receiptTurns].sort((a, b) => a.createdAt - b.createdAt);
 }
 
 function getWorkspaceLabel(cwd: string | null | undefined): string {
@@ -704,13 +802,27 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
   const [newMemoryContent, setNewMemoryContent] = createSignal('');
   const [newMemoryCategory, setNewMemoryCategory] = createSignal<PersonalMemoryCategory>('preference');
 
-  // Approval notes & live conflict warnings per item id
+  // Approval notes, model overrides & live conflict warnings per item id
   const [decisionNotes, setDecisionNotes] = createSignal<Record<string, string>>({});
+  const [approvalModelOverrides, setApprovalModelOverrides] = createSignal<Record<string, string>>(
+    {}
+  );
   const [conflictWarnings, setConflictWarnings] = createSignal<Record<string, string>>({});
   const [busyApprovalId, setBusyApprovalId] = createSignal<string | null>(null);
 
+  // Task Execution Receipt Drawer
+  const [receiptOpenId, setReceiptOpenId] = createSignal<string | null>(null);
+  const [receiptLoading, setReceiptLoading] = createSignal(false);
+  const [receiptData, setReceiptData] = createSignal<{
+    task: PersonalTaskItem;
+    events: PersonalAgentMilestoneEvent[];
+    session: PersistedSession | null;
+  } | null>(null);
+
   const profile = createMemo<PersonalAgentProfile | null>(() => state()?.profile ?? null);
-  const turns = createMemo<ChatTurn[]>(() => mapPersistedTurns(state()?.session ?? null));
+  const availableModels = createMemo(() => state()?.sessionConfig?.availableModels ?? []);
+  const events = createMemo<PersonalAgentMilestoneEvent[]>(() => state()?.events ?? []);
+  const turns = createMemo<ChatTurn[]>(() => mapPersistedTurns(state()?.session ?? null, events()));
   const streaming = createMemo<boolean>(() => Boolean(state()?.isStreaming));
 
   const pendingApprovals = createMemo(() =>
@@ -726,7 +838,6 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
     (state()?.tasks ?? []).filter((t) => t.status === 'done' || t.status === 'cancelled')
   );
   const memories = createMemo(() => state()?.memories ?? []);
-  const events = createMemo<PersonalAgentMilestoneEvent[]>(() => state()?.events ?? []);
   const summaries = createMemo<PersonalConversationSummary[]>(() => state()?.summaries ?? []);
 
   const syncProfileForm = (p: PersonalAgentProfile) => {
@@ -1130,6 +1241,47 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
     }
   };
 
+  const openTaskReceipt = async (taskId: string) => {
+    setReceiptOpenId(taskId);
+    setReceiptLoading(true);
+    try {
+      const data = await rpcCall('personalAgent/tasks/getReceipt', { id: taskId });
+      setReceiptData(data);
+    } catch (err) {
+      props.onNotify(
+        `加载执行回执失败: ${err instanceof Error ? err.message : String(err)}`,
+        true
+      );
+    } finally {
+      setReceiptLoading(false);
+    }
+  };
+
+  const getRecommendedModelId = (item: PersonalApprovalItem): string => {
+    const override = approvalModelOverrides()[item.id];
+    if (override !== undefined) return override;
+    const models = availableModels();
+    const rawModelId = typeof item.payload.modelId === 'string' ? item.payload.modelId.trim() : '';
+    if (rawModelId) {
+      const found = models.find(
+        (m) => m.value === rawModelId || m.name.toLowerCase() === rawModelId.toLowerCase()
+      );
+      if (found) return found.value;
+    }
+    const tier = typeof item.payload.tier === 'string' ? item.payload.tier.toLowerCase() : '';
+    if (tier && models.length > 0) {
+      const matcher =
+        tier === 'fast'
+          ? /flash|lite|\blow\b|\bmini\b|haiku|\bfast\b/i
+          : tier === 'deep'
+            ? /xhigh|\bhigh\b|opus|\bpro\b|\bdeep\b/i
+            : /medium|\bmed\b|sonnet|balanced/i;
+      const found = models.find((m) => matcher.test(m.name) || matcher.test(m.value));
+      if (found) return found.value;
+    }
+    return '';
+  };
+
   const handleDecideApproval = async (
     item: PersonalApprovalItem,
     decision: 'approve' | 'reject',
@@ -1138,10 +1290,15 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
     setBusyApprovalId(item.id);
     try {
       const note = decisionNotes()[item.id]?.trim() || undefined;
+      const chosenModelId =
+        item.kind === 'project_session_dispatch' ? getRecommendedModelId(item) : '';
+      const editedPayload =
+        chosenModelId && decision === 'approve' ? { modelId: chosenModelId } : undefined;
       const res = await rpcCall('personalAgent/approvals/decide', {
         id: item.id,
         decision,
         decisionNote: note,
+        editedPayload,
         force,
       });
       if (res.conflictWarning) {
@@ -1616,6 +1773,31 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                               >
                                 {getWorkspaceLabel(String(item.payload.workspaceCwd))}
                               </span>
+                              <Show when={typeof item.payload.tier === 'string'}>
+                                <span {...stylex.props(styles.badge, styles.badgeAccent)}>
+                                  推荐档位：{String(item.payload.tier)}
+                                </span>
+                              </Show>
+                            </div>
+                          </Show>
+                          <Show when={availableModels().length > 0}>
+                            <div {...stylex.props(styles.payloadRow)}>
+                              <span>执行模型：</span>
+                              <select
+                                {...stylex.props(styles.select)}
+                                value={getRecommendedModelId(item)}
+                                onChange={(ev) =>
+                                  setApprovalModelOverrides((prev) => ({
+                                    ...prev,
+                                    [item.id]: ev.currentTarget.value,
+                                  }))
+                                }
+                              >
+                                <option value="">跟随工作区默认模型</option>
+                                <For each={availableModels()}>
+                                  {(m) => <option value={m.value}>{m.name}</option>}
+                                </For>
+                              </select>
                             </div>
                           </Show>
                           <Show when={typeof item.payload.prompt === 'string'}>
@@ -1770,7 +1952,13 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                 {(task) => (
                   <div {...stylex.props(styles.card)}>
                     <div {...stylex.props(styles.cardHeader)}>
-                      <div {...stylex.props(styles.cardTitle)}>{task.title}</div>
+                      <div
+                        {...stylex.props(styles.cardTitle, styles.clickableTitle)}
+                        onClick={() => void openTaskReceipt(task.id)}
+                        title="点击查看任务详情与执行回执"
+                      >
+                        {task.title}
+                      </div>
                       <span
                         {...stylex.props(
                           styles.badge,
@@ -1813,6 +2001,9 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                           {HANDOFF_LABELS[task.handoffState]}
                         </span>
                       </Show>
+                      <Show when={task.modelId}>
+                        <span {...stylex.props(styles.badge)}>{task.modelId}</span>
+                      </Show>
                       <Show when={task.autoTurnsUsed > 0}>
                         <span {...stylex.props(styles.badge)}>
                           轮次 {task.autoTurnsUsed}/{profile()?.maxAutoTurnsPerTask ?? 5}
@@ -1825,9 +2016,16 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                       </Show>
                     </div>
                     <div {...stylex.props(styles.cardActions)}>
+                      <button
+                        {...stylex.props(styles.linkBtn)}
+                        type="button"
+                        onClick={() => void openTaskReceipt(task.id)}
+                      >
+                        查看回执
+                      </button>
                       <Show when={task.workspaceCwd && task.sessionId}>
                         <button
-                          {...stylex.props(styles.linkBtn)}
+                          {...stylex.props(styles.smallBtn)}
                           type="button"
                           onClick={() =>
                             props.onOpenProjectSession(
@@ -1837,7 +2035,7 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                             )
                           }
                         >
-                          查看会话
+                          打开会话
                         </button>
                       </Show>
                       <Show when={task.sessionId && task.handoffState === 'agent'}>
@@ -2018,6 +2216,172 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
           </Show>
         </div>
       </aside>
+
+      {/* Task Execution Receipt Drawer (lightweight Jira-style issue detail) */}
+      <Show when={receiptOpenId()}>
+        <div
+          {...stylex.props(styles.drawerBackdrop)}
+          onClick={() => {
+            setReceiptOpenId(null);
+            setReceiptData(null);
+          }}
+        >
+          <div {...stylex.props(styles.drawerPanel)} onClick={(ev) => ev.stopPropagation()}>
+            <div {...stylex.props(styles.drawerHeader)}>
+              <div>
+                <h3 {...stylex.props(styles.agentTitle)}>
+                  {receiptData()?.task.title ?? '任务执行回执'}
+                </h3>
+                <Show when={receiptData()?.task}>
+                  {(t) => (
+                    <div {...stylex.props(styles.cardMeta)}>
+                      <span {...stylex.props(styles.badge, styles.badgeAccent)}>
+                        {STATUS_LABELS[t().status]}
+                      </span>
+                      <Show when={t().workspaceCwd}>
+                        <span {...stylex.props(styles.badge)}>
+                          {getWorkspaceLabel(t().workspaceCwd)}
+                        </span>
+                      </Show>
+                      <Show when={t().modelId}>
+                        <span {...stylex.props(styles.badge)}>模型：{t().modelId}</span>
+                      </Show>
+                    </div>
+                  )}
+                </Show>
+              </div>
+              <div {...stylex.props(styles.headerActions)}>
+                <button
+                  {...stylex.props(styles.smallBtn)}
+                  type="button"
+                  onClick={() => {
+                    const id = receiptOpenId();
+                    if (id) void openTaskReceipt(id);
+                  }}
+                >
+                  刷新
+                </button>
+                <button
+                  {...stylex.props(styles.smallBtn)}
+                  type="button"
+                  onClick={() => {
+                    setReceiptOpenId(null);
+                    setReceiptData(null);
+                  }}
+                >
+                  关闭
+                </button>
+              </div>
+            </div>
+
+            <div {...stylex.props(styles.drawerBody)}>
+              <Show when={receiptLoading() && !receiptData()}>
+                <div {...stylex.props(styles.emptySide)}>正在加载执行回执…</div>
+              </Show>
+
+              <Show when={receiptData()}>
+                {(data) => (
+                  <>
+                    <div {...stylex.props(styles.cardActions)}>
+                      <Show when={data().task.status !== 'done'}>
+                        <button
+                          {...stylex.props(styles.smallBtn, styles.primaryBtn)}
+                          type="button"
+                          onClick={() =>
+                            void handleUpdateTaskStatus(data().task, 'done').then(() =>
+                              openTaskReceipt(data().task.id)
+                            )
+                          }
+                        >
+                          验收并标记完成
+                        </button>
+                      </Show>
+                      <Show when={data().task.workspaceCwd && data().task.sessionId}>
+                        <button
+                          {...stylex.props(styles.linkBtn)}
+                          type="button"
+                          onClick={() => {
+                            const t = data().task;
+                            setReceiptOpenId(null);
+                            props.onOpenProjectSession(
+                              t.workspaceCwd!,
+                              t.backendAgentId ?? 'agy',
+                              t.sessionId!
+                            );
+                          }}
+                        >
+                          打开完整项目会话
+                        </button>
+                      </Show>
+                    </div>
+
+                    <Show when={data().task.lastReceiptText}>
+                      <div {...stylex.props(styles.receiptSection)}>
+                        <div {...stylex.props(styles.sectionHeading)}>最新执行回执</div>
+                        <ChatHostProvider
+                          host={{
+                            workspaceName: () => getWorkspaceLabel(data().task.workspaceCwd),
+                          }}
+                        >
+                          <MarkdownRenderer text={data().task.lastReceiptText!} />
+                        </ChatHostProvider>
+                      </div>
+                    </Show>
+
+                    <Show when={data().events.length > 0}>
+                      <div {...stylex.props(styles.receiptSection)}>
+                        <div {...stylex.props(styles.sectionHeading)}>执行时间线</div>
+                        <For each={data().events}>
+                          {(ev) => <div {...stylex.props(styles.cardSummary)}>• {ev.summary}</div>}
+                        </For>
+                      </div>
+                    </Show>
+
+                    <Show when={data().session && data().session!.turns.length > 0}>
+                      <div {...stylex.props(styles.receiptSection)}>
+                        <div {...stylex.props(styles.sectionHeading)}>
+                          关联会话记录 ({data().session!.turns.length} 条)
+                        </div>
+                        <For each={data().session!.turns}>
+                          {(turn) => (
+                            <div {...stylex.props(styles.receiptTurnCard)}>
+                              <div {...stylex.props(styles.cardMeta)}>
+                                <span
+                                  {...stylex.props(
+                                    styles.badge,
+                                    turn.role === 'assistant' && styles.badgeAccent
+                                  )}
+                                >
+                                  {turn.role === 'user' ? '派发指令' : '执行输出'}
+                                </span>
+                                <Show when={turn.toolCalls && turn.toolCalls.length > 0}>
+                                  <span>调用 {turn.toolCalls!.length} 个工具</span>
+                                </Show>
+                                <Show when={turn.isStreaming}>
+                                  <span {...stylex.props(styles.badge, styles.badgeWarn)}>
+                                    执行中…
+                                  </span>
+                                </Show>
+                              </div>
+                              <ChatHostProvider
+                                host={{
+                                  workspaceName: () => getWorkspaceLabel(data().task.workspaceCwd),
+                                }}
+                              >
+                                <MarkdownRenderer text={turn.text || '（执行中…）'} />
+                              </ChatHostProvider>
+                            </div>
+                          )}
+                        </For>
+                      </div>
+                    </Show>
+                  </>
+                )}
+              </Show>
+            </div>
+          </div>
+        </div>
+      </Show>
     </div>
   );
 }

@@ -16,6 +16,7 @@ import { makeDaemonMainLayer, runDaemonWithSignal } from '../src/mainRuntime.js'
 import {
   buildPersonalAgentContextPreamble,
   extractPersonalAgentActions,
+  resolveDispatchModel,
   summarizeMilestoneTurn,
   summarizeTurnsWindow,
 } from '../src/personalAgentService.js';
@@ -274,10 +275,13 @@ describe('PersonalAgentStore & helpers', () => {
           workspaceCwd: '/repo/app',
           sessionId: null,
           backendAgentId: null,
+          modelId: null,
+          effortId: null,
           source: 'user',
           handoffState: 'agent',
           autoTurnsUsed: 0,
           lastMilestoneSummary: null,
+          lastReceiptText: null,
           lastMilestoneAt: null,
           lastDispatchedAt: null,
           dueAt: null,
@@ -341,6 +345,29 @@ describe('PersonalAgentStore & helpers', () => {
     ]);
     expect(rolling).toContain('帮我规划登录模块');
     expect(rolling).toContain('已拆分为 OAuth');
+
+    const resolvedFast = resolveDispatchModel(
+      { tier: 'fast' },
+      {
+        availableModels: [
+          { value: 'neon-high', name: 'Gemini Neon (High)' },
+          { value: 'flash-fast', name: 'Gemini Flash' },
+        ],
+      }
+    );
+    expect(resolvedFast.modelId).toBe('flash-fast');
+    expect(resolvedFast.modelLabel).toBe('Gemini Flash');
+
+    const resolvedExplicit = resolveDispatchModel(
+      { modelId: 'neon-high', tier: 'fast' },
+      {
+        availableModels: [
+          { value: 'neon-high', name: 'Gemini Neon (High)' },
+          { value: 'flash-fast', name: 'Gemini Flash' },
+        ],
+      }
+    );
+    expect(resolvedExplicit.modelId).toBe('neon-high');
   });
 });
 
@@ -534,7 +561,18 @@ describe('Personal Agent Daemon WS integration', () => {
             );
             const trackedTask = afterMilestone.tasks.find((t) => t.id === decideRes.createdTask!.id);
             expect(trackedTask?.lastMilestoneSummary).toContain('已完成 /healthz 路由与单元测试');
+            expect(trackedTask?.lastReceiptText).toContain('已完成 /healthz 路由与单元测试');
             expect(afterMilestone.events.some((e) => e.kind === 'milestone_completed')).toBe(true);
+
+            // 8b. Fetch full task execution receipt (task + events + session turns)
+            const receiptRes = await sendRpc<{
+              task: PersonalTaskItem;
+              events: Array<{ kind: string }>;
+              session: { turns: Array<{ text: string }> } | null;
+            }>(ws, 'r10b', 'personalAgent/tasks/getReceipt', { id: decideRes.createdTask!.id });
+            expect(receiptRes.task.id).toBe(decideRes.createdTask!.id);
+            expect(receiptRes.events.some((e) => e.kind === 'milestone_completed')).toBe(true);
+            expect(receiptRes.session?.turns.length).toBeGreaterThan(0);
 
             // 9. Workspace concurrency conflict blocks second dispatch to the same repo unless forced
             const conflictApproval = await sendRpc<{ approval: PersonalApprovalItem }>(

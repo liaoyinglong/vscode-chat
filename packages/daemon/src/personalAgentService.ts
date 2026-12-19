@@ -193,6 +193,56 @@ export function summarizeTurnsWindow(turns: PersistedTurn[]): string {
   return parts.join(' | ') || `归档了 ${turns.length} 轮历史对话`;
 }
 
+export function resolveDispatchModel(
+  payload: Record<string, unknown>,
+  sessionConfig: SessionConfigState | null
+): { modelId: string | null; modelLabel: string | null; effortId: string | null } {
+  const models = sessionConfig?.availableModels ?? [];
+  const efforts = sessionConfig?.availableEfforts ?? [];
+
+  let modelId: string | null =
+    typeof payload.modelId === 'string' && payload.modelId.trim() ? payload.modelId.trim() : null;
+  let modelLabel: string | null = modelId;
+
+  if (modelId && models.length > 0) {
+    const exact = models.find(
+      (m) => m.value === modelId || m.name.toLowerCase() === modelId!.toLowerCase()
+    );
+    if (exact) {
+      modelId = exact.value;
+      modelLabel = exact.name;
+    }
+  } else if (!modelId && typeof payload.tier === 'string' && models.length > 0) {
+    const tier = payload.tier.toLowerCase();
+    const matcher =
+      tier === 'fast'
+        ? /flash|lite|\blow\b|\bmini\b|haiku|\bfast\b/i
+        : tier === 'deep'
+          ? /xhigh|\bhigh\b|opus|\bpro\b|\bdeep\b/i
+          : /medium|\bmed\b|sonnet|balanced/i;
+    const matched = models.find((m) => matcher.test(m.name) || matcher.test(m.value));
+    if (matched) {
+      modelId = matched.value;
+      modelLabel = matched.name;
+    }
+  }
+
+  let effortId: string | null =
+    typeof payload.effortId === 'string' && payload.effortId.trim()
+      ? payload.effortId.trim()
+      : null;
+  if (!effortId && typeof payload.tier === 'string' && efforts.length > 0) {
+    const tier = payload.tier.toLowerCase();
+    const target = tier === 'fast' ? /low/i : tier === 'deep' ? /high/i : /med/i;
+    const matched = efforts.find((e) => target.test(e.value) || target.test(e.name));
+    if (matched) {
+      effortId = matched.value;
+    }
+  }
+
+  return { modelId, modelLabel, effortId };
+}
+
 export function buildPersonalAgentContextPreamble(input: {
   profile: PersonalAgentProfile;
   workspaces: DaemonKnownWorkspacePayload[];
@@ -201,6 +251,7 @@ export function buildPersonalAgentContextPreamble(input: {
   memories: PersonalMemoryItem[];
   events?: PersonalAgentMilestoneEvent[];
   summaries?: PersonalConversationSummary[];
+  sessionConfig?: SessionConfigState | null;
 }): string {
   const lines: string[] = [];
   lines.push('[Personal Agent System Context]');
@@ -260,12 +311,21 @@ export function buildPersonalAgentContextPreamble(input: {
     }
   }
 
+  const availableModels = input.sessionConfig?.availableModels ?? [];
+  if (availableModels.length > 0) {
+    lines.push('\n[Available Models for Project Dispatch]');
+    for (const m of availableModels.slice(0, 15)) {
+      lines.push(`- ${m.name} (modelId="${m.value}")`);
+    }
+  }
+
   lines.push(
     '\n[Structured Action Protocol]',
     '当你建议执行需要用户确认的动作（例如派发项目会话、草拟外部回复）时，可在回复末尾附带一个 JSON 代码块（语言标记为 personal-agent-action），系统会自动将其加入用户的 Approval Inbox（若目标项目开启了自动放行且无冲突，则自动执行）：',
     '```personal-agent-action',
-    '{"type":"propose_approval","kind":"project_session_dispatch","title":"在项目 X 中实现 XX","summary":"简述计划","payload":{"workspaceCwd":"/path/to/repo","prompt":"具体给项目会话的指令"}}',
+    '{"type":"propose_approval","kind":"project_session_dispatch","title":"在项目 X 中实现 XX","summary":"简述计划","payload":{"workspaceCwd":"/path/to/repo","tier":"fast","modelId":"可选，按难度选轻量/中档/高档模型","prompt":"具体给项目会话的指令"}}',
     '```',
+    '选型原则：简单的 git 提交、跑测试、查状态、改文案等任务请优先指定 tier="fast" 或列表中的轻量/低档模型；常规功能开发用 tier="balanced"；复杂架构设计或疑难排查再选 tier="deep"。',
     '若只需直接记录一条待办或记住用户偏好，可使用 {"type":"create_task","title":"...","priority":"medium"} 或 {"type":"save_memory","category":"preference","content":"..."}。',
     '[End Personal Agent System Context]'
   );
@@ -441,6 +501,9 @@ export class PersonalAgentService {
       memories: this.store.listMemories(profile.id),
       events: this.store.listEvents(profile.id, 8),
       summaries: this.store.listSummaries(profile.id, sessionId),
+      sessionConfig:
+        ws.getSessionConfig(profile.backendAgentId, sessionId) ??
+        ws.getInitialSessionConfig(profile.backendAgentId),
     });
 
     const finalPrompt = prependContextToPrompt(input.prompt, preamble);
@@ -573,11 +636,16 @@ export class PersonalAgentService {
       lastTurn && lastTurn.role === 'assistant'
         ? summarizeMilestoneTurn(lastTurn)
         : '项目会话已完成本轮执行';
+    const fullReceiptText =
+      lastTurn && lastTurn.role === 'assistant' && lastTurn.text
+        ? lastTurn.text.slice(0, 8000)
+        : summary;
     const now = Date.now();
 
     for (const task of linkedTasks) {
       this.store.updateTask(task.id, {
         lastMilestoneSummary: summary,
+        lastReceiptText: fullReceiptText,
         lastMilestoneAt: now,
       });
       this.store.recordEvent({
@@ -988,6 +1056,33 @@ export class PersonalAgentService {
     return removed;
   }
 
+  public async getTaskReceipt(id: string): Promise<{
+    task: PersonalTaskItem;
+    events: PersonalAgentMilestoneEvent[];
+    session: import('@vscode-chat/shared/protocol').PersistedSession | null;
+  }> {
+    const task = this.store.getTask(id);
+    if (!task) {
+      throw new Error('Task not found');
+    }
+    const events = this.store.listEventsForTask(id, 30);
+    let session: import('@vscode-chat/shared/protocol').PersistedSession | null = null;
+    if (task.workspaceCwd && task.sessionId) {
+      try {
+        const ws = this.workspaceManager.getOrCreate(task.workspaceCwd);
+        session = await ws.ensureSessionLoaded(task.backendAgentId ?? 'agy', task.sessionId);
+      } catch {
+        const ws = this.workspaceManager.get(task.workspaceCwd);
+        session =
+          ws
+            ?.getRuntime(task.backendAgentId ?? 'agy')
+            .store.getSessions()
+            .find((s) => s.id === task.sessionId) ?? null;
+      }
+    }
+    return { task, events, session };
+  }
+
   public createApproval(input: {
     personalAgentId?: string;
     kind: PersonalApprovalKind;
@@ -1170,20 +1265,47 @@ export class PersonalAgentService {
           });
         }
 
-        this.broadcastToWorkspace(ws.workspaceKey, targetAgentId, {
-          type: 'daemon/userTurnAppended',
-          payload: {
-            sessionId: targetSessionId,
-            prompt: promptText,
-            timestamp: Date.now(),
-          },
-        });
-        await ws.sendPrompt(targetAgentId, targetSessionId, promptText, promptText);
+        const targetSessionConfig =
+          ws.getSessionConfig(targetAgentId, targetSessionId) ??
+          ws.getInitialSessionConfig(targetAgentId) ??
+          this.ensureWorkspaceRuntime(profile).getInitialSessionConfig(targetAgentId);
+        const resolvedModel = resolveDispatchModel(mergedPayload, targetSessionConfig);
+
+        if (resolvedModel.modelId) {
+          try {
+            await ws.setConfigOption(
+              targetAgentId,
+              targetSessionId,
+              targetSessionConfig?.modelConfigId ?? 'model',
+              resolvedModel.modelId
+            );
+          } catch (cfgErr) {
+            this.log(
+              `[personal-agent] failed to set dispatch model ${resolvedModel.modelId}: ${
+                cfgErr instanceof Error ? cfgErr.message : String(cfgErr)
+              }`
+            );
+          }
+        }
+        if (resolvedModel.effortId) {
+          try {
+            await ws.setConfigOption(
+              targetAgentId,
+              targetSessionId,
+              targetSessionConfig?.effortConfigId ?? 'reasoning_effort',
+              resolvedModel.effortId
+            );
+          } catch {
+            // Effort option may not be supported by every model/backend
+          }
+        }
 
         const now = Date.now();
         const linkedTask = existingLinkedTask
           ? this.store.updateTask(existingLinkedTask.id, {
               status: 'in_progress',
+              modelId: resolvedModel.modelLabel ?? existingLinkedTask.modelId,
+              effortId: resolvedModel.effortId ?? existingLinkedTask.effortId,
               autoTurnsUsed: existingLinkedTask.autoTurnsUsed + 1,
               lastDispatchedAt: now,
             })!
@@ -1196,12 +1318,15 @@ export class PersonalAgentService {
               workspaceCwd,
               sessionId: targetSessionId,
               backendAgentId: targetAgentId,
+              modelId: resolvedModel.modelLabel,
+              effortId: resolvedModel.effortId,
               source: 'approval',
               handoffState: 'agent',
               autoTurnsUsed: 1,
               lastDispatchedAt: now,
             });
 
+        const modelSuffix = resolvedModel.modelLabel ? `（模型：${resolvedModel.modelLabel}）` : '';
         this.store.recordEvent({
           personalAgentId: profile.id,
           taskId: linkedTask.id,
@@ -1209,23 +1334,49 @@ export class PersonalAgentService {
           sessionId: targetSessionId,
           backendAgentId: targetAgentId,
           kind: 'dispatched',
-          summary: `[${linkedTask.title}] 已派发指令到项目会话`,
+          summary: `[${linkedTask.title}] 已派发到 ${path.basename(workspaceCwd) || workspaceCwd}${modelSuffix}`,
         });
 
         const executed = this.store.updateApprovalDecision(existing.id, {
           status: 'executed',
-          payload: mergedPayload,
+          payload: {
+            ...mergedPayload,
+            ...(resolvedModel.modelId ? { modelId: resolvedModel.modelId } : {}),
+            ...(resolvedModel.modelLabel ? { modelLabel: resolvedModel.modelLabel } : {}),
+          },
           decisionNote: input.decisionNote ?? null,
           result: {
             workspaceCwd,
             backendAgentId: targetAgentId,
             sessionId: targetSessionId,
             taskId: linkedTask.id,
+            ...(resolvedModel.modelLabel ? { modelLabel: resolvedModel.modelLabel } : {}),
           },
         })!;
 
         this.notifyUpdated(profile, 'approvals');
         this.notifyUpdated(profile, 'tasks');
+
+        // Dispatch prompt asynchronously so approval returns immediately without blocking the UI
+        this.broadcastToWorkspace(ws.workspaceKey, targetAgentId, {
+          type: 'daemon/userTurnAppended',
+          payload: {
+            sessionId: targetSessionId,
+            prompt: promptText,
+            timestamp: Date.now(),
+          },
+        });
+        void ws
+          .sendPrompt(targetAgentId, targetSessionId, promptText, promptText)
+          .catch((sendErr) => {
+            this.handleWorkspaceTurnError(
+              ws.workspaceKey,
+              targetAgentId,
+              targetSessionId,
+              sendErr instanceof Error ? sendErr.message : String(sendErr)
+            );
+          });
+
         return {
           approval: executed,
           createdTask: linkedTask,

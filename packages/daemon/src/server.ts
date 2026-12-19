@@ -1799,6 +1799,11 @@ export class DaemonServer {
         return { task } satisfies DaemonRpcResponseMap['personalAgent/tasks/control'];
       }
 
+      case 'personalAgent/tasks/getReceipt': {
+        const params = rawParams as DaemonRpcRequestMap['personalAgent/tasks/getReceipt'];
+        return this.personalAgent.getTaskReceipt(params.id);
+      }
+
       case 'personalAgent/approvals/create': {
         const params = rawParams as DaemonRpcRequestMap['personalAgent/approvals/create'];
         const approval = this.personalAgent.createApproval(params);

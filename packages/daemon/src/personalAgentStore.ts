@@ -54,10 +54,13 @@ interface PersonalTaskRow {
   workspace_cwd: string | null;
   session_id: string | null;
   backend_agent_id: string | null;
+  model_id: string | null;
+  effort_id: string | null;
   source: string;
   handoff_state: string;
   auto_turns_used: number;
   last_milestone_summary: string | null;
+  last_receipt_text: string | null;
   last_milestone_at: number | null;
   last_dispatched_at: number | null;
   due_at: number | null;
@@ -194,10 +197,13 @@ function mapTaskRow(row: PersonalTaskRow): PersonalTaskItem {
     workspaceCwd: row.workspace_cwd,
     sessionId: row.session_id,
     backendAgentId: parseOptionalAgentId(row.backend_agent_id),
+    modelId: row.model_id ?? null,
+    effortId: row.effort_id ?? null,
     source: row.source === 'agent' || row.source === 'approval' ? row.source : 'user',
     handoffState: parseHandoffState(row.handoff_state),
     autoTurnsUsed: typeof row.auto_turns_used === 'number' ? row.auto_turns_used : 0,
     lastMilestoneSummary: row.last_milestone_summary ?? null,
+    lastReceiptText: row.last_receipt_text ?? null,
     lastMilestoneAt: row.last_milestone_at ?? null,
     lastDispatchedAt: row.last_dispatched_at ?? null,
     dueAt: row.due_at,
@@ -450,10 +456,13 @@ export class PersonalAgentStore {
     workspaceCwd?: string | null;
     sessionId?: string | null;
     backendAgentId?: AgentId | null;
+    modelId?: string | null;
+    effortId?: string | null;
     source?: 'user' | 'agent' | 'approval';
     handoffState?: PersonalTaskHandoffState;
     autoTurnsUsed?: number;
     lastMilestoneSummary?: string | null;
+    lastReceiptText?: string | null;
     lastMilestoneAt?: number | null;
     lastDispatchedAt?: number | null;
     dueAt?: number | null;
@@ -470,10 +479,10 @@ export class PersonalAgentStore {
       .prepare(
         `INSERT INTO personal_tasks (
           id, personal_agent_id, title, description, status, priority,
-          workspace_cwd, session_id, backend_agent_id, source,
-          handoff_state, auto_turns_used, last_milestone_summary, last_milestone_at, last_dispatched_at,
-          due_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          workspace_cwd, session_id, backend_agent_id, model_id, effort_id, source,
+          handoff_state, auto_turns_used, last_milestone_summary, last_receipt_text,
+          last_milestone_at, last_dispatched_at, due_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -485,10 +494,13 @@ export class PersonalAgentStore {
         input.workspaceCwd ?? null,
         input.sessionId ?? null,
         input.backendAgentId ?? null,
+        input.modelId ?? null,
+        input.effortId ?? null,
         input.source ?? 'user',
         input.handoffState ?? 'agent',
         input.autoTurnsUsed ?? 0,
         input.lastMilestoneSummary ?? null,
+        input.lastReceiptText ?? null,
         input.lastMilestoneAt ?? null,
         input.lastDispatchedAt ?? null,
         input.dueAt ?? null,
@@ -512,9 +524,12 @@ export class PersonalAgentStore {
       workspaceCwd?: string | null;
       sessionId?: string | null;
       backendAgentId?: AgentId | null;
+      modelId?: string | null;
+      effortId?: string | null;
       handoffState?: PersonalTaskHandoffState;
       autoTurnsUsed?: number;
       lastMilestoneSummary?: string | null;
+      lastReceiptText?: string | null;
       lastMilestoneAt?: number | null;
       lastDispatchedAt?: number | null;
       dueAt?: number | null;
@@ -533,8 +548,10 @@ export class PersonalAgentStore {
         `UPDATE personal_tasks
          SET title = ?, description = ?, status = ?, priority = ?,
              workspace_cwd = ?, session_id = ?, backend_agent_id = ?,
+             model_id = ?, effort_id = ?,
              handoff_state = ?, auto_turns_used = ?, last_milestone_summary = ?,
-             last_milestone_at = ?, last_dispatched_at = ?, due_at = ?, updated_at = ?
+             last_receipt_text = ?, last_milestone_at = ?, last_dispatched_at = ?,
+             due_at = ?, updated_at = ?
          WHERE id = ?`
       )
       .run(
@@ -545,11 +562,14 @@ export class PersonalAgentStore {
         patch.workspaceCwd !== undefined ? patch.workspaceCwd : existing.workspace_cwd,
         patch.sessionId !== undefined ? patch.sessionId : existing.session_id,
         patch.backendAgentId !== undefined ? patch.backendAgentId : existing.backend_agent_id,
+        patch.modelId !== undefined ? patch.modelId : existing.model_id,
+        patch.effortId !== undefined ? patch.effortId : existing.effort_id,
         patch.handoffState ?? existing.handoff_state,
         patch.autoTurnsUsed !== undefined ? patch.autoTurnsUsed : existing.auto_turns_used,
         patch.lastMilestoneSummary !== undefined
           ? patch.lastMilestoneSummary
           : existing.last_milestone_summary,
+        patch.lastReceiptText !== undefined ? patch.lastReceiptText : existing.last_receipt_text,
         patch.lastMilestoneAt !== undefined ? patch.lastMilestoneAt : existing.last_milestone_at,
         patch.lastDispatchedAt !== undefined ? patch.lastDispatchedAt : existing.last_dispatched_at,
         patch.dueAt !== undefined ? patch.dueAt : existing.due_at,
@@ -768,6 +788,18 @@ export class PersonalAgentStore {
          LIMIT ?`
       )
       .all(personalAgentId, limit) as unknown as PersonalAgentEventRow[];
+    return rows.map(mapEventRow);
+  }
+
+  public listEventsForTask(taskId: string, limit = 30): PersonalAgentMilestoneEvent[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM personal_agent_events
+         WHERE task_id = ?
+         ORDER BY created_at DESC
+         LIMIT ?`
+      )
+      .all(taskId, limit) as unknown as PersonalAgentEventRow[];
     return rows.map(mapEventRow);
   }
 
