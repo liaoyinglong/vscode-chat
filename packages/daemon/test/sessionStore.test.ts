@@ -158,4 +158,57 @@ describe('SessionStore', () => {
     store.appendUserTurn('s1', '/skill:upskill', undefined, skillRefs);
     expect(store.getSessions()[0].turns[0].skillRefs).toEqual(skillRefs);
   });
+
+  it('derives replyState, activeTool, and lastTurnError from SessionStore', () => {
+    const store = new SessionStore();
+    expect(store.getSessionReplyState('missing')).toEqual({
+      state: 'idle',
+      activeTool: null,
+      lastTurnError: null,
+    });
+
+    store.appendUserTurn('s1', 'hello');
+    expect(store.getSessionReplyState('s1')).toEqual({
+      state: 'responding',
+      activeTool: null,
+      lastTurnError: null,
+    });
+
+    store.upsertToolCall('s1', {
+      sessionId: 's1',
+      toolCallId: 't1',
+      title: 'Read file',
+      kind: 'read',
+      status: 'in_progress',
+    });
+    expect(store.getSessionReplyState('s1')).toEqual({
+      state: 'running_tool',
+      activeTool: 'Read file',
+      lastTurnError: null,
+    });
+
+    store.upsertToolCall('s1', {
+      sessionId: 's1',
+      toolCallId: 't1',
+      title: 'Read file',
+      kind: 'read',
+      status: 'completed',
+    });
+    expect(store.getSessionReplyState('s1').state).toBe('responding');
+
+    store.recordError('s1', 'rate limit');
+    expect(store.getSessionReplyState('s1')).toEqual({
+      state: 'error',
+      activeTool: null,
+      lastTurnError: 'rate limit',
+    });
+
+    store.appendUserTurn('s1', 'retry');
+    store.finishTurn('s1', 'end_turn');
+    expect(store.getSessionReplyState('s1')).toEqual({
+      state: 'idle',
+      activeTool: null,
+      lastTurnError: null,
+    });
+  });
 });

@@ -56,8 +56,7 @@ describe('DuneSqliteStore', () => {
   });
 
   it('ignores empty image lists, negative turnIndex, and empty base64', () => {
-    const homeDir = makeTempDir();
-    const store = new DuneSqliteStore({ homeDir, gcIntervalMs: 0 });
+    const store = new DuneSqliteStore({ dbPath: ':memory:', gcIntervalMs: 0 });
     try {
       expect(
         store.saveTurnImages({
@@ -286,8 +285,7 @@ describe('DuneSqliteStore', () => {
       prevLabel: 'vs last month',
     });
 
-    const homeDir = makeTempDir();
-    const store = new DuneSqliteStore({ homeDir, gcIntervalMs: 0 });
+    const store = new DuneSqliteStore({ dbPath: ':memory:', gcIntervalMs: 0 });
     try {
       store.addDailyUsage({
         date: '2026-12-14',

@@ -70,6 +70,7 @@ function startWaitForEvent(
 describe('Effect MainLive daemon integration (Layer DI + :memory: SQLite)', () => {
   it.live('completes init -> create -> prompt(image) -> stream -> reload -> cancel over WebSocket', () => {
     const homeDir = makeTempDir();
+    fs.mkdirSync(path.join(homeDir, 'attachments'), { recursive: true });
     const cwd = makeTempDir();
     const layer = Layer.mergeAll(
       makeDaemonMainLayer({ homeDir, dbPath: ':memory:', useFileLogger: false }),

@@ -5,8 +5,15 @@ import * as path from 'node:path';
 import { WebSocket } from '@effect/platform-node/NodeWS';
 import { ModelPricingService } from '../src/modelPricingService.js';
 import { DaemonServer } from '../src/server.js';
-import { SessionStore } from '../src/sessionStore.js';
+import { DuneSqliteStore } from '../src/sqliteStore.js';
 import { waitUntil } from './helpers/fakeBackend.js';
+
+const openStores: DuneSqliteStore[] = [];
+function memoryStore(homeDir?: string): DuneSqliteStore {
+  const store = new DuneSqliteStore({ homeDir, dbPath: ':memory:', gcIntervalMs: 0 });
+  openStores.push(store);
+  return store;
+}
 
 const tempDirs: string[] = [];
 function makeTempDir(): string {
@@ -16,6 +23,9 @@ function makeTempDir(): string {
 }
 
 afterEach(() => {
+  while (openStores.length > 0) {
+    openStores.pop()!.close();
+  }
   while (tempDirs.length > 0) {
     fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
   }
@@ -58,6 +68,7 @@ describe('DaemonServer HTTP & WS', () => {
       port: 0,
       token: 'secret-test-token',
       homeDir,
+      sqliteStore: memoryStore(homeDir),
       onShutdownRequested,
     });
 
@@ -105,6 +116,7 @@ describe('DaemonServer HTTP & WS', () => {
       port: 0,
       token: 'ws-secret',
       homeDir,
+      sqliteStore: memoryStore(homeDir),
     });
     const info = await server.start();
 
@@ -162,9 +174,19 @@ describe('DaemonServer HTTP & WS', () => {
 
   it('falls back to an ephemeral port when the requested port is in use', async () => {
     const homeDir = makeTempDir();
-    const server1 = new DaemonServer({ host: '127.0.0.1', port: 0, homeDir });
+    const server1 = new DaemonServer({
+      host: '127.0.0.1',
+      port: 0,
+      homeDir,
+      sqliteStore: memoryStore(homeDir),
+    });
     const info1 = await server1.start();
-    const server2 = new DaemonServer({ host: '127.0.0.1', port: info1.port, homeDir });
+    const server2 = new DaemonServer({
+      host: '127.0.0.1',
+      port: info1.port,
+      homeDir,
+      sqliteStore: memoryStore(homeDir),
+    });
     try {
       const info2 = await server2.start();
       expect(info2.port).toBeGreaterThan(0);
@@ -177,7 +199,12 @@ describe('DaemonServer HTTP & WS', () => {
 
   it('serves dashboard HTML and handles dashboard/keepalive operations over WS RPC', async () => {
     const homeDir = makeTempDir();
-    const server = new DaemonServer({ host: '127.0.0.1', port: 0, homeDir });
+    const server = new DaemonServer({
+      host: '127.0.0.1',
+      port: 0,
+      homeDir,
+      sqliteStore: memoryStore(homeDir),
+    });
     try {
       const info = await server.start();
       const base = `http://${info.host}:${info.port}`;
@@ -285,59 +312,6 @@ describe('DaemonServer HTTP & WS', () => {
     }
   });
 
-  it('derives replyState, activeTool, and lastTurnError from SessionStore', () => {
-    const store = new SessionStore();
-    expect(store.getSessionReplyState('missing')).toEqual({
-      state: 'idle',
-      activeTool: null,
-      lastTurnError: null,
-    });
-
-    store.appendUserTurn('s1', 'hello');
-    expect(store.getSessionReplyState('s1')).toEqual({
-      state: 'responding',
-      activeTool: null,
-      lastTurnError: null,
-    });
-
-    store.upsertToolCall('s1', {
-      sessionId: 's1',
-      toolCallId: 't1',
-      title: 'Read file',
-      kind: 'read',
-      status: 'in_progress',
-    });
-    expect(store.getSessionReplyState('s1')).toEqual({
-      state: 'running_tool',
-      activeTool: 'Read file',
-      lastTurnError: null,
-    });
-
-    store.upsertToolCall('s1', {
-      sessionId: 's1',
-      toolCallId: 't1',
-      title: 'Read file',
-      kind: 'read',
-      status: 'completed',
-    });
-    expect(store.getSessionReplyState('s1').state).toBe('responding');
-
-    store.recordError('s1', 'rate limit');
-    expect(store.getSessionReplyState('s1')).toEqual({
-      state: 'error',
-      activeTool: null,
-      lastTurnError: 'rate limit',
-    });
-
-    store.appendUserTurn('s1', 'retry');
-    store.finishTurn('s1', 'end_turn');
-    expect(store.getSessionReplyState('s1')).toEqual({
-      state: 'idle',
-      activeTool: null,
-      lastTurnError: null,
-    });
-  });
-
   it('includes resumed open sessions in /api/dashboard even before a new prompt', async () => {
     const homeDir = makeTempDir();
     const workspaceDir = makeTempDir();
@@ -346,6 +320,7 @@ describe('DaemonServer HTTP & WS', () => {
       port: 0,
       token: 'ws-open-test',
       homeDir,
+      sqliteStore: memoryStore(homeDir),
     });
     const info = await server.start();
     const base = `http://${info.host}:${info.port}`;
@@ -450,6 +425,7 @@ describe('DaemonServer HTTP & WS', () => {
       port: 0,
       token: 'pricing-test',
       homeDir,
+      sqliteStore: memoryStore(homeDir),
       modelPricing,
     });
     const info = await server.start();
@@ -598,6 +574,7 @@ describe('DaemonServer HTTP & WS', () => {
       port: 0,
       token: 'ws-empty-test',
       homeDir,
+      sqliteStore: memoryStore(homeDir),
     });
     const info = await server.start();
     const base = `http://${info.host}:${info.port}`;
