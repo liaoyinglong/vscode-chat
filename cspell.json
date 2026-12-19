@@ -2,8 +2,10 @@
   "version": "0.2",
   "words": [
     "agentclientprotocol",
+    "duneagent",
     "rolldown",
     "rxjs",
+    "sess",
     "solidjs",
     "stylex",
     "stylexjs",
