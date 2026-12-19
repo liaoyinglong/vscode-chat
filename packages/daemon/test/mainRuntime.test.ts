@@ -3,6 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from '@effect/vitest';
 import { Deferred, Effect, Fiber, Layer } from 'effect';
+import { TestClock } from 'effect/testing';
 import { makeDaemonMainLayer, runDaemonWithSignal } from '../src/mainRuntime.js';
 import { makeMemoryLoggerLayer, type DaemonLogEntry } from '../src/telemetry.js';
 import { WsGatewayService } from '../src/wsGateway.js';
@@ -117,60 +118,62 @@ describe('Effect MainLive production runtime', () => {
     );
   });
 
-  it('runs keepalive scheduler ticks on MainLive and stops them on Scope close', async () => {
+  it.effect('runs keepalive scheduler ticks on MainLive and stops them on Scope close', () => {
     const dir = createTempDir();
     const layer = makeDaemonMainLayer({ homeDir: dir, dbPath: ':memory:', useFileLogger: false });
 
     let ticks = 0;
+    let ticksAfterClose = 0;
+    let closed = false;
 
-    const program = Effect.scoped(
-      Effect.gen(function* () {
-        const started = yield* Deferred.make<StartedDaemonInfo>();
-        const shutdown = yield* Deferred.make<string>();
-        const twoTicks = yield* Deferred.make<void>();
+    return Effect.gen(function* () {
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const started = yield* Deferred.make<StartedDaemonInfo>();
+          const shutdown = yield* Deferred.make<string>();
 
-        const fiber = yield* runDaemonWithSignal(
-          {
-            host: '127.0.0.1',
-            port: 0,
-            homeDir: dir,
-            token: 'tok-keepalive',
-            keepaliveTickMs: 25,
-            onKeepaliveTick: () => {
-              ticks += 1;
-              if (ticks >= 2) {
-                Effect.runFork(Deferred.succeed(twoTicks, undefined));
-              }
+          const fiber = yield* runDaemonWithSignal(
+            {
+              host: '127.0.0.1',
+              port: 0,
+              homeDir: dir,
+              token: 'tok-keepalive',
+              keepaliveTickMs: 25,
+              onKeepaliveTick: () => {
+                if (closed) {
+                  ticksAfterClose += 1;
+                  return;
+                }
+                ticks += 1;
+              },
+              writeStateFile: false,
+              onStarted: (info) => {
+                Effect.runFork(Deferred.succeed(started, info));
+              },
             },
-            writeStateFile: false,
-            onStarted: (info) => {
-              Effect.runFork(Deferred.succeed(started, info));
-            },
-          },
-          shutdown
-        ).pipe(Effect.forkScoped);
+            shutdown
+          ).pipe(Effect.forkScoped);
 
-        yield* Deferred.await(started);
-        yield* Deferred.await(twoTicks);
-        expect(ticks).toBeGreaterThanOrEqual(2);
+          yield* Deferred.await(started);
+          yield* TestClock.adjust('100 millis');
+          expect(ticks).toBeGreaterThanOrEqual(2);
 
-        yield* Deferred.succeed(shutdown, 'keepalive-stop-test');
-        yield* Fiber.join(fiber);
-      })
-    ).pipe(Effect.provide(layer));
+          yield* Deferred.succeed(shutdown, 'keepalive-stop-test');
+          yield* Fiber.join(fiber);
+        })
+      );
 
-    await Effect.runPromise(program);
-
-    const ticksAtClose = ticks;
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    expect(ticks).toBe(ticksAtClose);
+      closed = true;
+      yield* TestClock.adjust('200 millis');
+      expect(ticksAfterClose).toBe(0);
+    }).pipe(Effect.provide(layer));
   });
 
-  it('tracks live WebSocket client and subscription stats in WsGatewayService', async () => {
+  it.live('tracks live WebSocket client and subscription stats in WsGatewayService', () => {
     const dir = createTempDir();
     const layer = makeDaemonMainLayer({ homeDir: dir, dbPath: ':memory:', useFileLogger: false });
 
-    const program = Effect.scoped(
+    return Effect.scoped(
       Effect.gen(function* () {
         const wsGateway = yield* WsGatewayService;
         const started = yield* Deferred.make<StartedDaemonInfo>();
@@ -235,7 +238,5 @@ describe('Effect MainLive production runtime', () => {
         yield* Fiber.join(fiber);
       })
     ).pipe(Effect.provide(layer));
-
-    await Effect.runPromise(program);
   });
 });

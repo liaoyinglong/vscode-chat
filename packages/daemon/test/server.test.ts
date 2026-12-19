@@ -6,6 +6,7 @@ import { WebSocket } from '@effect/platform-node/NodeWS';
 import { ModelPricingService } from '../src/modelPricingService.js';
 import { DaemonServer } from '../src/server.js';
 import { SessionStore } from '../src/sessionStore.js';
+import { waitUntil } from './helpers/fakeBackend.js';
 
 const tempDirs: string[] = [];
 function makeTempDir(): string {
@@ -90,7 +91,7 @@ describe('DaemonServer HTTP & WS', () => {
         headers: authHeaders,
       });
       expect(shutdownRes.status).toBe(200);
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await waitUntil(() => onShutdownRequested.mock.calls.length === 1);
       expect(onShutdownRequested).toHaveBeenCalledTimes(1);
     } finally {
       await server.close();
@@ -300,6 +301,7 @@ describe('DaemonServer HTTP & WS', () => {
     });
 
     store.upsertToolCall('s1', {
+      sessionId: 's1',
       toolCallId: 't1',
       title: 'Read file',
       kind: 'read',
@@ -312,6 +314,7 @@ describe('DaemonServer HTTP & WS', () => {
     });
 
     store.upsertToolCall('s1', {
+      sessionId: 's1',
       toolCallId: 't1',
       title: 'Read file',
       kind: 'read',
@@ -385,8 +388,10 @@ describe('DaemonServer HTTP & WS', () => {
         })
       );
 
-      // Give WS message handler one event-loop turn to record the subscription.
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await waitUntil(async () => {
+        const res = await wsRpc<{ sessions: Array<{ sessionId: string }> }>(ws, 'dashboard/get', {});
+        return res.ok && res.data.sessions.some((s) => s.sessionId === 'resumed-sess-1');
+      });
 
       const apiRes = await wsRpc<{
         sessions: Array<{
@@ -542,7 +547,10 @@ describe('DaemonServer HTTP & WS', () => {
           })
         );
       }
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await waitUntil(async () => {
+        const res = await wsRpc<{ sessions: Array<{ sessionId: string }> }>(ws, 'dashboard/get', {});
+        return res.ok && res.data.sessions.length >= 3;
+      });
 
       const apiRes = await wsRpc<{
         pricingUpdatedAt: number | null;
@@ -645,7 +653,13 @@ describe('DaemonServer HTTP & WS', () => {
         })
       );
 
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      const getSubCount = () => {
+        const subs = (server as unknown as { clientSubs: Map<WebSocket, Map<string, unknown>> }).clientSubs;
+        let total = 0;
+        for (const m of subs.values()) total += m.size;
+        return total;
+      };
+      await waitUntil(() => getSubCount() >= 1);
 
       const apiRes = await wsRpc<{
         sessions: Array<{ sessionId: string }>;
@@ -665,7 +679,7 @@ describe('DaemonServer HTTP & WS', () => {
         })
       );
 
-      await new Promise((resolve) => setTimeout(resolve, 25));
+      await waitUntil(() => getSubCount() >= 2);
 
       const apiRes2 = await wsRpc<{
         sessions: Array<{ sessionId: string }>;

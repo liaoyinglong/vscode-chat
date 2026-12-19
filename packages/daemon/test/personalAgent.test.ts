@@ -1,8 +1,8 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { Deferred, Effect, Fiber } from 'effect';
+import { afterEach, describe, expect, it } from '@effect/vitest';
+import { Deferred, Effect, Fiber, Layer } from 'effect';
 import type {
   PersonalAgentStatePayload,
   PersonalApprovalItem,
@@ -236,8 +236,8 @@ describe('PersonalAgentStore & helpers', () => {
       role: 'assistant',
       text: '已完成 /healthz 接口实现并通过了单测。\n```ts\nexport const ok = true;\n```',
       toolCalls: [
-        { toolCallId: 'c1', title: 'edit_file', status: 'completed' },
-        { toolCallId: 'c2', title: 'run_tests', status: 'completed' },
+        { sessionId: 's1', toolCallId: 'c1', title: 'edit_file', status: 'completed' },
+        { sessionId: 's1', toolCallId: 'c2', title: 'run_tests', status: 'completed' },
       ],
       createdAt: 1,
     });
@@ -278,18 +278,21 @@ describe('PersonalAgentStore & helpers', () => {
 });
 
 describe('Personal Agent Daemon WS integration', () => {
-  it('supports continuous thread, action extraction to Approval Inbox, and dispatching a Project Session on approve', async () => {
+  it.live('supports continuous thread, action extraction to Approval Inbox, and dispatching a Project Session on approve', () => {
     const homeDir = makeTempDir('dune-pa-home-');
     const projectDir = makeTempDir('dune-pa-proj-');
     const token = 'test-pa-token-123456';
 
-    const mainLayer = makeDaemonMainLayer({
-      homeDir,
-      dbPath: ':memory:',
-      useFileLogger: false,
-    });
+    const mainLayer = Layer.mergeAll(
+      makeDaemonMainLayer({
+        homeDir,
+        dbPath: ':memory:',
+        useFileLogger: false,
+      }),
+      registry.layer
+    );
 
-    const program = Effect.scoped(
+    return Effect.scoped(
       Effect.gen(function* () {
         const startedDeferred = yield* Deferred.make<StartedDaemonInfo>();
         const shutdownSignal = yield* Deferred.make<string>();
@@ -300,7 +303,6 @@ describe('Personal Agent Daemon WS integration', () => {
             port: 0,
             homeDir,
             token,
-            createBackend: registry.createBackend,
             writeStateFile: false,
             onStarted: (info) => {
               Effect.runFork(Deferred.succeed(startedDeferred, info));
@@ -597,7 +599,5 @@ describe('Personal Agent Daemon WS integration', () => {
         yield* Fiber.await(daemonFiber);
       })
     ).pipe(Effect.provide(mainLayer));
-
-    await Effect.runPromise(program);
   });
 });

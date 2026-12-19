@@ -91,9 +91,16 @@ function selectGroupForKey(groups: AgyUsageGroup[], key: QuotaGroupKey): AgyUsag
   return geminiGroup ?? groups[0];
 }
 
+export type UsageCommandRunner = (
+  command: string,
+  args: string[],
+  options: { cwd: string; timeout: number; maxBuffer: number }
+) => Promise<{ stdout: string }>;
+
 export async function readAllAgyUsageQuotas(
   agyCommand = 'agy',
-  cwd = process.cwd()
+  cwd = process.cwd(),
+  runCommand: UsageCommandRunner = (cmd, args, opts) => execFileAsync(cmd, args, opts)
 ): Promise<{
   quotas: Partial<Record<QuotaGroupKey, UsageQuotaState>>;
   checkedAt: string;
@@ -101,7 +108,7 @@ export async function readAllAgyUsageQuotas(
 }> {
   const checkedAt = new Date().toISOString();
   try {
-    const { stdout } = await execFileAsync(agyCommand || 'agy', ['usage', '--json'], {
+    const { stdout } = await runCommand(agyCommand || 'agy', ['usage', '--json'], {
       cwd,
       timeout: 20000,
       maxBuffer: 512 * 1024,
@@ -135,10 +142,11 @@ export async function readAllAgyUsageQuotas(
 export async function readAgyUsageQuota(
   cwd: string,
   modelId?: string,
-  agyCommand = 'agy'
+  agyCommand = 'agy',
+  runCommand?: UsageCommandRunner
 ): Promise<UsageQuotaState> {
   const key = resolveQuotaGroupKey(modelId);
-  const result = await readAllAgyUsageQuotas(agyCommand, cwd);
+  const result = await readAllAgyUsageQuotas(agyCommand, cwd, runCommand);
   const matched = result.quotas[key];
   if (matched) {
     return matched;

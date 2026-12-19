@@ -1,4 +1,5 @@
-import { Deferred, Effect, Layer, type Scope } from 'effect';
+import { Deferred, Effect, Layer, Option, Scope } from 'effect';
+import { AgentBackendFactoryService } from './agentBackend.js';
 import { getDaemonHomeDir } from './config.js';
 import { DaemonConfigService, makeDaemonConfigLayer } from './configService.js';
 import { KeepaliveService, makeKeepaliveLayer } from './keepaliveService.js';
@@ -74,7 +75,26 @@ export function runDaemonWithSignal(
     const modelPricing = yield* ModelPricingServiceTag;
     const keepaliveService = yield* KeepaliveService;
     const wsGateway = yield* WsGatewayService;
+    const backendFactoryOpt = yield* Effect.serviceOption(AgentBackendFactoryService);
+    const runtimeScope = yield* Scope.Scope;
     const homeDir = configService.homeDir;
+
+    const createBackend =
+      options.createBackend ??
+      (Option.isSome(backendFactoryOpt)
+        ? (
+            agentId: 'agy' | 'pi',
+            opts: { cwd: string; command: string; onLog: (msg: string) => void }
+          ) =>
+            Effect.runSync(
+              Scope.provide(runtimeScope)(
+                backendFactoryOpt.value.create(agentId, {
+                  cwd: opts.cwd,
+                  command: opts.command,
+                })
+              )
+            ).backend
+        : undefined);
 
     const services = yield* Effect.context<DaemonMainServices>();
     const log = (msg: string) => {
@@ -93,7 +113,7 @@ export function runDaemonWithSignal(
       sqliteStore,
       modelPricing,
       wsGateway,
-      createBackend: options.createBackend,
+      createBackend,
       externalKeepaliveScheduler: true,
       log,
       onShutdownRequested: () => {

@@ -1,8 +1,10 @@
 import * as path from 'node:path';
-import { vi } from 'vitest';
+import { vi, type Mock } from 'vitest';
 import { WebSocket } from '@effect/platform-node/NodeWS';
 import type { AgentId } from '@vscode-chat/shared/protocol';
 import {
+  acquireScopedAgentBackend,
+  makeAgentBackendFactoryLayer,
   TypedEventBus,
   type AgentBackend,
   type AgentEvent,
@@ -14,25 +16,25 @@ export interface FakeBackendHandle extends AgentBackend {
   agentId: AgentId;
   eventBus: TypedEventBus<AgentEvent>;
   liveSessions: Set<string>;
-  createSession: ReturnType<typeof vi.fn>;
-  loadSession: ReturnType<typeof vi.fn>;
-  deleteSession: ReturnType<typeof vi.fn>;
-  listSessions: ReturnType<typeof vi.fn>;
-  sendPrompt: ReturnType<typeof vi.fn>;
-  cancelTurn: ReturnType<typeof vi.fn>;
-  setConfigOption: ReturnType<typeof vi.fn>;
-  setDefaultConfig: ReturnType<typeof vi.fn>;
-  getSessionConfig: ReturnType<typeof vi.fn>;
-  getSessionUsage: ReturnType<typeof vi.fn>;
-  getAvailableCommands: ReturnType<typeof vi.fn>;
-  hasLiveSession: ReturnType<typeof vi.fn>;
-  dispose: ReturnType<typeof vi.fn>;
+  createSession: Mock<AgentBackend['createSession']>;
+  loadSession: Mock<AgentBackend['loadSession']>;
+  deleteSession: Mock<NonNullable<AgentBackend['deleteSession']>>;
+  listSessions: Mock<AgentBackend['listSessions']>;
+  sendPrompt: Mock<AgentBackend['sendPrompt']>;
+  cancelTurn: Mock<AgentBackend['cancelTurn']>;
+  setConfigOption: Mock<AgentBackend['setConfigOption']>;
+  setDefaultConfig: Mock<AgentBackend['setDefaultConfig']>;
+  getSessionConfig: Mock<AgentBackend['getSessionConfig']>;
+  getSessionUsage: Mock<AgentBackend['getSessionUsage']>;
+  getAvailableCommands: Mock<AgentBackend['getAvailableCommands']>;
+  hasLiveSession: Mock<AgentBackend['hasLiveSession']>;
+  dispose: Mock<AgentBackend['dispose']>;
 }
 
 export function createFakeBackend(
   agentId: AgentId,
   cwd: string,
-  sessionPrefix = agentId
+  sessionPrefix: string = agentId
 ): FakeBackendHandle {
   const eventBus = new TypedEventBus<AgentEvent>();
   const liveSessions = new Set<string>();
@@ -45,28 +47,28 @@ export function createFakeBackend(
     eventBus,
     liveSessions,
     onEvent: (listener: (event: AgentEvent) => void) => eventBus.subscribe(listener),
-    createSession: vi.fn(async () => {
+    createSession: vi.fn<AgentBackend['createSession']>(async () => {
       const id = `${sessionPrefix}-sess-${liveSessions.size + 1}`;
       liveSessions.add(id);
       return id;
     }),
-    loadSession: vi.fn(async (id: string) => {
+    loadSession: vi.fn<AgentBackend['loadSession']>(async (id: string) => {
       liveSessions.add(id);
       return [];
     }),
-    deleteSession: vi.fn(async (id: string) => {
+    deleteSession: vi.fn<NonNullable<AgentBackend['deleteSession']>>(async (id: string) => {
       liveSessions.delete(id);
     }),
-    listSessions: vi.fn(async () => []),
-    sendPrompt: vi.fn(async () => {}),
-    cancelTurn: vi.fn(async () => {}),
-    setConfigOption: vi.fn(async () => null),
-    setDefaultConfig: vi.fn(),
-    getSessionConfig: vi.fn(() => null),
-    getSessionUsage: vi.fn(() => null),
-    getAvailableCommands: vi.fn(() => []),
-    hasLiveSession: vi.fn((id: string) => liveSessions.has(id)),
-    dispose: vi.fn(),
+    listSessions: vi.fn<AgentBackend['listSessions']>(async () => []),
+    sendPrompt: vi.fn<AgentBackend['sendPrompt']>(async () => {}),
+    cancelTurn: vi.fn<AgentBackend['cancelTurn']>(async () => {}),
+    setConfigOption: vi.fn<AgentBackend['setConfigOption']>(async () => {}),
+    setDefaultConfig: vi.fn<AgentBackend['setDefaultConfig']>(() => {}),
+    getSessionConfig: vi.fn<AgentBackend['getSessionConfig']>(() => null),
+    getSessionUsage: vi.fn<AgentBackend['getSessionUsage']>(() => null),
+    getAvailableCommands: vi.fn<AgentBackend['getAvailableCommands']>(() => []),
+    hasLiveSession: vi.fn<AgentBackend['hasLiveSession']>((id: string) => liveSessions.has(id)),
+    dispose: vi.fn<AgentBackend['dispose']>(() => {}),
   };
 }
 
@@ -81,10 +83,21 @@ export function createFakeBackendRegistry(sessionPrefix?: string) {
     return inst;
   };
 
+  const layer = makeAgentBackendFactoryLayer((agentId, opts) =>
+    acquireScopedAgentBackend(() =>
+      createBackend(agentId, {
+        cwd: opts.cwd,
+        command: opts.command,
+        onLog: () => {},
+      })
+    )
+  );
+
   return {
     backends,
     byAgent,
     createBackend,
+    layer,
     find: (agentId: AgentId, cwd: string) =>
       backends.find(
         (b) => b.agentId === agentId && path.resolve(b.cwd) === path.resolve(cwd)
@@ -141,24 +154,12 @@ export function waitUntil(
   timeoutMs = 2000,
   intervalMs = 5
 ): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  return new Promise((resolve, reject) => {
-    const check = async () => {
-      try {
-        if (await predicate()) {
-          resolve();
-          return;
-        }
-      } catch (err) {
-        reject(err);
-        return;
+  return vi.waitFor(
+    async () => {
+      if (!(await predicate())) {
+        throw new Error('Condition not yet met');
       }
-      if (Date.now() >= deadline) {
-        reject(new Error(`waitUntil timed out after ${timeoutMs}ms`));
-        return;
-      }
-      setTimeout(check, intervalMs);
-    };
-    void check();
-  });
+    },
+    { timeout: timeoutMs, interval: intervalMs }
+  );
 }

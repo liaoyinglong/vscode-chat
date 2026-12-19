@@ -1,9 +1,9 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from '@effect/vitest';
 import { WebSocket } from '@effect/platform-node/NodeWS';
-import { Deferred, Effect, Fiber } from 'effect';
+import { Deferred, Effect, Fiber, Layer } from 'effect';
 import { makeDaemonMainLayer, runDaemonWithSignal } from '../src/mainRuntime.js';
 import type { StartedDaemonInfo } from '../src/server.js';
 import { WsGatewayService } from '../src/wsGateway.js';
@@ -38,38 +38,44 @@ afterEach(() => {
   }
 });
 
-function waitForEvent(
+type WsEventEnvelope = {
+  type: string;
+  event?: { type?: string; payload?: Record<string, unknown> };
+};
+
+function startWaitForEvent(
   ws: WebSocket,
-  predicate: (env: { type: string; event?: { type?: string; payload?: Record<string, unknown> } }) => boolean,
+  predicate: (env: WsEventEnvelope) => boolean,
   timeoutMs = 2000
-): Promise<{ type: string; event?: { type?: string; payload?: Record<string, unknown> } }> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      ws.off('message', onMessage);
-      reject(new Error(`Timed out waiting for WS event after ${timeoutMs}ms`));
-    }, timeoutMs);
+): Effect.Effect<Effect.Effect<WsEventEnvelope, Error>> {
+  return Effect.gen(function* () {
+    const deferred = yield* Deferred.make<WsEventEnvelope>();
     const onMessage = (raw: WebSocket.RawData) => {
-      const msg = JSON.parse(String(raw)) as {
-        type: string;
-        event?: { type?: string; payload?: Record<string, unknown> };
-      };
+      const msg = JSON.parse(String(raw)) as WsEventEnvelope;
       if (predicate(msg)) {
-        clearTimeout(timer);
         ws.off('message', onMessage);
-        resolve(msg);
+        Effect.runFork(Deferred.succeed(deferred, msg));
       }
     };
     ws.on('message', onMessage);
+    return Deferred.await(deferred).pipe(
+      Effect.timeout(timeoutMs),
+      Effect.ensuring(Effect.sync(() => ws.off('message', onMessage))),
+      Effect.mapError(() => new Error(`Timed out waiting for WS event after ${timeoutMs}ms`))
+    );
   });
 }
 
-describe('Daemon full-stack integration (MainLive + :memory: SQLite + FakeBackend)', () => {
-  it('completes init -> create -> prompt(image) -> stream -> reload -> cancel over WebSocket', async () => {
+describe('Effect MainLive daemon integration (Layer DI + :memory: SQLite)', () => {
+  it.live('completes init -> create -> prompt(image) -> stream -> reload -> cancel over WebSocket', () => {
     const homeDir = makeTempDir();
     const cwd = makeTempDir();
-    const layer = makeDaemonMainLayer({ homeDir, dbPath: ':memory:', useFileLogger: false });
+    const layer = Layer.mergeAll(
+      makeDaemonMainLayer({ homeDir, dbPath: ':memory:', useFileLogger: false }),
+      registry.layer
+    );
 
-    const program = Effect.scoped(
+    return Effect.scoped(
       Effect.gen(function* () {
         const started = yield* Deferred.make<StartedDaemonInfo>();
         const shutdown = yield* Deferred.make<string>();
@@ -80,7 +86,6 @@ describe('Daemon full-stack integration (MainLive + :memory: SQLite + FakeBacken
             port: 0,
             homeDir,
             token: 'tok-int-1',
-            createBackend: registry.createBackend,
             writeStateFile: false,
             onStarted: (info) => {
               Effect.runFork(Deferred.succeed(started, info));
@@ -119,7 +124,7 @@ describe('Daemon full-stack integration (MainLive + :memory: SQLite + FakeBacken
             waitUntil(async () => (await Effect.runPromise(wsGateway.getStats)).activeSubscriptions === 1)
           );
 
-          const chunkPromise = waitForEvent(
+          const awaitChunk = yield* startWaitForEvent(
             ws,
             (msg) => msg.type === 'event' && msg.event?.type === 'acp/agentMessageChunk'
           );
@@ -154,7 +159,7 @@ describe('Daemon full-stack integration (MainLive + :memory: SQLite + FakeBacken
             payload: { sessionId, stopReason: 'end_turn' },
           });
 
-          const chunk = yield* Effect.promise(() => chunkPromise);
+          const chunk = yield* awaitChunk;
           expect(chunk.event?.payload?.text).toBe('Image looks sharp.');
 
           const loadRes = yield* Effect.promise(() =>
@@ -191,16 +196,17 @@ describe('Daemon full-stack integration (MainLive + :memory: SQLite + FakeBacken
         }
       })
     ).pipe(Effect.provide(layer));
-
-    await Effect.runPromise(program);
   });
 
-  it('isolates multi-client subscriptions on disconnect and routes HTTP session send', async () => {
+  it.live('isolates multi-client subscriptions on disconnect and routes HTTP session send', () => {
     const homeDir = makeTempDir();
     const cwd = makeTempDir();
-    const layer = makeDaemonMainLayer({ homeDir, dbPath: ':memory:', useFileLogger: false });
+    const layer = Layer.mergeAll(
+      makeDaemonMainLayer({ homeDir, dbPath: ':memory:', useFileLogger: false }),
+      registry.layer
+    );
 
-    const program = Effect.scoped(
+    return Effect.scoped(
       Effect.gen(function* () {
         const wsGateway = yield* WsGatewayService;
         const started = yield* Deferred.make<StartedDaemonInfo>();
@@ -212,7 +218,6 @@ describe('Daemon full-stack integration (MainLive + :memory: SQLite + FakeBacken
             port: 0,
             homeDir,
             token: 'tok-int-2',
-            createBackend: registry.createBackend,
             writeStateFile: false,
             onStarted: (info) => {
               Effect.runFork(Deferred.succeed(started, info));
@@ -267,7 +272,7 @@ describe('Daemon full-stack integration (MainLive + :memory: SQLite + FakeBacken
           );
           expect(yield* wsGateway.getStats).toEqual({ activeClients: 1, activeSubscriptions: 1 });
 
-          const ws2Chunk = waitForEvent(
+          const awaitWs2Chunk = yield* startWaitForEvent(
             ws2,
             (msg) => msg.type === 'event' && msg.event?.type === 'acp/agentMessageChunk'
           );
@@ -276,7 +281,7 @@ describe('Daemon full-stack integration (MainLive + :memory: SQLite + FakeBacken
             type: 'acp/agentMessageChunk',
             payload: { sessionId, text: 'still streaming to ws2' },
           });
-          expect((yield* Effect.promise(() => ws2Chunk)).event?.payload?.text).toBe(
+          expect((yield* awaitWs2Chunk).event?.payload?.text).toBe(
             'still streaming to ws2'
           );
 
@@ -295,22 +300,26 @@ describe('Daemon full-stack integration (MainLive + :memory: SQLite + FakeBacken
             type: 'acp/turnFinished',
             payload: { sessionId, stopReason: 'end_turn' },
           });
-          yield* Effect.sleep('20 millis');
 
           // Cross-session HTTP send: valid, 404 unknown session, and maxHops guard
-          const sendOk = yield* Effect.promise(() =>
-            fetch(`http://${info.host}:${info.port}/api/sessions/${sessionId}/send`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                message: 'ping from sibling session',
-                fromSessionId: 'sibling-1',
-                fromTitle: 'Sibling',
-                hop: 1,
-                maxHops: 3,
-              }),
-            })
-          );
+          const sendOk = yield* Effect.promise(async () => {
+            let lastRes: Response | null = null;
+            await waitUntil(async () => {
+              lastRes = await fetch(`http://${info.host}:${info.port}/api/sessions/${sessionId}/send`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  message: 'ping from sibling session',
+                  fromSessionId: 'sibling-1',
+                  fromTitle: 'Sibling',
+                  hop: 1,
+                  maxHops: 3,
+                }),
+              });
+              return lastRes.status === 200;
+            });
+            return lastRes!;
+          });
           expect(sendOk.status).toBe(200);
           expect(agy.sendPrompt).toHaveBeenCalledTimes(1);
 
@@ -339,7 +348,5 @@ describe('Daemon full-stack integration (MainLive + :memory: SQLite + FakeBacken
         }
       })
     ).pipe(Effect.provide(layer));
-
-    await Effect.runPromise(program);
   });
 });

@@ -1,32 +1,21 @@
-import { describe, expect, it, vi } from 'vitest';
-
-const execFileMock = vi.fn();
-
-vi.mock('node:child_process', () => ({
-  execFile: (...args: unknown[]) => execFileMock(...args),
-}));
-
-const {
+import { describe, expect, it } from '@effect/vitest';
+import { Effect } from 'effect';
+import {
   readAllAgyUsageQuotas,
   readAgyUsageQuota,
   resolveQuotaGroupKey,
-} = await import('../src/usageService.js');
+  type UsageCommandRunner,
+} from '../src/usageService.js';
 
-function mockExecFileStdout(stdout: string) {
-  execFileMock.mockImplementationOnce(
-    (_cmd: string, _args: string[], _opts: unknown, cb: (err: Error | null, res: { stdout: string }) => void) => {
-      cb(null, { stdout });
-    }
-  );
-}
+const stdoutRunner =
+  (stdout: string): UsageCommandRunner =>
+  async () => ({ stdout });
 
-function mockExecFileError(error: Error) {
-  execFileMock.mockImplementationOnce(
-    (_cmd: string, _args: string[], _opts: unknown, cb: (err: Error | null) => void) => {
-      cb(error);
-    }
-  );
-}
+const failingRunner =
+  (error: Error): UsageCommandRunner =>
+  async () => {
+    throw error;
+  };
 
 describe('usageService', () => {
   it('resolves quota group keys based on model id', () => {
@@ -36,9 +25,9 @@ describe('usageService', () => {
     expect(resolveQuotaGroupKey(undefined)).toBe('gemini');
   });
 
-  it('parses quota groups, sorts 5h before weekly, and rounds usedPercent', async () => {
-    mockExecFileStdout(
-      JSON.stringify({
+  it.effect('parses quota groups, sorts 5h before weekly, and rounds usedPercent', () =>
+    Effect.gen(function* () {
+      const payload = JSON.stringify({
         status: 'SUCCESS',
         command: {
           name: 'usage',
@@ -61,27 +50,39 @@ describe('usageService', () => {
             ],
           },
         },
-      })
-    );
+      });
 
-    const res = await readAllAgyUsageQuotas('agy', '/repo');
-    expect(res.error).toBeUndefined();
-    expect(res.quotas.gemini?.windows.map((w) => ({ id: w.id, label: w.label, usedPercent: w.usedPercent }))).toEqual([
-      { id: 'h', label: '5h', usedPercent: 60 },
-      { id: 'w', label: 'Wek', usedPercent: 25 },
-    ]);
-    expect(res.quotas.claude_gpt?.windows[0].usedPercent).toBe(0);
-  });
+      const res = yield* Effect.promise(() =>
+        readAllAgyUsageQuotas('agy', '/repo', stdoutRunner(payload))
+      );
+      expect(res.error).toBeUndefined();
+      expect(
+        res.quotas.gemini?.windows.map((w) => ({
+          id: w.id,
+          label: w.label,
+          usedPercent: w.usedPercent,
+        }))
+      ).toEqual([
+        { id: 'h', label: '5h', usedPercent: 60 },
+        { id: 'w', label: 'Wek', usedPercent: 25 },
+      ]);
+      expect(res.quotas.claude_gpt?.windows[0].usedPercent).toBe(0);
+    })
+  );
 
-  it('returns error state on non-success status or command failure', async () => {
-    mockExecFileStdout(JSON.stringify({ status: 'ERROR' }));
-    const nonSuccess = await readAgyUsageQuota('/repo', 'gemini-pro', 'agy');
-    expect(nonSuccess.error).toBe('agy usage failed');
-    expect(nonSuccess.windows).toEqual([]);
+  it.effect('returns error state on non-success status or command failure', () =>
+    Effect.gen(function* () {
+      const nonSuccess = yield* Effect.promise(() =>
+        readAgyUsageQuota('/repo', 'gemini-pro', 'agy', stdoutRunner(JSON.stringify({ status: 'ERROR' })))
+      );
+      expect(nonSuccess.error).toBe('agy usage failed');
+      expect(nonSuccess.windows).toEqual([]);
 
-    mockExecFileError(new Error('spawn ENOENT'));
-    const failed = await readAllAgyUsageQuotas('missing-agy', '/repo');
-    expect(failed.error).toBe('spawn ENOENT');
-    expect(failed.quotas).toEqual({});
-  });
+      const failed = yield* Effect.promise(() =>
+        readAllAgyUsageQuotas('missing-agy', '/repo', failingRunner(new Error('spawn ENOENT')))
+      );
+      expect(failed.error).toBe('spawn ENOENT');
+      expect(failed.quotas).toEqual({});
+    })
+  );
 });
