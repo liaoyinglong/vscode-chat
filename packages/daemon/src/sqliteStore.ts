@@ -280,8 +280,154 @@ export class DuneSqliteStore {
         updated_at INTEGER NOT NULL,
         PRIMARY KEY (workspace_key, agent_id, session_id)
       );
+
+      CREATE TABLE IF NOT EXISTS personal_agents (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        persona TEXT NOT NULL,
+        backend_agent_id TEXT NOT NULL,
+        session_id TEXT,
+        workspace_cwd TEXT NOT NULL,
+        auto_approve_project_dispatch INTEGER NOT NULL DEFAULT 0,
+        auto_approve_workspaces_json TEXT NOT NULL DEFAULT '[]',
+        max_auto_turns_per_task INTEGER NOT NULL DEFAULT 5,
+        dispatch_cooldown_seconds INTEGER NOT NULL DEFAULT 15,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS personal_tasks (
+        id TEXT PRIMARY KEY,
+        personal_agent_id TEXT NOT NULL DEFAULT 'main',
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL,
+        priority TEXT NOT NULL DEFAULT 'medium',
+        workspace_cwd TEXT,
+        session_id TEXT,
+        backend_agent_id TEXT,
+        source TEXT NOT NULL DEFAULT 'user',
+        handoff_state TEXT NOT NULL DEFAULT 'agent',
+        auto_turns_used INTEGER NOT NULL DEFAULT 0,
+        last_milestone_summary TEXT,
+        last_milestone_at INTEGER,
+        last_dispatched_at INTEGER,
+        due_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_personal_tasks_agent
+        ON personal_tasks (personal_agent_id, status, updated_at);
+
+      CREATE INDEX IF NOT EXISTS idx_personal_tasks_session
+        ON personal_tasks (session_id, backend_agent_id);
+
+      CREATE TABLE IF NOT EXISTS personal_agent_events (
+        id TEXT PRIMARY KEY,
+        personal_agent_id TEXT NOT NULL DEFAULT 'main',
+        task_id TEXT,
+        workspace_cwd TEXT,
+        session_id TEXT,
+        backend_agent_id TEXT,
+        kind TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_personal_agent_events_agent
+        ON personal_agent_events (personal_agent_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS personal_conversation_summaries (
+        id TEXT PRIMARY KEY,
+        personal_agent_id TEXT NOT NULL DEFAULT 'main',
+        session_id TEXT NOT NULL,
+        start_turn_index INTEGER NOT NULL,
+        end_turn_index INTEGER NOT NULL,
+        summary TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_personal_conv_summaries_session
+        ON personal_conversation_summaries (personal_agent_id, session_id, end_turn_index);
+
+      CREATE TABLE IF NOT EXISTS personal_approvals (
+        id TEXT PRIMARY KEY,
+        personal_agent_id TEXT NOT NULL DEFAULT 'main',
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '',
+        payload_json TEXT NOT NULL DEFAULT '{}',
+        status TEXT NOT NULL DEFAULT 'pending',
+        decision_note TEXT,
+        result_json TEXT,
+        created_at INTEGER NOT NULL,
+        decided_at INTEGER
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_personal_approvals_agent
+        ON personal_approvals (personal_agent_id, status, created_at);
+
+      CREATE TABLE IF NOT EXISTS personal_memories (
+        id TEXT PRIMARY KEY,
+        personal_agent_id TEXT NOT NULL DEFAULT 'main',
+        category TEXT NOT NULL DEFAULT 'preference',
+        content TEXT NOT NULL,
+        pinned INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_personal_memories_agent
+        ON personal_memories (personal_agent_id, pinned, updated_at);
     `);
     this.ensureDailyUsageColumns();
+    this.ensurePersonalAgentColumns();
+  }
+
+  private ensurePersonalAgentColumns(): void {
+    const agentCols = this.db
+      .prepare('PRAGMA table_info(personal_agents)')
+      .all() as Array<{ name: string }>;
+    const agentColNames = new Set(agentCols.map((c) => c.name));
+    if (!agentColNames.has('auto_approve_workspaces_json')) {
+      this.db.exec(
+        "ALTER TABLE personal_agents ADD COLUMN auto_approve_workspaces_json TEXT NOT NULL DEFAULT '[]'"
+      );
+    }
+    if (!agentColNames.has('max_auto_turns_per_task')) {
+      this.db.exec(
+        'ALTER TABLE personal_agents ADD COLUMN max_auto_turns_per_task INTEGER NOT NULL DEFAULT 5'
+      );
+    }
+    if (!agentColNames.has('dispatch_cooldown_seconds')) {
+      this.db.exec(
+        'ALTER TABLE personal_agents ADD COLUMN dispatch_cooldown_seconds INTEGER NOT NULL DEFAULT 15'
+      );
+    }
+
+    const taskCols = this.db
+      .prepare('PRAGMA table_info(personal_tasks)')
+      .all() as Array<{ name: string }>;
+    const taskColNames = new Set(taskCols.map((c) => c.name));
+    if (!taskColNames.has('handoff_state')) {
+      this.db.exec(
+        "ALTER TABLE personal_tasks ADD COLUMN handoff_state TEXT NOT NULL DEFAULT 'agent'"
+      );
+    }
+    if (!taskColNames.has('auto_turns_used')) {
+      this.db.exec(
+        'ALTER TABLE personal_tasks ADD COLUMN auto_turns_used INTEGER NOT NULL DEFAULT 0'
+      );
+    }
+    if (!taskColNames.has('last_milestone_summary')) {
+      this.db.exec('ALTER TABLE personal_tasks ADD COLUMN last_milestone_summary TEXT');
+    }
+    if (!taskColNames.has('last_milestone_at')) {
+      this.db.exec('ALTER TABLE personal_tasks ADD COLUMN last_milestone_at INTEGER');
+    }
+    if (!taskColNames.has('last_dispatched_at')) {
+      this.db.exec('ALTER TABLE personal_tasks ADD COLUMN last_dispatched_at INTEGER');
+    }
   }
 
   private ensureDailyUsageColumns(): void {
@@ -1160,6 +1306,10 @@ export class DuneSqliteStore {
     } catch {
       // Ignore already-deleted files.
     }
+  }
+
+  public getDatabase(): DatabaseSync {
+    return this.db;
   }
 
   public close(): void {

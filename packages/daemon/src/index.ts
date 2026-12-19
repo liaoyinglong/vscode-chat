@@ -8,5 +8,7 @@ export * from './skillScanner.js';
 export * from './usageService.js';
 export * from './config.js';
 export * from './workspaceRuntime.js';
+export * from './personalAgentStore.js';
+export * from './personalAgentService.js';
 export * from './server.js';
 export * from './lifecycle.js';

@@ -559,9 +559,10 @@ export function activate(context: vscode.ExtensionContext): void {
           return;
 
         case 'acp/sessionCreated':
+        case 'daemon/personalAgentUpdated':
           // The initiating view switches via setViewActiveSession -> host/activeSessionChanged,
-          // and session lists sync via daemon/sessionsUpdated. Broadcasting this event would
-          // hijack other open views sharing the same agentId.
+          // and session lists sync via daemon/sessionsUpdated. Personal Agent updates are handled
+          // by the WebUI dashboard rather than per-workspace VS Code webviews.
           return;
 
         default:

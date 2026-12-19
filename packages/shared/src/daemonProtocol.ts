@@ -102,7 +102,147 @@ export type DaemonBroadcastEvent =
     }
   | { type: 'daemon/configUpdated'; payload: { config: DaemonConfigPayload } }
   | { type: 'daemon/quotaUpdated'; payload: { quotas: Partial<Record<'gemini' | 'claude_gpt', UsageQuotaState>> } }
-  | { type: 'daemon/focusSession'; payload: { agentId: AgentId; sessionId: string } };
+  | { type: 'daemon/focusSession'; payload: { agentId: AgentId; sessionId: string } }
+  | {
+      type: 'daemon/personalAgentUpdated';
+      payload: {
+        personalAgentId: string;
+        reason: 'profile' | 'tasks' | 'approvals' | 'memories' | 'session';
+      };
+    };
+
+export type PersonalTaskStatus =
+  | 'todo'
+  | 'in_progress'
+  | 'waiting_approval'
+  | 'blocked'
+  | 'done'
+  | 'cancelled';
+
+export type PersonalTaskPriority = 'low' | 'medium' | 'high';
+
+export type PersonalApprovalKind =
+  | 'project_session_dispatch'
+  | 'create_task'
+  | 'reply_draft'
+  | 'custom';
+
+export type PersonalApprovalStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'executed'
+  | 'failed';
+
+export type PersonalMemoryCategory = 'preference' | 'fact' | 'rule' | 'summary';
+
+export type PersonalTaskHandoffState = 'agent' | 'user' | 'paused';
+
+export type PersonalAgentEventKind =
+  | 'dispatched'
+  | 'milestone_completed'
+  | 'milestone_error'
+  | 'handoff_user'
+  | 'paused'
+  | 'resumed'
+  | 'stopped'
+  | 'conflict_blocked';
+
+export interface PersonalAgentProfile {
+  id: string;
+  name: string;
+  persona: string;
+  backendAgentId: AgentId;
+  sessionId: string | null;
+  workspaceCwd: string;
+  workspaceKey: string;
+  autoApproveProjectDispatch: boolean;
+  autoApproveWorkspaces: string[];
+  maxAutoTurnsPerTask: number;
+  dispatchCooldownSeconds: number;
+  updatedAt: number;
+}
+
+export interface PersonalTaskItem {
+  id: string;
+  personalAgentId: string;
+  title: string;
+  description: string;
+  status: PersonalTaskStatus;
+  priority: PersonalTaskPriority;
+  workspaceCwd: string | null;
+  sessionId: string | null;
+  backendAgentId: AgentId | null;
+  source: 'user' | 'agent' | 'approval';
+  handoffState: PersonalTaskHandoffState;
+  autoTurnsUsed: number;
+  lastMilestoneSummary: string | null;
+  lastMilestoneAt: number | null;
+  lastDispatchedAt: number | null;
+  dueAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PersonalAgentMilestoneEvent {
+  id: string;
+  personalAgentId: string;
+  taskId: string | null;
+  workspaceCwd: string | null;
+  sessionId: string | null;
+  backendAgentId: AgentId | null;
+  kind: PersonalAgentEventKind;
+  summary: string;
+  createdAt: number;
+}
+
+export interface PersonalConversationSummary {
+  id: string;
+  personalAgentId: string;
+  sessionId: string;
+  startTurnIndex: number;
+  endTurnIndex: number;
+  summary: string;
+  createdAt: number;
+}
+
+export interface PersonalApprovalItem {
+  id: string;
+  personalAgentId: string;
+  kind: PersonalApprovalKind;
+  title: string;
+  summary: string;
+  payload: Record<string, unknown>;
+  status: PersonalApprovalStatus;
+  decisionNote: string | null;
+  result: Record<string, unknown> | null;
+  createdAt: number;
+  decidedAt: number | null;
+}
+
+export interface PersonalMemoryItem {
+  id: string;
+  personalAgentId: string;
+  category: PersonalMemoryCategory;
+  content: string;
+  pinned: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PersonalAgentStatePayload {
+  profile: PersonalAgentProfile;
+  connectionState: AcpConnectionState;
+  connectionError?: string;
+  session: PersistedSession | null;
+  sessionConfig: SessionConfigState | null;
+  isStreaming: boolean;
+  tasks: PersonalTaskItem[];
+  approvals: PersonalApprovalItem[];
+  memories: PersonalMemoryItem[];
+  events: PersonalAgentMilestoneEvent[];
+  summaries: PersonalConversationSummary[];
+}
 
 export type DaemonRpcMethod =
   | 'workspace/init'
@@ -131,7 +271,21 @@ export type DaemonRpcMethod =
   | 'pairing/get'
   | 'pairing/setLan'
   | 'pairing/createToken'
-  | 'pairing/revokeToken';
+  | 'pairing/revokeToken'
+  | 'personalAgent/get'
+  | 'personalAgent/updateProfile'
+  | 'personalAgent/send'
+  | 'personalAgent/cancel'
+  | 'personalAgent/configSetOption'
+  | 'personalAgent/tasks/create'
+  | 'personalAgent/tasks/update'
+  | 'personalAgent/tasks/delete'
+  | 'personalAgent/tasks/control'
+  | 'personalAgent/approvals/create'
+  | 'personalAgent/approvals/decide'
+  | 'personalAgent/memories/create'
+  | 'personalAgent/memories/delete'
+  | 'personalAgent/summaries/compact';
 
 export interface DaemonLanInfoPayload {
   lanEnabled: boolean;
@@ -200,6 +354,75 @@ export interface DaemonRpcRequestMap {
   'pairing/setLan': { enabled: boolean };
   'pairing/createToken': { label?: string };
   'pairing/revokeToken': { id: string };
+  'personalAgent/get': { personalAgentId?: string };
+  'personalAgent/updateProfile': {
+    personalAgentId?: string;
+    name?: string;
+    persona?: string;
+    backendAgentId?: AgentId;
+    autoApproveProjectDispatch?: boolean;
+    autoApproveWorkspaces?: string[];
+    maxAutoTurnsPerTask?: number;
+    dispatchCooldownSeconds?: number;
+  };
+  'personalAgent/send': {
+    personalAgentId?: string;
+    prompt: string | unknown[];
+    displayPrompt: string;
+  };
+  'personalAgent/cancel': { personalAgentId?: string };
+  'personalAgent/configSetOption': {
+    personalAgentId?: string;
+    configId: string;
+    value: string;
+  };
+  'personalAgent/tasks/create': {
+    personalAgentId?: string;
+    title: string;
+    description?: string;
+    status?: PersonalTaskStatus;
+    priority?: PersonalTaskPriority;
+    workspaceCwd?: string | null;
+    dueAt?: number | null;
+  };
+  'personalAgent/tasks/update': {
+    id: string;
+    title?: string;
+    description?: string;
+    status?: PersonalTaskStatus;
+    priority?: PersonalTaskPriority;
+    workspaceCwd?: string | null;
+    sessionId?: string | null;
+    backendAgentId?: AgentId | null;
+    dueAt?: number | null;
+  };
+  'personalAgent/tasks/delete': { id: string };
+  'personalAgent/tasks/control': {
+    id: string;
+    action: 'pause' | 'resume' | 'takeover' | 'stop';
+  };
+  'personalAgent/approvals/create': {
+    personalAgentId?: string;
+    kind: PersonalApprovalKind;
+    title: string;
+    summary?: string;
+    payload?: Record<string, unknown>;
+  };
+  'personalAgent/approvals/decide': {
+    id: string;
+    decision: 'approve' | 'reject';
+    decisionNote?: string;
+    editedPayload?: Record<string, unknown>;
+    force?: boolean;
+  };
+  'personalAgent/memories/create': {
+    personalAgentId?: string;
+    category?: PersonalMemoryCategory;
+    content: string;
+    pinned?: boolean;
+  };
+  'personalAgent/memories/delete': { id: string };
+  'personalAgent/summaries/compact': { personalAgentId?: string };
 }
 
 export interface DaemonRpcResponseMap {
@@ -264,6 +487,28 @@ export interface DaemonRpcResponseMap {
     localhostUrl: string;
   };
   'pairing/revokeToken': { ok: true; id: string };
+  'personalAgent/get': PersonalAgentStatePayload;
+  'personalAgent/updateProfile': { profile: PersonalAgentProfile };
+  'personalAgent/send': { ok: true; sessionId: string };
+  'personalAgent/cancel': { ok: true };
+  'personalAgent/configSetOption': { sessionConfig: SessionConfigState | null };
+  'personalAgent/tasks/create': { task: PersonalTaskItem };
+  'personalAgent/tasks/update': { task: PersonalTaskItem };
+  'personalAgent/tasks/delete': { ok: true; id: string };
+  'personalAgent/tasks/control': { task: PersonalTaskItem };
+  'personalAgent/approvals/create': { approval: PersonalApprovalItem };
+  'personalAgent/approvals/decide': {
+    approval: PersonalApprovalItem;
+    createdTask?: PersonalTaskItem;
+    dispatchedSessionId?: string;
+    conflictWarning?: string;
+  };
+  'personalAgent/memories/create': { memory: PersonalMemoryItem };
+  'personalAgent/memories/delete': { ok: true; id: string };
+  'personalAgent/summaries/compact': {
+    created: PersonalConversationSummary[];
+    summaries: PersonalConversationSummary[];
+  };
 }
 
 /**
@@ -300,6 +545,20 @@ export const DaemonRpcMethodSchema = Schema.Literals([
   'pairing/setLan',
   'pairing/createToken',
   'pairing/revokeToken',
+  'personalAgent/get',
+  'personalAgent/updateProfile',
+  'personalAgent/send',
+  'personalAgent/cancel',
+  'personalAgent/configSetOption',
+  'personalAgent/tasks/create',
+  'personalAgent/tasks/update',
+  'personalAgent/tasks/delete',
+  'personalAgent/tasks/control',
+  'personalAgent/approvals/create',
+  'personalAgent/approvals/decide',
+  'personalAgent/memories/create',
+  'personalAgent/memories/delete',
+  'personalAgent/summaries/compact',
 ]);
 
 export const DaemonWsReqMessageSchema = Schema.Struct({

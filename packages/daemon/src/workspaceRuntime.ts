@@ -904,6 +904,10 @@ export class WorkspaceRuntimeManager {
     }
   }
 
+  public getSqliteStore(): DuneSqliteStore {
+    return this.sqliteStore;
+  }
+
   public disposeAll(): void {
     for (const ws of this.workspaces.values()) {
       ws.dispose();

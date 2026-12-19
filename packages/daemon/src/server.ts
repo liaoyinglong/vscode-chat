@@ -30,6 +30,7 @@ import {
 } from './config.js';
 import { formatHistoryRefsContext } from './historyContext.js';
 import { createDaemonHttpApp, type ReadSessionResult } from './httpApp.js';
+import { PersonalAgentService } from './personalAgentService.js';
 import {
   DEFAULT_AGENT_MESSAGE_MAX_HOPS,
   formatAgentMessageEnvelope,
@@ -92,6 +93,7 @@ export class DaemonServer {
   private readonly pairingLayer: Layer.Layer<PairingService>;
   private readonly wsGateway?: WsGatewayServiceApi;
   private readonly workspaceManager: WorkspaceRuntimeManager;
+  private readonly personalAgent: PersonalAgentService;
   private readonly httpServer: http.Server;
   private readonly wss: WebSocketServer;
   private readonly clientSubs = new Map<WebSocket, Map<string, PanelSubscription>>();
@@ -160,8 +162,32 @@ export class DaemonServer {
           if (agentId === 'agy') {
             void this.quotaCache.getAll({ force: true, cwd: ws?.cwd });
           }
+          this.personalAgent.handleWorkspaceTurnFinished(
+            workspaceKey,
+            agentId,
+            event.payload.sessionId
+          );
+        } else if (event.type === 'acp/error' && event.payload.sessionId) {
+          this.personalAgent.handleWorkspaceTurnError(
+            workspaceKey,
+            agentId,
+            event.payload.sessionId,
+            event.payload.message
+          );
         }
       },
+    });
+
+    this.personalAgent = new PersonalAgentService({
+      homeDir: this.homeDir,
+      sqliteStore: this.workspaceManager.getSqliteStore(),
+      workspaceManager: this.workspaceManager,
+      getDefaultAgent: () => this.config.defaultAgent,
+      listKnownWorkspaces: () => this.listKnownWorkspaces(),
+      broadcastToAll: (agentId, event) => this.broadcastToAllClients(agentId, event),
+      broadcastToWorkspace: (workspaceKey, agentId, event) =>
+        this.broadcastToWorkspace(workspaceKey, agentId, event),
+      log: this.log,
     });
 
     const httpApp = createDaemonHttpApp({
@@ -452,7 +478,11 @@ export class DaemonServer {
       isActive: boolean;
       sessionCount: number;
     }> = [];
+    const personalWorkspaceKey = this.personalAgent.getProfile().workspaceKey;
     for (const ws of this.workspaceManager.list()) {
+      if (ws.workspaceKey === personalWorkspaceKey) {
+        continue;
+      }
       seen.add(ws.workspaceKey);
       const sessionCount =
         ws.getRuntime('agy').store.getSessions().length +
@@ -1437,6 +1467,7 @@ export class DaemonServer {
       case 'prompt/send': {
         const params = rawParams as DaemonRpcRequestMap['prompt/send'];
         const ws = this.workspaceManager.getOrCreate(params.cwd);
+        this.personalAgent.handleUserManualPrompt(ws.workspaceKey, params.agentId, params.sessionId);
         const timestamp = Date.now();
         this.broadcastToWorkspace(ws.workspaceKey, params.agentId, {
           type: 'daemon/userTurnAppended',
@@ -1711,6 +1742,89 @@ export class DaemonServer {
             return { ok: true, id: params.id } satisfies DaemonRpcResponseMap['pairing/revokeToken'];
           }).pipe(Effect.provide(this.pairingLayer))
         );
+      }
+
+      case 'personalAgent/get': {
+        const params = (rawParams ?? {}) as DaemonRpcRequestMap['personalAgent/get'];
+        return this.personalAgent.getState(params.personalAgentId);
+      }
+
+      case 'personalAgent/updateProfile': {
+        const params = rawParams as DaemonRpcRequestMap['personalAgent/updateProfile'];
+        const profile = this.personalAgent.updateProfile(params);
+        return { profile } satisfies DaemonRpcResponseMap['personalAgent/updateProfile'];
+      }
+
+      case 'personalAgent/send': {
+        const params = rawParams as DaemonRpcRequestMap['personalAgent/send'];
+        return this.personalAgent.sendMessage({
+          personalAgentId: params.personalAgentId,
+          prompt: params.prompt as string | ContentBlock[],
+          displayPrompt: params.displayPrompt,
+        });
+      }
+
+      case 'personalAgent/cancel': {
+        const params = (rawParams ?? {}) as DaemonRpcRequestMap['personalAgent/cancel'];
+        return this.personalAgent.cancelTurn(params.personalAgentId);
+      }
+
+      case 'personalAgent/configSetOption': {
+        const params = rawParams as DaemonRpcRequestMap['personalAgent/configSetOption'];
+        const sessionConfig = await this.personalAgent.setConfigOption(params);
+        return { sessionConfig } satisfies DaemonRpcResponseMap['personalAgent/configSetOption'];
+      }
+
+      case 'personalAgent/tasks/create': {
+        const params = rawParams as DaemonRpcRequestMap['personalAgent/tasks/create'];
+        const task = this.personalAgent.createTask(params);
+        return { task } satisfies DaemonRpcResponseMap['personalAgent/tasks/create'];
+      }
+
+      case 'personalAgent/tasks/update': {
+        const params = rawParams as DaemonRpcRequestMap['personalAgent/tasks/update'];
+        const task = this.personalAgent.updateTask(params.id, params);
+        return { task } satisfies DaemonRpcResponseMap['personalAgent/tasks/update'];
+      }
+
+      case 'personalAgent/tasks/delete': {
+        const params = rawParams as DaemonRpcRequestMap['personalAgent/tasks/delete'];
+        this.personalAgent.deleteTask(params.id);
+        return { ok: true, id: params.id } satisfies DaemonRpcResponseMap['personalAgent/tasks/delete'];
+      }
+
+      case 'personalAgent/tasks/control': {
+        const params = rawParams as DaemonRpcRequestMap['personalAgent/tasks/control'];
+        const task = await this.personalAgent.controlTask(params.id, params.action);
+        return { task } satisfies DaemonRpcResponseMap['personalAgent/tasks/control'];
+      }
+
+      case 'personalAgent/approvals/create': {
+        const params = rawParams as DaemonRpcRequestMap['personalAgent/approvals/create'];
+        const approval = this.personalAgent.createApproval(params);
+        return { approval } satisfies DaemonRpcResponseMap['personalAgent/approvals/create'];
+      }
+
+      case 'personalAgent/approvals/decide': {
+        const params = rawParams as DaemonRpcRequestMap['personalAgent/approvals/decide'];
+        return this.personalAgent.decideApproval(params);
+      }
+
+      case 'personalAgent/memories/create': {
+        const params = rawParams as DaemonRpcRequestMap['personalAgent/memories/create'];
+        const memory = this.personalAgent.createMemory(params);
+        return { memory } satisfies DaemonRpcResponseMap['personalAgent/memories/create'];
+      }
+
+      case 'personalAgent/memories/delete': {
+        const params = rawParams as DaemonRpcRequestMap['personalAgent/memories/delete'];
+        this.personalAgent.deleteMemory(params.id);
+        return { ok: true, id: params.id } satisfies DaemonRpcResponseMap['personalAgent/memories/delete'];
+      }
+
+      case 'personalAgent/summaries/compact': {
+        const params = (rawParams ?? {}) as DaemonRpcRequestMap['personalAgent/summaries/compact'];
+        return this.personalAgent.compactSummaries(params.personalAgentId);
       }
 
       default:

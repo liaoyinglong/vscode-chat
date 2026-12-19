@@ -28,6 +28,7 @@ import { SettingsPopover } from './components/SettingsPopover';
 import { AuthGate } from './components/AuthGate';
 import { ChatsView } from './components/ChatsView';
 import { PairingView } from './components/PairingView';
+import { PersonalAgentView } from './components/PersonalAgentView';
 
 const POLL_MS = 5000;
 
@@ -321,7 +322,7 @@ const styles = stylex.create({
     display: 'none',
     '@media (max-width: 720px)': {
       display: 'grid',
-      gridTemplateColumns: 'repeat(3, 1fr)',
+      gridTemplateColumns: 'repeat(4, 1fr)',
       position: 'fixed',
       left: 0,
       right: 0,
@@ -381,9 +382,10 @@ function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const currentPage = createMemo<'dashboard' | 'chats' | 'pairing'>(() => {
+  const currentPage = createMemo<'dashboard' | 'agent' | 'chats' | 'pairing'>(() => {
     const raw = location.pathname.replace(/\/+$/, '') || '/';
     const p = raw === '/dashboard' ? '/' : raw.startsWith('/dashboard/') ? raw.slice('/dashboard'.length) : raw;
+    if (p === '/agent' || p.startsWith('/agent/')) return 'agent';
     if (p === '/chats' || p.startsWith('/chats/')) return 'chats';
     if (p === '/pairing') return 'pairing';
     return 'dashboard';
@@ -693,7 +695,12 @@ function AppShell() {
       }
     >
       <div {...stylex.props(styles.topbarWrap, hideMobileTopbar() && styles.topbarHiddenOnMobile)}>
-        <header {...stylex.props(styles.topbar, currentPage() === 'chats' && styles.topbarWide)}>
+        <header
+          {...stylex.props(
+            styles.topbar,
+            (currentPage() === 'chats' || currentPage() === 'agent') && styles.topbarWide
+          )}
+        >
           <div {...stylex.props(styles.brand)}>
             <h1 {...stylex.props(styles.wordmark)}>Dune</h1>
             <nav {...stylex.props(styles.desktopNav)} aria-label="Primary">
@@ -703,6 +710,12 @@ function AppShell() {
                 {...stylex.props(styles.navBtn, currentPage() === 'dashboard' && styles.navBtnActive)}
               >
                 Dashboard
+              </A>
+              <A
+                href="/agent"
+                {...stylex.props(styles.navBtn, currentPage() === 'agent' && styles.navBtnActive)}
+              >
+                Agent
               </A>
               <A
                 href="/chats"
@@ -785,7 +798,26 @@ function AppShell() {
         </header>
       </div>
 
-      <main {...stylex.props(styles.shell, currentPage() === 'chats' ? styles.shellChats : styles.shellMobilePad)}>
+      <main
+        {...stylex.props(
+          styles.shell,
+          currentPage() === 'chats' || currentPage() === 'agent'
+            ? styles.shellChats
+            : styles.shellMobilePad
+        )}
+      >
+        <Show when={currentPage() === 'agent'}>
+          <PersonalAgentView
+            workspaces={workspaces()}
+            onOpenProjectSession={(workspaceCwd, agentId, sessionId) =>
+              navigate(
+                `/chats?workspace=${encodeURIComponent(workspaceCwd)}&agentId=${encodeURIComponent(agentId)}&sessionId=${encodeURIComponent(sessionId)}`
+              )
+            }
+            onNotify={toast}
+          />
+        </Show>
+
         <Show when={currentPage() === 'chats'}>
           <ChatsView
             workspaces={workspaces()}
@@ -901,6 +933,12 @@ function AppShell() {
             {...stylex.props(styles.mobileNavBtn, currentPage() === 'dashboard' && styles.mobileNavBtnActive)}
           >
             Dashboard
+          </A>
+          <A
+            href="/agent"
+            {...stylex.props(styles.mobileNavBtn, currentPage() === 'agent' && styles.mobileNavBtnActive)}
+          >
+            Agent
           </A>
           <A
             href="/chats"
