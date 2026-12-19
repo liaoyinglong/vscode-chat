@@ -66,6 +66,7 @@ export interface DaemonServerOptions {
   sqliteStore?: import('./sqliteStore.js').DuneSqliteStore;
   modelPricing?: ModelPricingService;
   wsGateway?: WsGatewayServiceApi;
+  createBackend?: import('./workspaceRuntime.js').AgentBackendCreator;
   externalKeepaliveScheduler?: boolean;
   log?: (msg: string) => void;
   onShutdownRequested?: () => void;
@@ -141,6 +142,7 @@ export class DaemonServer {
       sqliteStore: options.sqliteStore,
       getConfig: () => this.config,
       modelPricing: this.modelPricing,
+      createBackend: options.createBackend,
       log: this.log,
       onEvent: ({ workspaceKey, agentId, event }) => {
         this.broadcastToWorkspace(workspaceKey, agentId, event);

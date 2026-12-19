@@ -92,12 +92,18 @@ export interface WorkspaceRuntimeEvent {
 
 export type WorkspaceEventListener = (evt: WorkspaceRuntimeEvent) => void;
 
+export type AgentBackendCreator = (
+  agentId: AgentId,
+  opts: { cwd: string; command: string; onLog: (msg: string) => void }
+) => AgentBackend;
+
 export interface WorkspaceRuntimeOptions {
   cwd: string;
   homeDir?: string;
   sqliteStore: DuneSqliteStore;
   getConfig: () => DaemonConfig;
   modelPricing?: Pick<ModelPricingService, 'estimateCost'>;
+  createBackend?: AgentBackendCreator;
   log?: (msg: string) => void;
   onEvent?: WorkspaceEventListener;
 }
@@ -109,6 +115,7 @@ export class WorkspaceRuntime {
   private readonly sqliteStore: DuneSqliteStore;
   private readonly getConfig: () => DaemonConfig;
   private readonly modelPricing?: Pick<ModelPricingService, 'estimateCost'>;
+  private readonly createBackend?: AgentBackendCreator;
   private readonly log: (msg: string) => void;
   private readonly onEvent?: WorkspaceEventListener;
   private readonly persistedState: WorkspacePersistedState;
@@ -127,6 +134,7 @@ export class WorkspaceRuntime {
     this.sqliteStore = options.sqliteStore;
     this.getConfig = options.getConfig;
     this.modelPricing = options.modelPricing;
+    this.createBackend = options.createBackend;
     this.log = options.log ?? (() => {});
     this.onEvent = options.onEvent;
     this.persistedState = loadWorkspaceState(this.cwd, this.homeDir);
@@ -163,18 +171,16 @@ export class WorkspaceRuntime {
       });
     };
 
-    const backend: AgentBackend =
-      agentId === 'pi'
-        ? new PiBackend({
-            cwd: this.cwd,
-            command: cfg.piCommand,
-            onLog: (msg: string) => this.log(`[${this.workspaceKey}][pi] ${msg}`),
-          })
-        : new AgyAcpClient({
-            cwd: this.cwd,
-            command: cfg.agyCommand,
-            onLog: (msg: string) => this.log(`[${this.workspaceKey}][agy] ${msg}`),
-          });
+    const backendOpts = {
+      cwd: this.cwd,
+      command: agentId === 'pi' ? cfg.piCommand : cfg.agyCommand,
+      onLog: (msg: string) => this.log(`[${this.workspaceKey}][${agentId}] ${msg}`),
+    };
+    const backend: AgentBackend = this.createBackend
+      ? this.createBackend(agentId, backendOpts)
+      : agentId === 'pi'
+        ? new PiBackend(backendOpts)
+        : new AgyAcpClient(backendOpts);
 
     backend.setDefaultConfig({ defaultModel, defaultEffort });
     const unsubscribeEvents = backend.onEvent(handleEvent);
@@ -764,6 +770,7 @@ export interface WorkspaceRuntimeManagerOptions {
   sqliteStore?: DuneSqliteStore;
   getConfig: () => DaemonConfig;
   modelPricing?: Pick<ModelPricingService, 'estimateCost'>;
+  createBackend?: AgentBackendCreator;
   log?: (msg: string) => void;
   onEvent?: WorkspaceEventListener;
 }
@@ -775,6 +782,7 @@ export class WorkspaceRuntimeManager {
   private readonly ownsSqliteStore: boolean;
   private readonly getConfig: () => DaemonConfig;
   private readonly modelPricing?: Pick<ModelPricingService, 'estimateCost'>;
+  private readonly createBackend?: AgentBackendCreator;
   private readonly log: (msg: string) => void;
   private readonly onEvent?: WorkspaceEventListener;
   private globalKeepalivePaused = false;
@@ -783,6 +791,7 @@ export class WorkspaceRuntimeManager {
     this.homeDir = options.homeDir;
     this.getConfig = options.getConfig;
     this.modelPricing = options.modelPricing;
+    this.createBackend = options.createBackend;
     this.log = options.log ?? (() => {});
     this.onEvent = options.onEvent;
     if (options.sqliteStore) {
@@ -809,6 +818,7 @@ export class WorkspaceRuntimeManager {
       sqliteStore: this.sqliteStore,
       getConfig: this.getConfig,
       modelPricing: this.modelPricing,
+      createBackend: this.createBackend,
       log: this.log,
       onEvent: this.onEvent,
     });

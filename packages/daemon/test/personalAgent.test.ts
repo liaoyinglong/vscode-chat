@@ -1,17 +1,14 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { WebSocket } from '@effect/platform-node/NodeWS';
+import { afterEach, describe, expect, it } from 'vitest';
 import { Deferred, Effect, Fiber } from 'effect';
 import type {
-  DaemonServerMessage,
   PersonalAgentStatePayload,
   PersonalApprovalItem,
   PersonalMemoryItem,
   PersonalTaskItem,
 } from '@vscode-chat/shared/daemonProtocol';
-import type { AgentEvent } from '../src/agentBackend.js';
 import { makeDaemonMainLayer, runDaemonWithSignal } from '../src/mainRuntime.js';
 import {
   buildPersonalAgentContextPreamble,
@@ -23,86 +20,14 @@ import {
 import { PersonalAgentStore } from '../src/personalAgentStore.js';
 import type { StartedDaemonInfo } from '../src/server.js';
 import { DuneSqliteStore } from '../src/sqliteStore.js';
+import {
+  createFakeBackendRegistry,
+  openWs,
+  sendWsRpc,
+  waitUntil,
+} from './helpers/fakeBackend.js';
 
-interface FakeBackendHandle {
-  cwd: string;
-  agentId: 'agy' | 'pi';
-  eventBus: {
-    subscribe: (listener: (event: AgentEvent) => void) => () => void;
-    emit: (event: AgentEvent) => void;
-  };
-  liveSessions: Set<string>;
-  sendPrompt: ReturnType<typeof vi.fn>;
-  cancelTurn: ReturnType<typeof vi.fn>;
-}
-
-const mocks = vi.hoisted(() => ({
-  backends: [] as FakeBackendHandle[],
-}));
-
-function createFakeBackend(agentId: 'agy' | 'pi', cwd: string): FakeBackendHandle {
-  const listeners = new Set<(event: AgentEvent) => void>();
-  const eventBus = {
-    subscribe: (listener: (event: AgentEvent) => void) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    emit: (event: AgentEvent) => {
-      for (const l of listeners) l(event);
-    },
-  };
-  const liveSessions = new Set<string>();
-  const inst = {
-    cwd,
-    agentId,
-    connectionState: 'ready' as const,
-    connectionError: undefined,
-    sessionConfig: null,
-    eventBus,
-    liveSessions,
-    onEvent: (listener: (event: AgentEvent) => void) => eventBus.subscribe(listener),
-    createSession: vi.fn(async () => {
-      const id = `${agentId}-sess-${liveSessions.size + 1}`;
-      liveSessions.add(id);
-      return id;
-    }),
-    loadSession: vi.fn(async (id: string) => {
-      liveSessions.add(id);
-      return [];
-    }),
-    deleteSession: vi.fn(async (id: string) => {
-      liveSessions.delete(id);
-    }),
-    listSessions: vi.fn(async () => []),
-    sendPrompt: vi.fn(async () => {}),
-    cancelTurn: vi.fn(async () => {}),
-    setConfigOption: vi.fn(async () => null),
-    setDefaultConfig: vi.fn(),
-    getSessionConfig: vi.fn(() => null),
-    getSessionUsage: vi.fn(() => null),
-    getAvailableCommands: vi.fn(() => []),
-    hasLiveSession: vi.fn((id: string) => liveSessions.has(id)),
-    dispose: vi.fn(),
-  };
-  mocks.backends.push(inst);
-  return inst;
-}
-
-vi.mock('../src/acpClient.js', () => ({
-  AgyAcpClient: class {
-    constructor(opts?: { cwd?: string }) {
-      return createFakeBackend('agy', opts?.cwd ?? '');
-    }
-  },
-}));
-
-vi.mock('../src/piBackend.js', () => ({
-  PiBackend: class {
-    constructor(opts?: { cwd?: string }) {
-      return createFakeBackend('pi', opts?.cwd ?? '');
-    }
-  },
-}));
+const registry = createFakeBackendRegistry();
 
 const tempDirs: string[] = [];
 
@@ -113,7 +38,7 @@ function makeTempDir(prefix = 'dune-pa-test-'): string {
 }
 
 afterEach(() => {
-  mocks.backends.length = 0;
+  registry.clear();
   while (tempDirs.length > 0) {
     try {
       fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
@@ -123,36 +48,17 @@ afterEach(() => {
   }
 });
 
-async function openWs(url: string): Promise<WebSocket> {
-  const ws = new WebSocket(url);
-  await new Promise<void>((resolve, reject) => {
-    ws.once('open', () => resolve());
-    ws.once('error', reject);
-  });
-  return ws;
-}
-
-function sendRpc<T = unknown>(
-  ws: WebSocket,
+async function sendRpc<T = unknown>(
+  ws: Parameters<typeof sendWsRpc>[0],
   id: string,
   method: string,
   params: unknown = {}
 ): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const onMsg = (raw: Buffer | string) => {
-      const msg = JSON.parse(String(raw)) as DaemonServerMessage;
-      if (msg.type === 'res' && msg.id === id) {
-        ws.off('message', onMsg);
-        if (msg.ok) {
-          resolve(msg.data as T);
-        } else {
-          reject(new Error(msg.error));
-        }
-      }
-    };
-    ws.on('message', onMsg);
-    ws.send(JSON.stringify({ type: 'req', id, method, params }));
-  });
+  const res = await sendWsRpc<T>(ws, id, method, params);
+  if (!res.ok) {
+    throw new Error(res.error);
+  }
+  return res.data as T;
 }
 
 describe('PersonalAgentStore & helpers', () => {
@@ -394,6 +300,7 @@ describe('Personal Agent Daemon WS integration', () => {
             port: 0,
             homeDir,
             token,
+            createBackend: registry.createBackend,
             writeStateFile: false,
             onStarted: (info) => {
               Effect.runFork(Deferred.succeed(startedDeferred, info));
@@ -450,9 +357,7 @@ describe('Personal Agent Daemon WS integration', () => {
             expect(sendRes.ok).toBe(true);
             expect(sendRes.sessionId).toBeTruthy();
 
-            const paBackend = mocks.backends.find(
-              (b) => b.agentId === 'agy' && path.resolve(b.cwd) === path.resolve(initial.profile.workspaceCwd)
-            );
+            const paBackend = registry.find('agy', initial.profile.workspaceCwd);
             expect(paBackend).toBeDefined();
             expect(paBackend!.sendPrompt).toHaveBeenCalledTimes(1);
             const sentPromptArg = String(paBackend!.sendPrompt.mock.calls[0]?.[1] ?? '');
@@ -510,9 +415,7 @@ describe('Personal Agent Daemon WS integration', () => {
             expect(decideRes.createdTask?.sessionId).toBe(decideRes.dispatchedSessionId);
             expect(decideRes.createdTask?.workspaceCwd).toBe(projectDir);
 
-            const projBackend = mocks.backends.find(
-              (b) => b.agentId === 'agy' && path.resolve(b.cwd) === path.resolve(projectDir)
-            );
+            const projBackend = registry.find('agy', projectDir);
             expect(projBackend).toBeDefined();
             expect(projBackend!.sendPrompt).toHaveBeenCalledWith(
               decideRes.dispatchedSessionId,
@@ -664,8 +567,16 @@ describe('Personal Agent Daemon WS integration', () => {
               payload: { sessionId: sendRes.sessionId, stopReason: 'end_turn' },
             });
 
-            // Give the async auto-approve promise a tick to complete
-            await new Promise((resolve) => setTimeout(resolve, 60));
+            await waitUntil(async () => {
+              const state = await sendRpc<PersonalAgentStatePayload>(
+                ws,
+                `r19-${Date.now()}-${Math.random()}`,
+                'personalAgent/get',
+                {}
+              );
+              const autoApproval = state.approvals.find((a) => a.title === '自动巡检项目');
+              return autoApproval?.status === 'executed';
+            });
             const afterAuto = await sendRpc<PersonalAgentStatePayload>(
               ws,
               'r19',

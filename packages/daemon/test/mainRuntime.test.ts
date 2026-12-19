@@ -8,6 +8,7 @@ import { makeMemoryLoggerLayer, type DaemonLogEntry } from '../src/telemetry.js'
 import { WsGatewayService } from '../src/wsGateway.js';
 import { WebSocket } from '@effect/platform-node/NodeWS';
 import type { StartedDaemonInfo } from '../src/server.js';
+import { waitUntil } from './helpers/fakeBackend.js';
 
 const tempDirs: string[] = [];
 
@@ -121,49 +122,48 @@ describe('Effect MainLive production runtime', () => {
     const layer = makeDaemonMainLayer({ homeDir: dir, dbPath: ':memory:', useFileLogger: false });
 
     let ticks = 0;
-    const origRun = (await import('../src/server.js')).DaemonServer.prototype.runKeepaliveTick;
-    (await import('../src/server.js')).DaemonServer.prototype.runKeepaliveTick = async function () {
-      ticks += 1;
-    };
 
-    try {
-      const program = Effect.scoped(
-        Effect.gen(function* () {
-          const started = yield* Deferred.make<StartedDaemonInfo>();
-          const shutdown = yield* Deferred.make<string>();
+    const program = Effect.scoped(
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<StartedDaemonInfo>();
+        const shutdown = yield* Deferred.make<string>();
+        const twoTicks = yield* Deferred.make<void>();
 
-          const fiber = yield* runDaemonWithSignal(
-            {
-              host: '127.0.0.1',
-              port: 0,
-              homeDir: dir,
-              token: 'tok-keepalive',
-              keepaliveTickMs: 25,
-              writeStateFile: false,
-              onStarted: (info) => {
-                Effect.runFork(Deferred.succeed(started, info));
-              },
+        const fiber = yield* runDaemonWithSignal(
+          {
+            host: '127.0.0.1',
+            port: 0,
+            homeDir: dir,
+            token: 'tok-keepalive',
+            keepaliveTickMs: 25,
+            onKeepaliveTick: () => {
+              ticks += 1;
+              if (ticks >= 2) {
+                Effect.runFork(Deferred.succeed(twoTicks, undefined));
+              }
             },
-            shutdown
-          ).pipe(Effect.forkScoped);
+            writeStateFile: false,
+            onStarted: (info) => {
+              Effect.runFork(Deferred.succeed(started, info));
+            },
+          },
+          shutdown
+        ).pipe(Effect.forkScoped);
 
-          yield* Deferred.await(started);
-          yield* Effect.sleep('120 millis');
-          expect(ticks).toBeGreaterThanOrEqual(2);
+        yield* Deferred.await(started);
+        yield* Deferred.await(twoTicks);
+        expect(ticks).toBeGreaterThanOrEqual(2);
 
-          yield* Deferred.succeed(shutdown, 'keepalive-stop-test');
-          yield* Fiber.join(fiber);
-        })
-      ).pipe(Effect.provide(layer));
+        yield* Deferred.succeed(shutdown, 'keepalive-stop-test');
+        yield* Fiber.join(fiber);
+      })
+    ).pipe(Effect.provide(layer));
 
-      await Effect.runPromise(program);
+    await Effect.runPromise(program);
 
-      const ticksAtClose = ticks;
-      await new Promise((resolve) => setTimeout(resolve, 90));
-      expect(ticks).toBe(ticksAtClose);
-    } finally {
-      (await import('../src/server.js')).DaemonServer.prototype.runKeepaliveTick = origRun;
-    }
+    const ticksAtClose = ticks;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(ticks).toBe(ticksAtClose);
   });
 
   it('tracks live WebSocket client and subscription stats in WsGatewayService', async () => {
@@ -210,14 +210,23 @@ describe('Effect MainLive production runtime', () => {
             unreadCount: 0,
           })
         );
-        yield* Effect.sleep('40 millis');
-        const activeStats = yield* wsGateway.getStats;
-        expect(activeStats).toEqual({ activeClients: 1, activeSubscriptions: 1 });
+        yield* Effect.promise(() =>
+          waitUntil(async () => {
+            const s = await Effect.runPromise(wsGateway.getStats);
+            return s.activeClients === 1 && s.activeSubscriptions === 1;
+          })
+        );
+        expect(yield* wsGateway.getStats).toEqual({ activeClients: 1, activeSubscriptions: 1 });
 
         const closed = new Promise<void>((resolve) => ws.once('close', () => resolve()));
         ws.close();
         yield* Effect.promise(() => closed);
-        yield* Effect.sleep('40 millis');
+        yield* Effect.promise(() =>
+          waitUntil(async () => {
+            const s = await Effect.runPromise(wsGateway.getStats);
+            return s.activeClients === 0 && s.activeSubscriptions === 0;
+          })
+        );
 
         const afterCloseStats = yield* wsGateway.getStats;
         expect(afterCloseStats).toEqual({ activeClients: 0, activeSubscriptions: 0 });

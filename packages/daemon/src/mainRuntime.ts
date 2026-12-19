@@ -16,6 +16,8 @@ export interface DaemonMainOptions {
   readonly token?: string;
   readonly dbPath?: string;
   readonly keepaliveTickMs?: number;
+  readonly onKeepaliveTick?: () => void;
+  readonly createBackend?: import('./workspaceRuntime.js').AgentBackendCreator;
   readonly writeStateFile?: boolean;
   readonly onStarted?: (info: StartedDaemonInfo) => void;
 }
@@ -91,6 +93,7 @@ export function runDaemonWithSignal(
       sqliteStore,
       modelPricing,
       wsGateway,
+      createBackend: options.createBackend,
       externalKeepaliveScheduler: true,
       log,
       onShutdownRequested: () => {
@@ -130,12 +133,14 @@ export function runDaemonWithSignal(
 
     yield* keepaliveService.startScheduler({
       tickIntervalMs: options.keepaliveTickMs ?? 10_000,
-      onTick: () =>
-        Effect.promise(() => server.runKeepaliveTick()).pipe(
+      onTick: () => {
+        options.onKeepaliveTick?.();
+        return Effect.promise(() => server.runKeepaliveTick()).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning(`keepalive tick failed: ${String(cause)}`)
           )
-        ),
+        );
+      },
     });
 
     yield* withDaemonLogContext(
