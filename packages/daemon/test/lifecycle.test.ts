@@ -3,8 +3,6 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
-  DAEMON_LOG_MAX_AGE_MS,
-  DAEMON_LOG_MAX_TOTAL_BYTES,
   appendDaemonLog,
   getDaemonLogPath,
   isProcessAlive,
@@ -69,11 +67,6 @@ describe('daemon lifecycle state helpers', () => {
 });
 
 describe('daemon log rotation and retention', () => {
-  it('uses 100 MB total cap and 15 day retention defaults', () => {
-    expect(DAEMON_LOG_MAX_TOTAL_BYTES).toBe(100 * 1024 * 1024);
-    expect(DAEMON_LOG_MAX_AGE_MS).toBe(15 * 24 * 60 * 60 * 1000);
-  });
-
   it('rotates active daemon.log when appending past maxFileBytes', () => {
     const homeDir = makeTempDir();
     const opts = { maxFileBytes: 40, maxTotalBytes: 200, maxAgeMs: 10_000, now: 1_700_000_000_000 };

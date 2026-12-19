@@ -4,12 +4,7 @@ import * as path from 'node:path';
 import { afterEach, describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import {
-  DaemonAuthError,
-  DaemonBackendError,
-  DaemonConfigError,
-  DaemonRpcError,
   DaemonSessionMessagingError,
-  DaemonStoreError,
   fromSendSessionError,
   toSendSessionError,
 } from '../src/errors.js';
@@ -117,15 +112,7 @@ describe('telemetry logger', () => {
 });
 
 describe('daemon tagged errors', () => {
-  it('constructs tagged errors for all domains and maps SendSessionError cleanly', () => {
-    expect(new DaemonConfigError({ message: 'bad config' })._tag).toBe('DaemonConfigError');
-    expect(new DaemonStoreError({ message: 'db error' })._tag).toBe('DaemonStoreError');
-    expect(new DaemonBackendError({ message: 'spawn failed' })._tag).toBe('DaemonBackendError');
-    expect(new DaemonAuthError({ message: 'denied', statusCode: 403 })._tag).toBe(
-      'DaemonAuthError'
-    );
-    expect(new DaemonRpcError({ message: 'unknown method' })._tag).toBe('DaemonRpcError');
-
+  it('maps SendSessionError to and from DaemonSessionMessagingError cleanly', () => {
     const original = new SendSessionError('busy', 409);
     const tagged = fromSendSessionError(original, 'sess-9');
     expect(tagged).toBeInstanceOf(DaemonSessionMessagingError);

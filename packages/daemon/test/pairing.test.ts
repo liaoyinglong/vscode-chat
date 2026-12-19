@@ -3,6 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import type * as http from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
+import { WebSocket } from '@effect/platform-node/NodeWS';
 import {
   DEFAULT_DAEMON_CONFIG,
   generatePairingTokenRecord,
@@ -10,6 +11,7 @@ import {
   saveDaemonConfig,
 } from '../src/config.js';
 import { createDaemonHttpApp } from '../src/httpApp.js';
+import { DaemonServer } from '../src/server.js';
 
 const tempDirs: string[] = [];
 
@@ -182,6 +184,97 @@ describe('LAN pairing and minimal HTTP auth shell', () => {
       const res = await app.request(spaPath, undefined, env('127.0.0.1'));
       expect(res.status).toBe(200);
       expect(res.headers.get('content-type')).toContain('text/html');
+    }
+  });
+
+  it('serves pairing/* WS RPC lifecycle for loopback and rejects non-loopback callers', async () => {
+    const homeDir = makeTempDir();
+    const server = new DaemonServer({
+      host: '127.0.0.1',
+      port: 0,
+      homeDir,
+      token: 'tok-pairing-ws',
+    });
+    const info = await server.start();
+    const ws = new WebSocket(`ws://${info.host}:${info.port}/ws`);
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', reject);
+    });
+
+    const sendRpc = (id: string, method: string, params: unknown) =>
+      new Promise<{ ok: boolean; data?: unknown; error?: string }>((resolve, reject) => {
+        const onMessage = (raw: WebSocket.RawData) => {
+          const msg = JSON.parse(String(raw)) as {
+            type: string;
+            id?: string;
+            ok?: boolean;
+            data?: unknown;
+            error?: string;
+          };
+          if (msg.type === 'res' && msg.id === id) {
+            ws.off('message', onMessage);
+            resolve({ ok: Boolean(msg.ok), data: msg.data, error: msg.error });
+          }
+        };
+        ws.on('message', onMessage);
+        ws.once('error', reject);
+        ws.send(JSON.stringify({ type: 'req', id, method, params }));
+      });
+
+    try {
+      const initial = await sendRpc('r1', 'pairing/get', {});
+      expect(initial.ok).toBe(true);
+      expect((initial.data as { lan: { lanEnabled: boolean } }).lan.lanEnabled).toBe(false);
+
+      const setLan = await sendRpc('r2', 'pairing/setLan', { enabled: true });
+      expect(setLan.ok).toBe(true);
+      expect((setLan.data as { lan: { lanEnabled: boolean } }).lan.lanEnabled).toBe(true);
+
+      const created = await sendRpc('r3', 'pairing/createToken', { label: 'phone' });
+      expect(created.ok).toBe(true);
+      const tokenId = (created.data as { summary: { id: string } }).summary.id;
+      expect(typeof tokenId).toBe('string');
+
+      const revoked = await sendRpc('r4', 'pairing/revokeToken', { id: tokenId });
+      expect(revoked.ok).toBe(true);
+
+      const missingRevoke = await sendRpc('r5', 'pairing/revokeToken', { id: 'does-not-exist' });
+      expect(missingRevoke.ok).toBe(false);
+      expect(missingRevoke.error).toContain('Token not found');
+
+      // Non-loopback callers must be rejected on all pairing/* methods
+      const dispatch = (
+        server as unknown as {
+          dispatchRpc: (
+            method: string,
+            params: unknown,
+            auth: { isLoopback: boolean; token: string | null }
+          ) => Promise<unknown>;
+        }
+      ).dispatchRpc.bind(server);
+      const nonLoopback = { isLoopback: false, token: 'tok-pairing-ws' };
+      await expect(dispatch('pairing/get', {}, nonLoopback)).rejects.toThrow(
+        'Pairing administration is only accessible from localhost'
+      );
+      await expect(dispatch('pairing/setLan', { enabled: true }, nonLoopback)).rejects.toThrow(
+        'Pairing administration is only accessible from localhost'
+      );
+      await expect(
+        dispatch('pairing/createToken', { label: 'evil' }, nonLoopback)
+      ).rejects.toThrow('Pairing administration is only accessible from localhost');
+      await expect(
+        dispatch('pairing/revokeToken', { id: 'any' }, nonLoopback)
+      ).rejects.toThrow('Pairing administration is only accessible from localhost');
+
+      // Malformed JSON and unknown RPC method should not drop the socket
+      ws.send('{invalid-json');
+      const unknown = await sendRpc('u1', 'nonexistent/method', {});
+      expect(unknown.ok).toBe(false);
+      expect(unknown.error).toContain('Unknown RPC method');
+    } finally {
+      ws.close();
+      await server.close();
     }
   });
 });

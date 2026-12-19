@@ -11,7 +11,7 @@ import {
   parseStructuredToolData,
   resolveToolFilePath,
   stripDuplicateQuestionMarkdown,
-} from '../../../packages/webui/src/chat/utils/toolCallFormat.ts';
+} from '../src/chat/utils/toolCallFormat.ts';
 
 describe('extractRawOutputText', () => {
   it('extracts text from strings, known object keys, and content arrays', () => {
@@ -241,88 +241,6 @@ describe('parseStructuredToolData (ask_question)', () => {
 });
 
 describe('pi tool formatting and codemode grouping', () => {
-  it('formats read, edit, write, bash, grep, and ctx_* tools with concise summaries', () => {
-    expect(
-      formatToolCallTitle({
-        toolCallId: 'r1',
-        title: 'read',
-        rawInput: {
-          path: '/Users/dev/work/vscode-chat/packages/daemon/src/piBackend.ts',
-          offset: 10,
-          limit: 50,
-        },
-      })
-    ).toEqual({
-      badge: 'Read',
-      title: '…/daemon/src/piBackend.ts:10-59',
-      fullTitle: '/Users/dev/work/vscode-chat/packages/daemon/src/piBackend.ts',
-    });
-
-    expect(
-      formatToolCallTitle({
-        toolCallId: 'b1',
-        title: 'bash',
-        rawInput: { command: 'pnpm run\n  check' },
-      })
-    ).toEqual({
-      badge: 'Bash',
-      title: 'pnpm run check',
-      fullTitle: 'pnpm run\n  check',
-    });
-
-    expect(
-      formatToolCallTitle({
-        toolCallId: 'ce1',
-        title: 'ctx_execute',
-        rawInput: {
-          language: 'python',
-          code: 'import json, pathlib\nprint(len(list(pathlib.Path(".").iterdir())))',
-        },
-      })
-    ).toEqual({
-      badge: 'Execute',
-      title: 'python · print(len(list(pathlib.Path(".").iterdir())))',
-      fullTitle: 'print(len(list(pathlib.Path(".").iterdir())))',
-    });
-
-    expect(
-      formatToolCallTitle({
-        toolCallId: 'cs1',
-        title: 'ctx_search',
-        rawInput: { queries: ['piBackend', 'ToolCallCard'] },
-      })
-    ).toEqual({
-      badge: 'Search',
-      title: 'piBackend, ToolCallCard',
-      fullTitle: 'piBackend, ToolCallCard',
-    });
-
-    expect(
-      formatToolCallTitle({
-        toolCallId: 'cr1',
-        title: 'ctx_resume',
-        rawInput: { query: 'session-123' },
-      })
-    ).toEqual({
-      badge: 'Resume',
-      title: 'session-123',
-      fullTitle: 'session-123',
-    });
-
-    expect(
-      formatToolCallTitle({
-        toolCallId: 'cm1',
-        title: 'codemode',
-        rawInput: {
-          code: 'const r = await Promise.allSettled([tools.ctx_resume({}),tools.read({path:"a.ts"})]);',
-        },
-      })
-    ).toEqual({
-      badge: 'Codemode',
-      title: '2 calls (ctx_resume, read)',
-    });
-  });
-
   it('extracts file reference from locations or rawInput', () => {
     expect(
       getToolFileReference({

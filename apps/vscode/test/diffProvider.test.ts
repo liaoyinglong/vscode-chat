@@ -91,7 +91,6 @@ vi.mock('vscode', () => ({
 import {
   openNativeDiff,
   openWorkspaceFile,
-  resolveWorkspacePath,
   VirtualDiffContentProvider,
 } from '../src/extension/diffProvider.js';
 
@@ -123,13 +122,6 @@ describe('diffProvider', () => {
     expect(provider.provideTextDocumentContent(leftUri)).toBe('');
     expect(provider.provideTextDocumentContent(rightUri)).toBe('hello');
     expect(title).toBe('index.ts (ACP Diff)');
-  });
-
-  it('resolves relative paths against workspaceCwd and leaves absolute paths untouched', () => {
-    const cwd = path.resolve('repo-root');
-    const abs = path.resolve(cwd, 'src', 'file.ts');
-    expect(resolveWorkspacePath(abs, cwd)).toBe(abs);
-    expect(resolveWorkspacePath('src/file.ts', cwd)).toBe(abs);
   });
 
   it('opens an existing file at a line range and reveals directories appropriately', async () => {

@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CACHE_DROP_DANGER_DELTA,
   CACHE_DROP_MIN_PROMPT_TOKENS,
-  CACHE_DROP_WARN_DELTA,
   detectCacheDrop,
   formatReferencedSkillsBlock,
   splitReferencedSkillsSuffix,
@@ -70,7 +68,7 @@ describe('detectCacheDrop', () => {
     });
     expect(warn).toEqual({
       prevHitPercent: 80,
-      hitPercent: 80 - CACHE_DROP_WARN_DELTA,
+      hitPercent: 55,
       missedTokens: 45_000,
       promptTokens: 100_000,
       severity: 'warn',
@@ -94,7 +92,7 @@ describe('detectCacheDrop', () => {
     });
     expect(danger).toEqual({
       prevHitPercent: 90,
-      hitPercent: 90 - CACHE_DROP_DANGER_DELTA,
+      hitPercent: 40,
       missedTokens: 60_000,
       promptTokens: 100_000,
       severity: 'danger',

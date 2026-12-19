@@ -41,7 +41,7 @@ function createFakeBackend(onDispose: () => void): {
   return { backend, bus };
 }
 
-describe('M3 KeepaliveService and AgentBackend lifecycle', () => {
+describe('KeepaliveService and AgentBackend Effect lifecycle', () => {
   it.effect('drives keepalive ticks deterministically with TestClock', () =>
     Effect.gen(function* () {
       const svc = yield* KeepaliveService;

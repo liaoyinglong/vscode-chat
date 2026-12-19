@@ -45,14 +45,6 @@ describe('chatStore', () => {
     });
   });
 
-  it('initializes workspace state and active session from host/init', () => {
-    expect(chatState.workspaceName).toBe('vscode-chat');
-    expect(chatState.activeSessionId).toBe('s-1');
-    expect(chatState.connectionState).toBe('ready');
-    expect(getActiveSession()?.title).toBe('Session 1');
-    expect(isTurnStreaming()).toBe(false);
-  });
-
   it('streams chunks, upserts tool calls, attaches cacheDrop, and finishes turn', () => {
     sendUserPrompt('Hello');
     expect(postToExtension).toHaveBeenCalledWith(

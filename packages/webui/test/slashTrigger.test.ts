@@ -4,7 +4,7 @@ import {
   detectSlashTrigger,
   filterAndRankSlashItems,
   matchSlashCodeToken,
-} from '../../../packages/webui/src/chat/utils/slashTrigger.ts';
+} from '../src/chat/utils/slashTrigger.ts';
 
 describe('detectSlashTrigger', () => {
   it('returns null at cursor 0 or when no trigger precedes the token', () => {

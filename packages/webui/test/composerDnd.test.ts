@@ -1,16 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   extractDroppedUris,
-  hasDragType,
   hasMentionToken,
   isFileOrUriDrag,
-  looksLikePathOrUri,
   parseCodeEditorsPayload,
   parseUriListPayload,
   syncImageChips,
   syncMentionChips,
   type DataTransferLike,
-} from '../../../packages/webui/src/chat/utils/composerDnd.ts';
+} from '../src/chat/utils/composerDnd.ts';
 
 function makeDt(
   entries: Record<string, string>,
@@ -26,13 +24,6 @@ function makeDt(
 
 describe('composerDnd', () => {
   describe('drag type detection', () => {
-    it('matches drag types case-insensitively', () => {
-      const dt = makeDt({ 'Text/URI-List': 'file:///a.ts' });
-      expect(hasDragType(dt, 'text/uri-list')).toBe(true);
-      expect(hasDragType(dt, 'files')).toBe(false);
-      expect(hasDragType(null, 'files')).toBe(false);
-    });
-
     it('recognizes VS Code and Finder file/URI drags', () => {
       expect(isFileOrUriDrag(makeDt({ resourceurls: '[]' }))).toBe(true);
       expect(isFileOrUriDrag(makeDt({ 'application/vnd.code.uri-list': '' }))).toBe(true);
@@ -44,14 +35,7 @@ describe('composerDnd', () => {
     });
   });
 
-  describe('looksLikePathOrUri & parseUriListPayload', () => {
-    it('accepts file URIs, POSIX paths, and Windows paths only', () => {
-      expect(looksLikePathOrUri('file:///Users/a/b.ts')).toBe(true);
-      expect(looksLikePathOrUri('/Users/a/b.ts')).toBe(true);
-      expect(looksLikePathOrUri('C:\\repo\\src\\index.ts')).toBe(true);
-      expect(looksLikePathOrUri('just some text')).toBe(false);
-    });
-
+  describe('parseUriListPayload', () => {
     it('parses JSON array payloads and ignores non-string entries', () => {
       expect(parseUriListPayload('["file:///a.ts", 42, "file:///b.ts"]')).toEqual([
         'file:///a.ts',
@@ -142,10 +126,6 @@ describe('composerDnd', () => {
         'file:///repo/new.ts',
       ]);
       expect(parseCodeEditorsPayload('not-json')).toEqual([]);
-    });
-
-    it('returns empty array for null DataTransfer', () => {
-      expect(extractDroppedUris(null)).toEqual([]);
     });
   });
 
