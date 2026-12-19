@@ -1,8 +1,10 @@
 id: no-daemon-vi-mock
 language: TypeScript
-severity: warning
-message: "Prefer Effect `Layer.succeed` / shared `test/helpers/` fakes over `vi.mock(...)` in daemon tests."
+severity: error
+message: "Avoid `vi.mock(...)` / `vi.doMock(...)` in daemon tests. Inject dependencies through Effect `Layer.succeed` or shared `test/helpers/` fakes."
 files:
-  - "packages/daemon/test/**/*.test.ts"
+  - "packages/daemon/test/**/*.ts"
 rule:
-  pattern: vi.mock($$$ARGS)
+  any:
+    - pattern: vi.mock($$$ARGS)
+    - pattern: vi.doMock($$$ARGS)

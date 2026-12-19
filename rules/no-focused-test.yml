@@ -1,0 +1,16 @@
+id: no-focused-test
+language: TypeScript
+severity: error
+message: "Remove focused tests (`.only`, `fit`, `fdescribe`) before committing."
+files:
+  - "**/test/**/*.ts"
+  - "**/test/**/*.tsx"
+  - "**/*.test.ts"
+  - "**/*.test.tsx"
+rule:
+  any:
+    - pattern: it.only($$$ARGS)
+    - pattern: describe.only($$$ARGS)
+    - pattern: test.only($$$ARGS)
+    - pattern: fit($$$ARGS)
+    - pattern: fdescribe($$$ARGS)

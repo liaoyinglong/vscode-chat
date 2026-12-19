@@ -9,3 +9,13 @@ ignores:
   - scripts/**
 rule:
   pattern: console.$METHOD($$$ARGS)
+---
+id: no-console-tsx
+language: Tsx
+severity: error
+message: Avoid `console.*` in UI/TSX code. Use Effect logging or structured error state instead.
+ignores:
+  - "**/test/**"
+  - "**/*.test.tsx"
+rule:
+  pattern: console.$METHOD($$$ARGS)

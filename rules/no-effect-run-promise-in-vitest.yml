@@ -1,0 +1,8 @@
+id: no-effect-run-promise-in-vitest
+language: TypeScript
+severity: error
+message: "Use `@effect/vitest` (`it.effect` / `it.live`) returning an Effect instead of calling `Effect.runPromise(...)` inside daemon tests."
+files:
+  - "packages/daemon/test/**/*.test.ts"
+rule:
+  pattern: Effect.runPromise($$$ARGS)

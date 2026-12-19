@@ -3,8 +3,11 @@ language: TypeScript
 severity: error
 message: "Avoid monkey-patching `*.prototype.*` in tests. Inject behavior through Effect `Layer` / service interfaces instead."
 files:
-  - "**/test/**/*.test.ts"
+  - "**/test/**/*.ts"
+  - "**/test/**/*.tsx"
   - "**/*.test.ts"
   - "**/*.test.tsx"
 rule:
-  pattern: $OBJ.prototype.$PROP = $VAL
+  any:
+    - pattern: $OBJ.prototype.$PROP = $VAL
+    - pattern: Object.defineProperty($OBJ.prototype, $$$ARGS)
