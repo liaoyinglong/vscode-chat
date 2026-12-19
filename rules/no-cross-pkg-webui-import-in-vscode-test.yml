@@ -1,0 +1,12 @@
+id: no-cross-pkg-webui-import-in-vscode-test
+language: TypeScript
+severity: warning
+message: "Tests for `packages/webui` belong in `packages/webui/test/`, not `apps/vscode/test/`."
+files:
+  - "apps/vscode/test/**/*.test.ts"
+rule:
+  all:
+    - kind: import_statement
+    - has:
+        field: source
+        regex: "packages/webui"

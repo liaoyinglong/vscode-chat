@@ -1,0 +1,10 @@
+id: no-tagged-error-tag-assertion
+language: TypeScript
+severity: warning
+message: "Avoid asserting `new SomeError(...)._tag`; test observable error handling behavior instead of `Data.TaggedError` itself."
+files:
+  - "**/test/**/*.test.ts"
+  - "**/*.test.ts"
+  - "**/*.test.tsx"
+rule:
+  pattern: expect(new $ERR($$$ARGS)._tag).$METHOD($$$EXPECTED)
