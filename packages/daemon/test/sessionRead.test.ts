@@ -104,7 +104,7 @@ describe('GET /api/sessions/:id', () => {
           createdAt: 1000,
           updatedAt: 2000,
           ...(options.raw
-            ? { turns: [{ role: 'user', text: 'hello' }] }
+            ? { turns: [{ id: 'u1', role: 'user' as const, text: 'hello', createdAt: 1000 }] }
             : { formattedText: '<referenced_sessions>...</referenced_sessions>' }),
         };
       },
@@ -145,8 +145,10 @@ describe('GET /api/sessions/:id', () => {
 
   it('formats full history without truncation when given unlimited budget', () => {
     const longTurns = Array.from({ length: 40 }, (_, i) => ({
+      id: `t-${i}`,
       role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
       text: `turn-${i}-` + 'x'.repeat(1000),
+      createdAt: i + 1,
     }));
     const fullText = formatHistoryRefsContext(
       [{ title: 'Long Session', agentId: 'agy', turns: longTurns }],

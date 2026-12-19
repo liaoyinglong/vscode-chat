@@ -18,7 +18,7 @@ function createFakeBackend(onDispose: () => void): {
   const bus = new TypedEventBus<AgentEvent>();
   const backend: AgentBackend = {
     agentId: 'agy',
-    connectionState: 'connected',
+    connectionState: 'ready',
     connectionError: undefined,
     sessionConfig: null,
     onEvent: (listener) => bus.subscribe(listener),

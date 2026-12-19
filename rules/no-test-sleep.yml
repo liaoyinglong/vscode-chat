@@ -1,12 +1,17 @@
 id: no-test-sleep
 language: TypeScript
-severity: warning
-message: "Avoid `setTimeout` / `Effect.sleep` in tests. Use Effect `TestClock`, `Deferred`, `Queue`, or `vi.waitFor` instead."
+severity: error
+message: "Avoid timer-based sleeps/waits in tests and test helpers. Use Effect `TestClock.adjust` for scheduled/timed logic, `Deferred`/`Queue` for async coordination, or `vi.waitFor` for real I/O readiness."
 files:
-  - "**/test/**/*.test.ts"
+  - "**/test/**/*.ts"
+  - "**/test/**/*.tsx"
   - "**/*.test.ts"
   - "**/*.test.tsx"
 rule:
   any:
     - pattern: setTimeout($$$ARGS)
+    - pattern: globalThis.setTimeout($$$ARGS)
+    - pattern: setInterval($$$ARGS)
+    - pattern: setImmediate($$$ARGS)
     - pattern: Effect.sleep($$$ARGS)
+    - pattern: $MOD.sleep($$$ARGS)
