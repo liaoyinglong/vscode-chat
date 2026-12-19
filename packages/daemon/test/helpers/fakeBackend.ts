@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import { vi, type Mock } from 'vitest';
 import { WebSocket } from '@effect/platform-node/NodeWS';
 import type { AgentId } from '@vscode-chat/shared/protocol';
+import { Effect, Schedule } from 'effect';
 import {
   acquireScopedAgentBackend,
   makeAgentBackendFactoryLayer,
@@ -10,6 +11,7 @@ import {
   type AgentEvent,
 } from '../../src/agentBackend.js';
 import type { AgentBackendCreator } from '../../src/workspaceRuntime.js';
+import type { WsGatewayServiceApi, WsGatewayStats } from '../../src/wsGateway.js';
 
 export interface FakeBackendHandle extends AgentBackend {
   cwd: string;
@@ -161,5 +163,20 @@ export function waitUntil(
       }
     },
     { timeout: timeoutMs, interval: intervalMs }
+  );
+}
+
+export function waitForGatewayStats(
+  wsGateway: WsGatewayServiceApi,
+  predicate: (stats: WsGatewayStats) => boolean,
+  timeoutMs = 2000
+): Effect.Effect<WsGatewayStats, Error> {
+  return wsGateway.getStats.pipe(
+    Effect.repeat({
+      until: predicate,
+      schedule: Schedule.spaced('5 millis'),
+    }),
+    Effect.timeout(timeoutMs),
+    Effect.mapError(() => new Error(`Timed out waiting for WsGateway stats after ${timeoutMs}ms`))
   );
 }

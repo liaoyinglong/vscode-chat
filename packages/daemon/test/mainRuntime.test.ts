@@ -9,7 +9,7 @@ import { makeMemoryLoggerLayer, type DaemonLogEntry } from '../src/telemetry.js'
 import { WsGatewayService } from '../src/wsGateway.js';
 import { WebSocket } from '@effect/platform-node/NodeWS';
 import type { StartedDaemonInfo } from '../src/server.js';
-import { waitUntil } from './helpers/fakeBackend.js';
+import { waitForGatewayStats } from './helpers/fakeBackend.js';
 
 const tempDirs: string[] = [];
 
@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 describe('Effect MainLive production runtime', () => {
-  it('boots DaemonServer on MainLive (:memory: SQLite + memory logger) and shuts down cleanly via Deferred', async () => {
+  it.live('boots DaemonServer on MainLive (:memory: SQLite + memory logger) and shuts down cleanly via Deferred', () => {
     const dir = createTempDir();
     const memLog = makeMemoryLoggerLayer();
     const layer = Layer.mergeAll(
@@ -34,88 +34,88 @@ describe('Effect MainLive production runtime', () => {
       makeDaemonMainLayer({ homeDir: dir, dbPath: ':memory:', useFileLogger: false })
     );
 
-    const program = Effect.scoped(
-      Effect.gen(function* () {
-        const started = yield* Deferred.make<StartedDaemonInfo>();
-        const shutdown = yield* Deferred.make<string>();
+    return Effect.gen(function* () {
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const started = yield* Deferred.make<StartedDaemonInfo>();
+          const shutdown = yield* Deferred.make<string>();
 
-        const fiber = yield* runDaemonWithSignal(
-          {
-            host: '127.0.0.1',
-            port: 0,
-            homeDir: dir,
-            token: 'tok-main',
-            writeStateFile: false,
-            onStarted: (info) => {
-              Effect.runFork(Deferred.succeed(started, info));
+          const fiber = yield* runDaemonWithSignal(
+            {
+              host: '127.0.0.1',
+              port: 0,
+              homeDir: dir,
+              token: 'tok-main',
+              writeStateFile: false,
+              onStarted: (info) => {
+                Effect.runFork(Deferred.succeed(started, info));
+              },
             },
-          },
-          shutdown
-        ).pipe(Effect.forkScoped);
+            shutdown
+          ).pipe(Effect.forkScoped);
 
-        const info = yield* Deferred.await(started);
-        const health = yield* Effect.promise(() =>
-          fetch(`http://${info.host}:${info.port}/health`).then((r) => r.json())
-        );
-        expect((health as { ok: boolean }).ok).toBe(true);
+          const info = yield* Deferred.await(started);
+          const health = yield* Effect.promise(() =>
+            fetch(`http://${info.host}:${info.port}/health`).then((r) => r.json())
+          );
+          expect((health as { ok: boolean }).ok).toBe(true);
 
-        yield* Deferred.succeed(shutdown, 'test');
-        yield* Fiber.join(fiber);
-      })
-    ).pipe(Effect.provide(layer));
+          yield* Deferred.succeed(shutdown, 'test');
+          yield* Fiber.join(fiber);
+        })
+      );
 
-    await Effect.runPromise(program);
-
-    expect(
-      memLog.entries.some((e) => e.message.includes('Daemon running on Effect MainLive'))
-    ).toBe(true);
-    expect(
-      memLog.entries.some((e) => e.message.includes('Shutting down daemon (test)'))
-    ).toBe(true);
+      expect(
+        memLog.entries.some((e) => e.message.includes('Daemon running on Effect MainLive'))
+      ).toBe(true);
+      expect(
+        memLog.entries.some((e) => e.message.includes('Shutting down daemon (test)'))
+      ).toBe(true);
+    }).pipe(Effect.provide(layer));
   });
 
-  it('writes NDJSON logs to daemon.log and flushes on Scope close', async () => {
+  it.live('writes NDJSON logs to daemon.log and flushes on Scope close', () => {
     const dir = createTempDir();
     const layer = makeDaemonMainLayer({ homeDir: dir, dbPath: ':memory:', useFileLogger: true });
 
-    const program = Effect.scoped(
-      Effect.gen(function* () {
-        const started = yield* Deferred.make<StartedDaemonInfo>();
-        const shutdown = yield* Deferred.make<string>();
+    return Effect.gen(function* () {
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const started = yield* Deferred.make<StartedDaemonInfo>();
+          const shutdown = yield* Deferred.make<string>();
 
-        const fiber = yield* runDaemonWithSignal(
-          {
-            host: '127.0.0.1',
-            port: 0,
-            homeDir: dir,
-            token: 'tok-main-log',
-            writeStateFile: false,
-            onStarted: (info) => {
-              Effect.runFork(Deferred.succeed(started, info));
+          const fiber = yield* runDaemonWithSignal(
+            {
+              host: '127.0.0.1',
+              port: 0,
+              homeDir: dir,
+              token: 'tok-main-log',
+              writeStateFile: false,
+              onStarted: (info) => {
+                Effect.runFork(Deferred.succeed(started, info));
+              },
             },
-          },
-          shutdown
-        ).pipe(Effect.forkScoped);
+            shutdown
+          ).pipe(Effect.forkScoped);
 
-        yield* Deferred.await(started);
-        yield* Deferred.succeed(shutdown, 'file-log-test');
-        yield* Fiber.join(fiber);
-      })
-    ).pipe(Effect.provide(layer));
+          yield* Deferred.await(started);
+          yield* Deferred.succeed(shutdown, 'file-log-test');
+          yield* Fiber.join(fiber);
+        })
+      ).pipe(Effect.provide(layer));
 
-    await Effect.runPromise(program);
-
-    const logPath = path.join(dir, 'daemon.log');
-    expect(fs.existsSync(logPath)).toBe(true);
-    const lines = fs
-      .readFileSync(logPath, 'utf8')
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as DaemonLogEntry);
-    expect(lines.some((e) => e.message.includes('Daemon running on Effect MainLive'))).toBe(true);
-    expect(lines.some((e) => e.message.includes('Shutting down daemon (file-log-test)'))).toBe(
-      true
-    );
+      const logPath = path.join(dir, 'daemon.log');
+      expect(fs.existsSync(logPath)).toBe(true);
+      const lines = fs
+        .readFileSync(logPath, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as DaemonLogEntry);
+      expect(lines.some((e) => e.message.includes('Daemon running on Effect MainLive'))).toBe(true);
+      expect(lines.some((e) => e.message.includes('Shutting down daemon (file-log-test)'))).toBe(
+        true
+      );
+    });
   });
 
   it.effect('runs keepalive scheduler ticks on MainLive and stops them on Scope close', () => {
@@ -213,25 +213,19 @@ describe('Effect MainLive production runtime', () => {
             unreadCount: 0,
           })
         );
-        yield* Effect.promise(() =>
-          waitUntil(async () => {
-            const s = await Effect.runPromise(wsGateway.getStats);
-            return s.activeClients === 1 && s.activeSubscriptions === 1;
-          })
+        const activeStats = yield* waitForGatewayStats(
+          wsGateway,
+          (s) => s.activeClients === 1 && s.activeSubscriptions === 1
         );
-        expect(yield* wsGateway.getStats).toEqual({ activeClients: 1, activeSubscriptions: 1 });
+        expect(activeStats).toEqual({ activeClients: 1, activeSubscriptions: 1 });
 
         const closed = new Promise<void>((resolve) => ws.once('close', () => resolve()));
         ws.close();
         yield* Effect.promise(() => closed);
-        yield* Effect.promise(() =>
-          waitUntil(async () => {
-            const s = await Effect.runPromise(wsGateway.getStats);
-            return s.activeClients === 0 && s.activeSubscriptions === 0;
-          })
+        const afterCloseStats = yield* waitForGatewayStats(
+          wsGateway,
+          (s) => s.activeClients === 0 && s.activeSubscriptions === 0
         );
-
-        const afterCloseStats = yield* wsGateway.getStats;
         expect(afterCloseStats).toEqual({ activeClients: 0, activeSubscriptions: 0 });
 
         yield* Deferred.succeed(shutdown, 'gateway-test');

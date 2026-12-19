@@ -11,6 +11,7 @@ import {
   createFakeBackendRegistry,
   openWs,
   sendWsRpc as sendRpc,
+  waitForGatewayStats,
   waitUntil,
 } from './helpers/fakeBackend.js';
 
@@ -120,9 +121,7 @@ describe('Effect MainLive daemon integration (Layer DI + :memory: SQLite)', () =
               unreadCount: 0,
             })
           );
-          yield* Effect.promise(() =>
-            waitUntil(async () => (await Effect.runPromise(wsGateway.getStats)).activeSubscriptions === 1)
-          );
+          yield* waitForGatewayStats(wsGateway, (s) => s.activeSubscriptions === 1);
 
           const awaitChunk = yield* startWaitForEvent(
             ws,
@@ -252,25 +251,21 @@ describe('Effect MainLive daemon integration (Layer DI + :memory: SQLite)', () =
               })
             );
           }
-          yield* Effect.promise(() =>
-            waitUntil(async () => {
-              const s = await Effect.runPromise(wsGateway.getStats);
-              return s.activeClients === 2 && s.activeSubscriptions === 2;
-            })
+          const twoStats = yield* waitForGatewayStats(
+            wsGateway,
+            (s) => s.activeClients === 2 && s.activeSubscriptions === 2
           );
-          expect(yield* wsGateway.getStats).toEqual({ activeClients: 2, activeSubscriptions: 2 });
+          expect(twoStats).toEqual({ activeClients: 2, activeSubscriptions: 2 });
 
           // Close ws1; ws2 must remain subscribed and keep receiving live events
           const ws1Closed = new Promise<void>((resolve) => ws1.once('close', () => resolve()));
           ws1.close();
           yield* Effect.promise(() => ws1Closed);
-          yield* Effect.promise(() =>
-            waitUntil(async () => {
-              const s = await Effect.runPromise(wsGateway.getStats);
-              return s.activeClients === 1 && s.activeSubscriptions === 1;
-            })
+          const oneStats = yield* waitForGatewayStats(
+            wsGateway,
+            (s) => s.activeClients === 1 && s.activeSubscriptions === 1
           );
-          expect(yield* wsGateway.getStats).toEqual({ activeClients: 1, activeSubscriptions: 1 });
+          expect(oneStats).toEqual({ activeClients: 1, activeSubscriptions: 1 });
 
           const awaitWs2Chunk = yield* startWaitForEvent(
             ws2,

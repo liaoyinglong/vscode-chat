@@ -64,50 +64,50 @@ describe('telemetry logger', () => {
     );
   });
 
-  it('writes NDJSON entries, flushes on shutdown, and rotates safely on size limit', async () => {
+  it.effect('writes NDJSON entries, flushes on shutdown, and rotates safely on size limit', () => {
     const dir = createTempDir();
     const logPath = path.join(dir, 'daemon.log');
 
-    const program = Effect.gen(function* () {
-      for (let i = 0; i < 12; i++) {
-        yield* withDaemonLogContext(Effect.log(`entry-${i}-${'x'.repeat(40)}`), {
-          traceId: `t-${i}`,
-        });
-      }
-    }).pipe(
-      Effect.provide(
-        makeDaemonFileLoggerLayer({
-          logPath,
-          maxFileBytes: 450,
-          maxTotalBytes: 2000,
-          tty: false,
-        })
-      )
-    );
+    return Effect.gen(function* () {
+      yield* Effect.gen(function* () {
+        for (let i = 0; i < 12; i++) {
+          yield* withDaemonLogContext(Effect.log(`entry-${i}-${'x'.repeat(40)}`), {
+            traceId: `t-${i}`,
+          });
+        }
+      }).pipe(
+        Effect.provide(
+          makeDaemonFileLoggerLayer({
+            logPath,
+            maxFileBytes: 450,
+            maxTotalBytes: 2000,
+            tty: false,
+          })
+        )
+      );
 
-    await Effect.runPromise(program);
+      const files = fs.readdirSync(dir);
+      const archives = files.filter((f) => f.startsWith('daemon.log.'));
+      expect(archives.length).toBeGreaterThanOrEqual(1);
+      expect(fs.existsSync(logPath)).toBe(true);
 
-    const files = fs.readdirSync(dir);
-    const archives = files.filter((f) => f.startsWith('daemon.log.'));
-    expect(archives.length).toBeGreaterThanOrEqual(1);
-    expect(fs.existsSync(logPath)).toBe(true);
-
-    const allLines = [
-      ...archives.flatMap((name) =>
-        fs
-          .readFileSync(path.join(dir, name), 'utf8')
+      const allLines = [
+        ...archives.flatMap((name) =>
+          fs
+            .readFileSync(path.join(dir, name), 'utf8')
+            .split('\n')
+            .filter(Boolean)
+        ),
+        ...fs
+          .readFileSync(logPath, 'utf8')
           .split('\n')
-          .filter(Boolean)
-      ),
-      ...fs
-        .readFileSync(logPath, 'utf8')
-        .split('\n')
-        .filter(Boolean),
-    ];
+          .filter(Boolean),
+      ];
 
-    expect(allLines.length).toBe(12);
-    const parsed = allLines.map((line) => JSON.parse(line) as DaemonLogEntry);
-    expect(parsed.every((e) => typeof e.ts === 'string' && e.annotations.traceId)).toBe(true);
+      expect(allLines.length).toBe(12);
+      const parsed = allLines.map((line) => JSON.parse(line) as DaemonLogEntry);
+      expect(parsed.every((e) => typeof e.ts === 'string' && e.annotations.traceId)).toBe(true);
+    });
   });
 });
 
