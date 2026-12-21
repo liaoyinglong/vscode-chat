@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { PersistedTurn } from '@vscode-chat/shared/protocol';
 import type { AgentEvent } from '../src/agentBackend.js';
 import { PiBackend } from '../src/piBackend.js';
@@ -50,8 +50,8 @@ describe('PiBackend protocol parsing', () => {
 
   it('auto-replies to extension_ui_request confirm and cancels input requests', () => {
     const { backend, access } = createBackend();
-    const write = vi.fn();
-    access.child = { stdin: { write }, killed: false, kill: vi.fn() };
+    const written: string[] = [];
+    access.child = { stdin: { write: (data) => written.push(data) }, killed: false, kill: () => {} };
 
     access.handleStdoutLine(
       JSON.stringify({ type: 'extension_ui_request', id: 'ui-1', method: 'confirm' })
@@ -60,14 +60,10 @@ describe('PiBackend protocol parsing', () => {
       JSON.stringify({ type: 'extension_ui_request', id: 'ui-2', method: 'input' })
     );
 
-    expect(write).toHaveBeenNthCalledWith(
-      1,
-      JSON.stringify({ type: 'extension_ui_response', id: 'ui-1', confirmed: true }) + '\n'
-    );
-    expect(write).toHaveBeenNthCalledWith(
-      2,
-      JSON.stringify({ type: 'extension_ui_response', id: 'ui-2', cancelled: true }) + '\n'
-    );
+    expect(written).toEqual([
+      JSON.stringify({ type: 'extension_ui_response', id: 'ui-1', confirmed: true }) + '\n',
+      JSON.stringify({ type: 'extension_ui_response', id: 'ui-2', cancelled: true }) + '\n',
+    ]);
     backend.dispose();
   });
 
