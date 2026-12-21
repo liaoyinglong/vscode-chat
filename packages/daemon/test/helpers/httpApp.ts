@@ -1,3 +1,4 @@
+import * as NodeHttpServer from '@effect/platform-node/NodeHttpServer';
 import { Effect, Layer } from 'effect';
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import {
@@ -45,7 +46,8 @@ function buildRequest(input: string, init?: RequestInit): HttpServerRequest.Http
 export const makeHttpTestClient = (overrides: Partial<DaemonHttpDeps> = {}) =>
   Effect.gen(function* () {
     const appLayer = createDaemonHttpRouterLayer(makeDaemonHttpDeps(overrides)).pipe(
-      Layer.provide(HttpRouter.layer)
+      Layer.provide(HttpRouter.layer),
+      Layer.provide(NodeHttpServer.layerHttpServices)
     );
     const httpEffect = yield* HttpRouter.toHttpEffect(appLayer);
 

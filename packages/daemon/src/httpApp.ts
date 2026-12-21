@@ -7,6 +7,7 @@ import type { DaemonHealthResponse } from '@vscode-chat/shared/daemonProtocol';
 import type { AgentId, PersistedTurn } from '@vscode-chat/shared/protocol';
 import { Context, Data, Effect, Exit, Layer, Option, Schema, Scope } from 'effect';
 import {
+  HttpPlatform,
   HttpRouter,
   HttpServerRequest,
   HttpServerResponse,
@@ -152,15 +153,7 @@ function redirectWithToken(location: string, token: string): HttpServerResponse.
   );
 }
 
-function extractBearer(authHeader: string | undefined): string | null {
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return null;
-  }
-  return authHeader.slice('Bearer '.length).trim();
-}
-
-function getCookieToken(req: HttpServerRequest.HttpServerRequest): string | null {
-  const raw = req.cookies[TOKEN_COOKIE_NAME];
+function decodeCookieValue(raw: string | undefined): string | null {
   if (!raw) {
     return null;
   }
@@ -169,6 +162,35 @@ function getCookieToken(req: HttpServerRequest.HttpServerRequest): string | null
   } catch {
     return raw || null;
   }
+}
+
+export function extractBearerToken(authHeader: string | undefined): string | null {
+  if (!authHeader) {
+    return null;
+  }
+  const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+  return match ? match[1] : null;
+}
+
+export function extractCookieToken(cookieHeader: string | undefined): string | null {
+  if (!cookieHeader) {
+    return null;
+  }
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) {
+      continue;
+    }
+    const name = part.slice(0, idx).trim();
+    if (name === TOKEN_COOKIE_NAME) {
+      return decodeCookieValue(part.slice(idx + 1).trim());
+    }
+  }
+  return null;
+}
+
+function getCookieToken(req: HttpServerRequest.HttpServerRequest): string | null {
+  return decodeCookieValue(req.cookies[TOKEN_COOKIE_NAME]);
 }
 
 function getRemoteAddress(
@@ -226,44 +248,42 @@ function decodeQueryToken(
   return typeof value === 'string' ? value : (value[0] ?? null);
 }
 
-function serveDashboardFile(relPath: string): HttpServerResponse.HttpServerResponse | null {
+function serveDashboardFile(
+  relPath: string
+): Effect.Effect<
+  HttpServerResponse.HttpServerResponse,
+  HttpErrorResponse,
+  HttpPlatform.HttpPlatform
+> {
   const dashboardDir = resolveDashboardDir();
   const resolvedFile = path.resolve(dashboardDir, relPath);
-  if (
-    !resolvedFile.startsWith(dashboardDir + path.sep) ||
-    !fs.existsSync(resolvedFile) ||
-    !fs.statSync(resolvedFile).isFile()
-  ) {
-    return null;
+  if (!resolvedFile.startsWith(dashboardDir + path.sep)) {
+    return failJson({ error: 'Dashboard asset not found' }, 404);
   }
   const ext = path.extname(resolvedFile).toLowerCase();
   const contentType = DASHBOARD_MIME_TYPES[ext] ?? 'application/octet-stream';
-  const content = fs.readFileSync(resolvedFile);
-  return HttpServerResponse.uint8Array(content, {
+  return HttpServerResponse.file(resolvedFile, {
     status: 200,
     contentType,
     headers: {
       'Cache-Control': ext === '.html' ? 'no-store' : 'public, max-age=300',
-      'Content-Length': String(content.byteLength),
     },
-  });
+  }).pipe(Effect.catch(() => failJson({ error: 'Dashboard asset not found' }, 404)));
 }
 
 function serveDashboardAssetOrFallback(
   relPath: string,
   allowSpaFallback: boolean
-): Effect.Effect<HttpServerResponse.HttpServerResponse, HttpErrorResponse> {
+): Effect.Effect<
+  HttpServerResponse.HttpServerResponse,
+  HttpErrorResponse,
+  HttpPlatform.HttpPlatform
+> {
   const asset = serveDashboardFile(relPath);
-  if (asset) {
-    return Effect.succeed(asset);
-  }
   if (allowSpaFallback && !path.extname(relPath)) {
-    const index = serveDashboardFile('index.html');
-    if (index) {
-      return Effect.succeed(index);
-    }
+    return asset.pipe(Effect.catchTag('HttpErrorResponse', () => serveDashboardFile('index.html')));
   }
-  return failJson({ error: 'Dashboard asset not found' }, 404);
+  return asset;
 }
 
 /**
@@ -274,7 +294,7 @@ function serveDashboardAssetOrFallback(
  */
 export function createDaemonHttpRouterLayer(
   deps: DaemonHttpDeps
-): Layer.Layer<never, never, HttpRouter.HttpRouter> {
+): Layer.Layer<never, never, HttpRouter.HttpRouter | HttpPlatform.HttpPlatform> {
   const isAuthorizedDashboard = (
     remoteAddress: string | undefined,
     req: HttpServerRequest.HttpServerRequest
@@ -285,7 +305,7 @@ export function createDaemonHttpRouterLayer(
     if (!deps.isLanEnabled()) {
       return false;
     }
-    const candidate = extractBearer(req.headers['authorization']) ?? getCookieToken(req);
+    const candidate = extractBearerToken(req.headers['authorization']) ?? getCookieToken(req);
     return deps.isValidToken(candidate);
   };
 
@@ -319,6 +339,8 @@ export function createDaemonHttpRouterLayer(
 
   return HttpRouter.use((router) =>
     Effect.gen(function* () {
+      const httpPlatform = yield* HttpPlatform.HttpPlatform;
+
       yield* router.add(
         'GET',
         '/health',
@@ -334,7 +356,9 @@ export function createDaemonHttpRouterLayer(
             if (queryToken && deps.isValidToken(queryToken)) {
               return redirectWithToken('/dashboard', queryToken);
             }
-            return yield* serveDashboardAssetOrFallback('index.html', false);
+            return yield* serveDashboardAssetOrFallback('index.html', false).pipe(
+              Effect.provideService(HttpPlatform.HttpPlatform, httpPlatform)
+            );
           })
         )
       );
@@ -350,7 +374,9 @@ export function createDaemonHttpRouterLayer(
             if (queryToken && deps.isValidToken(queryToken)) {
               return redirectWithToken(rawPath ? `/dashboard/${rawPath}` : '/dashboard', queryToken);
             }
-            return yield* serveDashboardAssetOrFallback(rawPath || 'index.html', true);
+            return yield* serveDashboardAssetOrFallback(rawPath || 'index.html', true).pipe(
+              Effect.provideService(HttpPlatform.HttpPlatform, httpPlatform)
+            );
           })
         )
       );
@@ -448,7 +474,7 @@ export function createDaemonHttpRouterLayer(
       yield* router.add('POST', '/api/shutdown', (req) =>
         runRoute(
           Effect.gen(function* () {
-            if (!deps.isValidToken(extractBearer(req.headers['authorization']))) {
+            if (!deps.isValidToken(extractBearerToken(req.headers['authorization']))) {
               return yield* failJson({ error: 'Unauthorized' }, 401);
             }
             deps.requestShutdown();

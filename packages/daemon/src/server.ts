@@ -2,7 +2,12 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as path from 'node:path';
-import { createDaemonHttpListener, type ReadSessionResult } from './httpApp.js';
+import {
+  createDaemonHttpListener,
+  extractBearerToken,
+  extractCookieToken,
+  type ReadSessionResult,
+} from './httpApp.js';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 import type {
   DaemonBroadcastEvent,
@@ -234,8 +239,8 @@ export class DaemonServer {
       }
       const token =
         url.searchParams.get('token') ??
-        this.extractBearerToken(req) ??
-        this.extractCookieToken(req.headers.cookie);
+        extractBearerToken(req.headers.authorization) ??
+        extractCookieToken(req.headers.cookie);
       const isLoopbackWs = this.isLoopbackAddress(req.socket?.remoteAddress);
       if (!isLoopbackWs && !this.config.lanEnabled) {
         socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
@@ -347,37 +352,6 @@ export class DaemonServer {
       }
     }
     return count;
-  }
-
-  private extractBearerToken(req: http.IncomingMessage): string | null {
-    const header = req.headers.authorization;
-    if (!header) {
-      return null;
-    }
-    const match = /^Bearer\s+(.+)$/i.exec(header.trim());
-    return match ? match[1] : null;
-  }
-
-  private extractCookieToken(cookieHeader: string | undefined): string | null {
-    if (!cookieHeader) {
-      return null;
-    }
-    for (const part of cookieHeader.split(';')) {
-      const idx = part.indexOf('=');
-      if (idx === -1) {
-        continue;
-      }
-      const name = part.slice(0, idx).trim();
-      if (name === 'dune_token') {
-        const raw = part.slice(idx + 1).trim();
-        try {
-          return decodeURIComponent(raw) || null;
-        } catch {
-          return raw || null;
-        }
-      }
-    }
-    return null;
   }
 
   private safeEqualString(a: string, b: string): boolean {
