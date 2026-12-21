@@ -23,7 +23,7 @@ import type {
 } from '@vscode-chat/shared/daemonProtocol';
 import type { AgentId, AgentMessageFrom, PersistedSession } from '@vscode-chat/shared/protocol';
 import { WebSocket, WebSocketServer } from '@effect/platform-node/NodeWS';
-import { Effect, type Layer } from 'effect';
+import { Effect, type Layer, Schema } from 'effect';
 import {
   type DaemonConfig,
   generatePairingTokenRecord,
@@ -81,6 +81,18 @@ export interface StartedDaemonInfo {
   port: number;
   token: string;
 }
+
+const PairingSetLanParamsSchema = Schema.Struct({
+  enabled: Schema.Boolean,
+});
+
+const PairingCreateTokenParamsSchema = Schema.Struct({
+  label: Schema.optional(Schema.String),
+});
+
+const PairingRevokeTokenParamsSchema = Schema.Struct({
+  id: Schema.String.check(Schema.isMinLength(1)),
+});
 
 export class DaemonServer {
   private readonly host: string;
@@ -352,6 +364,10 @@ export class DaemonServer {
       }
     }
     return count;
+  }
+
+  private runPairing<A, E>(effect: Effect.Effect<A, E, PairingService>): Promise<A> {
+    return Effect.runPromise(effect.pipe(Effect.provide(this.pairingLayer)));
   }
 
   private safeEqualString(a: string, b: string): boolean {
@@ -1659,31 +1675,33 @@ export class DaemonServer {
       }
 
       case 'pairing/get': {
-        return Effect.runPromise(
+        return this.runPairing(
           Effect.gen(function* () {
             const pairing = yield* PairingService;
             const lan = yield* pairing.getLanInfo;
             const tokens = yield* pairing.listTokens(auth.isLoopback);
             return { lan, tokens } satisfies DaemonRpcResponseMap['pairing/get'];
-          }).pipe(Effect.provide(this.pairingLayer))
+          })
         );
       }
 
       case 'pairing/setLan': {
-        const params = rawParams as DaemonRpcRequestMap['pairing/setLan'];
-        return Effect.runPromise(
+        return this.runPairing(
           Effect.gen(function* () {
+            const params = yield* Schema.decodeUnknownEffect(PairingSetLanParamsSchema)(rawParams);
             const pairing = yield* PairingService;
             const lan = yield* pairing.setLanEnabled(params.enabled, auth.isLoopback);
             return { ok: true, lan } satisfies DaemonRpcResponseMap['pairing/setLan'];
-          }).pipe(Effect.provide(this.pairingLayer))
+          })
         );
       }
 
       case 'pairing/createToken': {
-        const params = (rawParams ?? {}) as DaemonRpcRequestMap['pairing/createToken'];
-        return Effect.runPromise(
+        return this.runPairing(
           Effect.gen(function* () {
+            const params = yield* Schema.decodeUnknownEffect(PairingCreateTokenParamsSchema)(
+              rawParams ?? {}
+            );
             const pairing = yield* PairingService;
             const created = yield* pairing.createToken(params.label, auth.isLoopback);
             const lan = yield* pairing.getLanInfo;
@@ -1703,21 +1721,23 @@ export class DaemonServer {
               pairingUrls,
               localhostUrl: `http://127.0.0.1:${lan.port}/dashboard?token=${encodeURIComponent(created.token)}`,
             } satisfies DaemonRpcResponseMap['pairing/createToken'];
-          }).pipe(Effect.provide(this.pairingLayer))
+          })
         );
       }
 
       case 'pairing/revokeToken': {
-        const params = rawParams as DaemonRpcRequestMap['pairing/revokeToken'];
-        return Effect.runPromise(
+        return this.runPairing(
           Effect.gen(function* () {
+            const params = yield* Schema.decodeUnknownEffect(PairingRevokeTokenParamsSchema)(
+              rawParams
+            );
             const pairing = yield* PairingService;
             const removed = yield* pairing.revokeToken(params.id, auth.isLoopback);
             if (!removed) {
-              throw new Error('Token not found');
+              return yield* Effect.fail(new Error('Token not found'));
             }
             return { ok: true, id: params.id } satisfies DaemonRpcResponseMap['pairing/revokeToken'];
-          }).pipe(Effect.provide(this.pairingLayer))
+          })
         );
       }
 

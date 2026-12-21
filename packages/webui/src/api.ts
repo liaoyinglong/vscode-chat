@@ -6,7 +6,7 @@ import type {
 import { wsClient } from './wsClient';
 
 /**
- * Typed WebSocket RPC helper replacing `hono/client` (`hc<DaemonAppType>`).
+ * Typed WebSocket RPC helper for daemon business operations.
  * Auth/probe routes (`/api/auth/*`, `/health`) continue to use lightweight `fetch`.
  */
 export function rpcCall<M extends DaemonRpcMethod>(
