@@ -103,17 +103,17 @@ export function AuthGate(props: AuthGateProps) {
   };
 
   return (
-    <div {...stylex.props(styles.wrap)}>
-      <form {...stylex.props(styles.card)} onSubmit={(ev) => void handleSubmit(ev)}>
-        <h1 {...stylex.props(styles.title)}>Dune</h1>
-        <p {...stylex.props(styles.desc)}>
+    <div {...stylex.attrs(styles.wrap)}>
+      <form {...stylex.attrs(styles.card)} onSubmit={(ev) => void handleSubmit(ev)}>
+        <h1 {...stylex.attrs(styles.title)}>Dune</h1>
+        <p {...stylex.attrs(styles.desc)}>
           {props.lanEnabled
             ? 'Scan the QR code from /dashboard/pairing on your computer, or paste a pairing token below.'
             : 'LAN access is currently disabled on the host daemon.'}
         </p>
         <Show when={props.lanEnabled}>
           <input
-            {...stylex.props(styles.input)}
+            {...stylex.attrs(styles.input)}
             type="password"
             placeholder="Pairing token"
             autocapitalize="none"
@@ -121,12 +121,12 @@ export function AuthGate(props: AuthGateProps) {
             value={token()}
             onInput={(ev) => setToken(ev.currentTarget.value)}
           />
-          <button {...stylex.props(styles.btn)} type="submit" disabled={submitting()}>
+          <button {...stylex.attrs(styles.btn)} type="submit" disabled={submitting()}>
             {submitting() ? 'Connecting…' : 'Connect'}
           </button>
         </Show>
         <Show when={error()}>
-          <p {...stylex.props(styles.err)} role="alert">
+          <p {...stylex.attrs(styles.err)} role="alert">
             {error()}
           </p>
         </Show>

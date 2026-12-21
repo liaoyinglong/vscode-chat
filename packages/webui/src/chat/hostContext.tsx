@@ -1,4 +1,5 @@
-import { createContext, useContext, type JSX } from 'solid-js';
+import { createContext, useContext } from 'solid-js';
+import type { JSX } from '@solidjs/web';
 import type { ChatHostBridge } from './types';
 
 const defaultHost: ChatHostBridge = {};
@@ -10,9 +11,9 @@ export function ChatHostProvider(props: {
   children: JSX.Element;
 }) {
   return (
-    <ChatHostContext.Provider value={props.host}>
+    <ChatHostContext value={props.host}>
       {props.children}
-    </ChatHostContext.Provider>
+    </ChatHostContext>
   );
 }
 

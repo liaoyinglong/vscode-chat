@@ -1,8 +1,8 @@
 import * as stylex from '@stylexjs/stylex';
-import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { Show, createEffect, createMemo, createSignal, onSettled } from 'solid-js';
 import { rpcCall } from './api';
 import { wsClient } from './wsClient';
-import { A, Route, Router, useLocation, useNavigate, useSearchParams } from '@solidjs/router';
+import { createRouter, useLocation, useNavigate, useSearchParams } from '@solidjs/router';
 import type {
   AgentId,
   AuthState,
@@ -370,12 +370,13 @@ const styles = stylex.create({
   },
 });
 
+const AppRouter = createRouter({
+  base: '/dashboard',
+  routes: [{ path: '/*', component: AppShell }],
+});
+
 export function App() {
-  return (
-    <Router base="/dashboard">
-      <Route path="/*" component={AppShell} />
-    </Router>
-  );
+  return <AppRouter />;
 }
 
 function AppShell() {
@@ -407,16 +408,22 @@ function AppShell() {
   const hideMobileNav = () => keyboardOpen() || (currentPage() === 'chats' && chatThreadOpen());
   const hideMobileTopbar = () => currentPage() === 'chats' && chatThreadOpen();
 
-  createEffect(() => {
-    document.documentElement.style.setProperty(
-      '--mobile-nav-offset',
-      hideMobileNav() ? '0px' : 'calc(65px + env(safe-area-inset-bottom, 0px))'
-    );
-    document.documentElement.style.setProperty(
-      '--mobile-topbar-offset',
-      hideMobileTopbar() ? '0px' : '49px'
-    );
-  });
+  createEffect(
+    () => ({
+      navHidden: hideMobileNav(),
+      topbarHidden: hideMobileTopbar(),
+    }),
+    ({ navHidden, topbarHidden }) => {
+      document.documentElement.style.setProperty(
+        '--mobile-nav-offset',
+        navHidden ? '0px' : 'calc(65px + env(safe-area-inset-bottom, 0px))'
+      );
+      document.documentElement.style.setProperty(
+        '--mobile-topbar-offset',
+        topbarHidden ? '0px' : '49px'
+      );
+    }
+  );
 
   const loadAuth = async () => {
     try {
@@ -563,32 +570,34 @@ function AppShell() {
       .catch(() => toast('Copy failed', true));
   };
 
-  createEffect(() => {
-    const d = data();
-    if (!d) {
-      document.title = 'Dune';
-      return;
-    }
-    const u = d.todayUsage;
-    const totalAll = Number(u.inputTokens || 0) + Number(u.outputTokens || 0) + Number(u.cacheReadTokens || 0);
-    let tightestLeft: number | null = null;
-    for (const q of Object.values(d.quotas ?? {})) {
-      if (!q || !Array.isArray(q.windows)) continue;
-      for (const w of q.windows) {
-        const used = Math.max(0, Math.min(100, Number(w.usedPercent || 0)));
-        const left = Math.round(100 - used);
-        if (tightestLeft === null || left < tightestLeft) tightestLeft = left;
+  createEffect(
+    () => data(),
+    (d) => {
+      if (!d) {
+        document.title = 'Dune';
+        return;
       }
+      const u = d.todayUsage;
+      const totalAll = Number(u.inputTokens || 0) + Number(u.outputTokens || 0) + Number(u.cacheReadTokens || 0);
+      let tightestLeft: number | null = null;
+      for (const q of Object.values(d.quotas ?? {})) {
+        if (!q || !Array.isArray(q.windows)) continue;
+        for (const w of q.windows) {
+          const used = Math.max(0, Math.min(100, Number(w.usedPercent || 0)));
+          const left = Math.round(100 - used);
+          if (tightestLeft === null || left < tightestLeft) tightestLeft = left;
+        }
+      }
+      const attentionCount = d.sessions.filter(isNeedsAttention).length;
+      const hasResponding = d.sessions.some(
+        (s) => s.replyState === 'responding' || s.replyState === 'running_tool'
+      );
+      const prefix = attentionCount > 0 ? `✦${attentionCount} ` : hasResponding ? '● ' : '';
+      const tokPart = fmtCompact(totalAll);
+      document.title =
+        prefix + (tightestLeft !== null ? `${tokPart} · ${tightestLeft}% left — Dune` : `${tokPart} — Dune`);
     }
-    const attentionCount = d.sessions.filter(isNeedsAttention).length;
-    const hasResponding = d.sessions.some(
-      (s) => s.replyState === 'responding' || s.replyState === 'running_tool'
-    );
-    const prefix = attentionCount > 0 ? `✦${attentionCount} ` : hasResponding ? '● ' : '';
-    const tokPart = fmtCompact(totalAll);
-    document.title =
-      prefix + (tightestLeft !== null ? `${tokPart} · ${tightestLeft}% left — Dune` : `${tokPart} — Dune`);
-  });
+  );
 
   const selectedSession = createMemo(() => {
     const key = selectedKey();
@@ -605,7 +614,7 @@ function AppShell() {
     return fmtDuration(Number(d.daemon.uptimeMs || 0) + Math.max(0, now() - fetchedAt()));
   });
 
-  onMount(() => {
+  onSettled(() => {
     void loadAuth().then((state) => {
       if (state.authorized) {
         void load();
@@ -662,7 +671,7 @@ function AppShell() {
     vv?.addEventListener('scroll', syncViewport);
     window.addEventListener('focusin', scheduleSyncViewport);
     window.addEventListener('focusout', scheduleSyncViewport);
-    onCleanup(() => {
+    return () => {
       window.clearInterval(pollTimer);
       window.clearInterval(tickTimer);
       offReconnect();
@@ -674,7 +683,7 @@ function AppShell() {
       window.removeEventListener('focusout', scheduleSyncViewport);
       if (vvTimer !== undefined) window.clearTimeout(vvTimer);
       if (toastTimer !== undefined) window.clearTimeout(toastTimer);
-    });
+    };
   });
 
   return (
@@ -694,45 +703,44 @@ function AppShell() {
         />
       }
     >
-      <div {...stylex.props(styles.topbarWrap, hideMobileTopbar() && styles.topbarHiddenOnMobile)}>
+      <div {...stylex.attrs(styles.topbarWrap, hideMobileTopbar() && styles.topbarHiddenOnMobile)}>
         <header
-          {...stylex.props(
+          {...stylex.attrs(
             styles.topbar,
             (currentPage() === 'chats' || currentPage() === 'agent') && styles.topbarWide
           )}
         >
-          <div {...stylex.props(styles.brand)}>
-            <h1 {...stylex.props(styles.wordmark)}>Dune</h1>
-            <nav {...stylex.props(styles.desktopNav)} aria-label="Primary">
-              <A
-                href="/"
-                end
-                {...stylex.props(styles.navBtn, currentPage() === 'dashboard' && styles.navBtnActive)}
+          <div {...stylex.attrs(styles.brand)}>
+            <h1 {...stylex.attrs(styles.wordmark)}>Dune</h1>
+            <nav {...stylex.attrs(styles.desktopNav)} aria-label="Primary">
+              <a
+                href="/dashboard/"
+                {...stylex.attrs(styles.navBtn, currentPage() === 'dashboard' && styles.navBtnActive)}
               >
                 Dashboard
-              </A>
-              <A
-                href="/agent"
-                {...stylex.props(styles.navBtn, currentPage() === 'agent' && styles.navBtnActive)}
+              </a>
+              <a
+                href="/dashboard/agent"
+                {...stylex.attrs(styles.navBtn, currentPage() === 'agent' && styles.navBtnActive)}
               >
                 Agent
-              </A>
-              <A
-                href="/chats"
-                {...stylex.props(styles.navBtn, currentPage() === 'chats' && styles.navBtnActive)}
+              </a>
+              <a
+                href="/dashboard/chats"
+                {...stylex.attrs(styles.navBtn, currentPage() === 'chats' && styles.navBtnActive)}
               >
                 Chats
-              </A>
-              <A
-                href="/pairing"
-                {...stylex.props(styles.navBtn, currentPage() === 'pairing' && styles.navBtnActive)}
+              </a>
+              <a
+                href="/dashboard/pairing"
+                {...stylex.attrs(styles.navBtn, currentPage() === 'pairing' && styles.navBtnActive)}
               >
                 Pairing
-              </A>
+              </a>
             </nav>
-            <span {...stylex.props(styles.connStatus)}>
+            <span {...stylex.attrs(styles.connStatus)}>
               <span
-                {...stylex.props(
+                {...stylex.attrs(
                   styles.connDot,
                   Boolean(errorMsg()) && styles.connDotOffline,
                   !errorMsg() && isStale() && styles.connDotStale
@@ -740,32 +748,32 @@ function AppShell() {
               />
               <span>{errorMsg() ? 'Offline' : isStale() ? 'Stale' : data() ? 'Live' : 'Connecting'}</span>
             </span>
-            <span {...stylex.props(styles.sep, styles.hideOnMobile)}>·</span>
-            <span {...stylex.props(styles.updatedAgo, styles.hideOnMobile, isStale() && styles.updatedAgoStale)}>
+            <span {...stylex.attrs(styles.sep, styles.hideOnMobile)}>·</span>
+            <span {...stylex.attrs(styles.updatedAgo, styles.hideOnMobile, isStale() && styles.updatedAgoStale)}>
               {fetchedAt() ? `Updated ${fmtAgo(fetchedAt(), now())}` : 'Updated —'}
             </span>
           </div>
 
-          <div {...stylex.props(styles.topbarActions)}>
+          <div {...stylex.attrs(styles.topbarActions)}>
             <Show when={currentPage() === 'dashboard'}>
               <button
-                {...stylex.props(styles.keepaliveBtn, globalPaused() && styles.keepaliveBtnPaused)}
+                {...stylex.attrs(styles.keepaliveBtn, globalPaused() && styles.keepaliveBtnPaused)}
                 type="button"
                 onClick={() => void toggleGlobalPause(!globalPaused())}
               >
-                <span {...stylex.props(styles.kaDot, globalPaused() && styles.kaDotPaused)} />
+                <span {...stylex.attrs(styles.kaDot, globalPaused() && styles.kaDotPaused)} />
                 <span>{globalPaused() ? 'Keepalive: Paused' : 'Keepalive: On'}</span>
               </button>
             </Show>
-            <div {...stylex.props(styles.settingsAnchor)}>
+            <div {...stylex.attrs(styles.settingsAnchor)}>
               <button
                 ref={settingsBtnRef}
-                {...stylex.props(styles.iconBtn)}
+                {...stylex.attrs(styles.iconBtn)}
                 type="button"
                 aria-label="Settings"
                 title="Settings"
                 aria-haspopup="dialog"
-                aria-expanded={settingsOpen()}
+                aria-expanded={settingsOpen() ? 'true' : 'false'}
                 onClick={(ev) => {
                   ev.stopPropagation();
                   setSettingsOpen(!settingsOpen());
@@ -799,7 +807,7 @@ function AppShell() {
       </div>
 
       <main
-        {...stylex.props(
+        {...stylex.attrs(
           styles.shell,
           currentPage() === 'chats' || currentPage() === 'agent'
             ? styles.shellChats
@@ -811,7 +819,7 @@ function AppShell() {
             workspaces={workspaces()}
             onOpenProjectSession={(workspaceCwd, agentId, sessionId) =>
               navigate(
-                `/chats?workspace=${encodeURIComponent(workspaceCwd)}&agentId=${encodeURIComponent(agentId)}&sessionId=${encodeURIComponent(sessionId)}`
+                `/dashboard/chats?workspace=${encodeURIComponent(workspaceCwd)}&agentId=${encodeURIComponent(agentId)}&sessionId=${encodeURIComponent(sessionId)}`
               )
             }
             onNotify={toast}
@@ -848,23 +856,23 @@ function AppShell() {
               onRefreshWorkspaces={loadWorkspaces}
               onNotify={toast}
               onCopy={copyText}
-              onOpenWorkspaceChat={(cwd) => navigate(`/chats?workspace=${encodeURIComponent(cwd)}`)}
+              onOpenWorkspaceChat={(cwd) => navigate(`/dashboard/chats?workspace=${encodeURIComponent(cwd)}`)}
             />
           )}
         </Show>
 
         <Show when={currentPage() === 'dashboard'}>
           <Show when={errorMsg()}>
-            <div {...stylex.props(styles.banner, styles.bannerErr)} role="alert">
-              <div {...stylex.props(styles.bannerLeft)}>
+            <div {...stylex.attrs(styles.banner, styles.bannerErr)} role="alert">
+              <div {...stylex.attrs(styles.bannerLeft)}>
                 <span>{errorMsg()}</span>
               </div>
             </div>
           </Show>
 
           <Show when={globalPaused()}>
-            <div {...stylex.props(styles.banner, styles.bannerWarn)} role="status">
-              <div {...stylex.props(styles.bannerLeft)}>
+            <div {...stylex.attrs(styles.banner, styles.bannerWarn)} role="status">
+              <div {...stylex.attrs(styles.bannerLeft)}>
                 <svg
                   width="15"
                   height="15"
@@ -882,7 +890,7 @@ function AppShell() {
                 <span>Keepalive is paused. Session caches may expire.</span>
               </div>
               <button
-                {...stylex.props(styles.resumeBtn)}
+                {...stylex.attrs(styles.resumeBtn)}
                 type="button"
                 onClick={() => void toggleGlobalPause(false)}
               >
@@ -891,7 +899,7 @@ function AppShell() {
             </div>
           </Show>
 
-          <section {...stylex.props(styles.heroGrid)} aria-label="Token usage and quota">
+          <section {...stylex.attrs(styles.heroGrid)} aria-label="Token usage and quota">
             <UsageHero data={data()} range={range()} onRangeChange={handleRangeChange} />
             <QuotaHero
               data={data()}
@@ -912,7 +920,7 @@ function AppShell() {
             onBulkToggle={bulkToggle}
           />
 
-          <footer {...stylex.props(styles.footer)}>
+          <footer {...stylex.attrs(styles.footer)}>
             <span>
               PID {data()?.daemon.pid ?? '—'} · :{data()?.daemon.port ?? '—'} ·{' '}
               {data()?.daemon.activeClients ?? 0} clients · {data()?.daemon.workspaceCount ?? 0} workspaces · Up{' '}
@@ -926,32 +934,31 @@ function AppShell() {
       </main>
 
       <Show when={!hideMobileNav()}>
-        <nav {...stylex.props(styles.mobileNav)} aria-label="Primary mobile navigation">
-          <A
-            href="/"
-            end
-            {...stylex.props(styles.mobileNavBtn, currentPage() === 'dashboard' && styles.mobileNavBtnActive)}
+        <nav {...stylex.attrs(styles.mobileNav)} aria-label="Primary mobile navigation">
+          <a
+            href="/dashboard/"
+            {...stylex.attrs(styles.mobileNavBtn, currentPage() === 'dashboard' && styles.mobileNavBtnActive)}
           >
             Dashboard
-          </A>
-          <A
-            href="/agent"
-            {...stylex.props(styles.mobileNavBtn, currentPage() === 'agent' && styles.mobileNavBtnActive)}
+          </a>
+          <a
+            href="/dashboard/agent"
+            {...stylex.attrs(styles.mobileNavBtn, currentPage() === 'agent' && styles.mobileNavBtnActive)}
           >
             Agent
-          </A>
-          <A
-            href="/chats"
-            {...stylex.props(styles.mobileNavBtn, currentPage() === 'chats' && styles.mobileNavBtnActive)}
+          </a>
+          <a
+            href="/dashboard/chats"
+            {...stylex.attrs(styles.mobileNavBtn, currentPage() === 'chats' && styles.mobileNavBtnActive)}
           >
             Chats
-          </A>
-          <A
-            href="/pairing"
-            {...stylex.props(styles.mobileNavBtn, currentPage() === 'pairing' && styles.mobileNavBtnActive)}
+          </a>
+          <a
+            href="/dashboard/pairing"
+            {...stylex.attrs(styles.mobileNavBtn, currentPage() === 'pairing' && styles.mobileNavBtnActive)}
           >
             Pairing
-          </A>
+          </a>
         </nav>
       </Show>
 
@@ -963,10 +970,10 @@ function AppShell() {
         onCopy={copyText}
       />
 
-      <div {...stylex.props(styles.toastHost)} aria-live="polite">
+      <div {...stylex.attrs(styles.toastHost)} aria-live="polite">
         <Show when={toastState()}>
           {(t) => (
-            <div {...stylex.props(styles.toast, t().isError && styles.toastErr)} role="status">
+            <div {...stylex.attrs(styles.toast, t().isError && styles.toastErr)} role="status">
               {t().text}
             </div>
           )}

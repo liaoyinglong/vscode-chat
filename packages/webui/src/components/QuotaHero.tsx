@@ -193,14 +193,14 @@ export function QuotaHero(props: QuotaHeroProps) {
   });
 
   return (
-    <div {...stylex.props(styles.col)}>
-      <div {...stylex.props(styles.header)}>
-        <span {...stylex.props(styles.label)}>Quota</span>
+    <div {...stylex.attrs(styles.col)}>
+      <div {...stylex.attrs(styles.header)}>
+        <span {...stylex.attrs(styles.label)}>Quota</span>
         <Show when={quotaState().isStale}>
-          <span {...stylex.props(styles.stale)}>
+          <span {...stylex.attrs(styles.stale)}>
             Checked {fmtAgo(quotaState().latestCheckedAt, props.now)} ·{' '}
             <button
-              {...stylex.props(styles.refreshBtn)}
+              {...stylex.attrs(styles.refreshBtn)}
               type="button"
               disabled={props.refreshing}
               onClick={() => props.onRefresh()}
@@ -211,39 +211,39 @@ export function QuotaHero(props: QuotaHeroProps) {
         </Show>
       </div>
 
-      <div {...stylex.props(styles.groups)}>
+      <div {...stylex.attrs(styles.groups)}>
         <Show
           when={quotaState().groups.length > 0}
-          fallback={<div {...stylex.props(styles.empty)}>No quota data yet.</div>}
+          fallback={<div {...stylex.attrs(styles.empty)}>No quota data yet.</div>}
         >
           <For each={quotaState().groups}>
             {(group) => (
-              <div {...stylex.props(styles.groupBlock)}>
-                <div {...stylex.props(styles.groupName)}>{group.title}</div>
+              <div {...stylex.attrs(styles.groupBlock)}>
+                <div {...stylex.attrs(styles.groupName)}>{group.title}</div>
                 <Show
                   when={group.windows.length > 0}
                   fallback={
-                    <div {...stylex.props(styles.empty)}>Quota unavailable — {group.error}</div>
+                    <div {...stylex.attrs(styles.empty)}>Quota unavailable — {group.error}</div>
                   }
                 >
                   <For each={group.windows}>
                     {(win, idx) => (
                       <>
-                        <div {...stylex.props(styles.winRow)}>
+                        <div {...stylex.attrs(styles.winRow)}>
                           <div
-                            {...stylex.props(
+                            {...stylex.attrs(
                               styles.remVal,
                               win.isWarn && styles.remWarn,
                               win.isDanger && styles.remDanger
                             )}
                           >
                             {win.left}
-                            <span {...stylex.props(styles.pctSym)}>%</span>
-                            <span {...stylex.props(styles.leftWord)}>left</span>
+                            <span {...stylex.attrs(styles.pctSym)}>%</span>
+                            <span {...stylex.attrs(styles.leftWord)}>left</span>
                           </div>
-                          <div {...stylex.props(styles.track)}>
+                          <div {...stylex.attrs(styles.track)}>
                             <div
-                              {...stylex.props(
+                              {...stylex.attrs(
                                 styles.fill,
                                 win.isWarn && styles.fillWarn,
                                 win.isDanger && styles.fillDanger
@@ -251,17 +251,17 @@ export function QuotaHero(props: QuotaHeroProps) {
                               style={{ width: `${win.left}%` }}
                             />
                           </div>
-                          <div {...stylex.props(styles.winLbl)}>
+                          <div {...stylex.attrs(styles.winLbl)}>
                             {win.label}
                             <Show when={win.isDanger}>
-                              <span {...stylex.props(styles.warnGlyph)} aria-label="Low quota">
+                              <span {...stylex.attrs(styles.warnGlyph)} aria-label="Low quota">
                                 ⚠
                               </span>
                             </Show>
                           </div>
                         </div>
                         <Show when={idx() === group.tightestIdx && win.resetTs > 0}>
-                          <div {...stylex.props(styles.resetLine)}>
+                          <div {...stylex.attrs(styles.resetLine)}>
                             resets in {fmtCountdown(win.resetTs, props.now)}
                           </div>
                         </Show>

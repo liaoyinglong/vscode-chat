@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import type { AgentId, KeepaliveConfigPayload } from '../types';
 
 interface SettingsPopoverProps {
@@ -155,33 +155,39 @@ export function SettingsPopover(props: SettingsPopoverProps) {
 
   let popoverRef: HTMLDivElement | undefined;
 
-  createEffect(() => {
-    if (props.open && props.config) {
-      setAgyOn(props.config.enabledAgents.includes('agy'));
-      setPiOn(props.config.enabledAgents.includes('pi'));
-      setIntervalSec(props.config.intervalSeconds);
-      setMaxMinutes(props.config.maxDurationMinutes);
-    }
-  });
-
-  createEffect(() => {
-    if (!props.open) return;
-    const onDocClick = (ev: MouseEvent) => {
-      const target = ev.target as Node | null;
-      if (target && !popoverRef?.contains(target) && !props.anchorEl?.contains(target)) {
-        props.onClose();
+  createEffect(
+    () => ({ open: props.open, config: props.config }),
+    ({ open, config }) => {
+      if (open && config) {
+        setAgyOn(config.enabledAgents.includes('agy'));
+        setPiOn(config.enabledAgents.includes('pi'));
+        setIntervalSec(config.intervalSeconds);
+        setMaxMinutes(config.maxDurationMinutes);
       }
-    };
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') props.onClose();
-    };
-    document.addEventListener('click', onDocClick);
-    document.addEventListener('keydown', onKey);
-    onCleanup(() => {
-      document.removeEventListener('click', onDocClick);
-      document.removeEventListener('keydown', onKey);
-    });
-  });
+    }
+  );
+
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (!open) return;
+      const onDocClick = (ev: MouseEvent) => {
+        const target = ev.target as Node | null;
+        if (target && !popoverRef?.contains(target) && !props.anchorEl?.contains(target)) {
+          props.onClose();
+        }
+      };
+      const onKey = (ev: KeyboardEvent) => {
+        if (ev.key === 'Escape') props.onClose();
+      };
+      document.addEventListener('click', onDocClick);
+      document.addEventListener('keydown', onKey);
+      return () => {
+        document.removeEventListener('click', onDocClick);
+        document.removeEventListener('keydown', onKey);
+      };
+    }
+  );
 
   const estPings = createMemo(() => {
     const iv = Math.max(15, Number(intervalSec() || 240));
@@ -208,23 +214,23 @@ export function SettingsPopover(props: SettingsPopoverProps) {
 
   return (
     <Show when={props.open}>
-      <div ref={popoverRef} {...stylex.props(styles.popover)} role="dialog" aria-label="Settings">
-        <div {...stylex.props(styles.title)}>Settings</div>
-        <div {...stylex.props(styles.field)}>
-          <span {...stylex.props(styles.label)}>Keepalive agents</span>
-          <div {...stylex.props(styles.agentRow)}>
+      <div ref={popoverRef} {...stylex.attrs(styles.popover)} role="dialog" aria-label="Settings">
+        <div {...stylex.attrs(styles.title)}>Settings</div>
+        <div {...stylex.attrs(styles.field)}>
+          <span {...stylex.attrs(styles.label)}>Keepalive agents</span>
+          <div {...stylex.attrs(styles.agentRow)}>
             <button
-              {...stylex.props(styles.agentToggle, agyOn() && styles.agentToggleActive)}
+              {...stylex.attrs(styles.agentToggle, agyOn() && styles.agentToggleActive)}
               type="button"
-              aria-pressed={agyOn()}
+              aria-pressed={agyOn() ? 'true' : 'false'}
               onClick={() => setAgyOn(!agyOn())}
             >
               agy
             </button>
             <button
-              {...stylex.props(styles.agentToggle, piOn() && styles.agentToggleActive)}
+              {...stylex.attrs(styles.agentToggle, piOn() && styles.agentToggleActive)}
               type="button"
-              aria-pressed={piOn()}
+              aria-pressed={piOn() ? 'true' : 'false'}
               onClick={() => setPiOn(!piOn())}
             >
               pi
@@ -232,13 +238,13 @@ export function SettingsPopover(props: SettingsPopoverProps) {
           </div>
         </div>
 
-        <div {...stylex.props(styles.field)}>
-          <label {...stylex.props(styles.label)} for="cfg-interval">
+        <div {...stylex.attrs(styles.field)}>
+          <label {...stylex.attrs(styles.label)} for="cfg-interval">
             Ping interval (s)
           </label>
           <input
             id="cfg-interval"
-            {...stylex.props(styles.input)}
+            {...stylex.attrs(styles.input)}
             type="number"
             min="30"
             max="1800"
@@ -246,11 +252,11 @@ export function SettingsPopover(props: SettingsPopoverProps) {
             value={intervalSec()}
             onInput={(e) => setIntervalSec(Number(e.currentTarget.value))}
           />
-          <div {...stylex.props(styles.presetRow)}>
+          <div {...stylex.attrs(styles.presetRow)}>
             <For each={INTERVAL_PRESETS}>
               {(val) => (
                 <button
-                  {...stylex.props(styles.presetChip, intervalSec() === val && styles.presetChipActive)}
+                  {...stylex.attrs(styles.presetChip, intervalSec() === val && styles.presetChipActive)}
                   type="button"
                   onClick={() => setIntervalSec(val)}
                 >
@@ -261,13 +267,13 @@ export function SettingsPopover(props: SettingsPopoverProps) {
           </div>
         </div>
 
-        <div {...stylex.props(styles.field)}>
-          <label {...stylex.props(styles.label)} for="cfg-duration">
+        <div {...stylex.attrs(styles.field)}>
+          <label {...stylex.attrs(styles.label)} for="cfg-duration">
             Max idle keepalive (m)
           </label>
           <input
             id="cfg-duration"
-            {...stylex.props(styles.input)}
+            {...stylex.attrs(styles.input)}
             type="number"
             min="5"
             max="720"
@@ -275,11 +281,11 @@ export function SettingsPopover(props: SettingsPopoverProps) {
             value={maxMinutes()}
             onInput={(e) => setMaxMinutes(Number(e.currentTarget.value))}
           />
-          <div {...stylex.props(styles.presetRow)}>
+          <div {...stylex.attrs(styles.presetRow)}>
             <For each={DURATION_PRESETS}>
               {(val) => (
                 <button
-                  {...stylex.props(styles.presetChip, maxMinutes() === val && styles.presetChipActive)}
+                  {...stylex.attrs(styles.presetChip, maxMinutes() === val && styles.presetChipActive)}
                   type="button"
                   onClick={() => setMaxMinutes(val)}
                 >
@@ -290,10 +296,10 @@ export function SettingsPopover(props: SettingsPopoverProps) {
           </div>
         </div>
 
-        <div {...stylex.props(styles.foot)}>
-          <span {...stylex.props(styles.preview)}>≈ {estPings()} pings per session</span>
+        <div {...stylex.attrs(styles.foot)}>
+          <span {...stylex.attrs(styles.preview)}>≈ {estPings()} pings per session</span>
           <button
-            {...stylex.props(styles.saveBtn)}
+            {...stylex.attrs(styles.saveBtn)}
             type="button"
             disabled={saving()}
             onClick={() => void handleSave()}

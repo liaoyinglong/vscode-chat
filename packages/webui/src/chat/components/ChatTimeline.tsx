@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js';
 import { rewriteFileLinksToRelative } from '@vscode-chat/shared/fileLink';
 import {
   splitReferencedSkillsSuffix,
@@ -711,18 +711,18 @@ function formatCacheDropTokens(value: number): string {
 function CacheDropDivider(props: { info: CacheDropInfo }) {
   const isDanger = () => props.info.severity === 'danger';
   return (
-    <div {...stylex.props(styles.keepaliveGroup)} data-cache-drop-divider={props.info.severity}>
-      <div {...stylex.props(styles.keepaliveDividerRow)}>
-        <span {...stylex.props(styles.keepaliveLine)} />
+    <div {...stylex.attrs(styles.keepaliveGroup)} data-cache-drop-divider={props.info.severity}>
+      <div {...stylex.attrs(styles.keepaliveDividerRow)}>
+        <span {...stylex.attrs(styles.keepaliveLine)} />
         <span
-          {...stylex.props(
+          {...stylex.attrs(
             styles.cacheDropPill,
             isDanger() ? styles.cacheDropDanger : styles.cacheDropWarn
           )}
           title={`Prompt cache dropped from ${props.info.prevHitPercent}% to ${props.info.hitPercent}% (${formatCacheDropTokens(props.info.missedTokens)} uncached / ${formatCacheDropTokens(props.info.promptTokens)} prompt)`}
         >
           <span
-            {...stylex.props(
+            {...stylex.attrs(
               styles.keepaliveDot,
               isDanger() ? styles.cacheDropDotDanger : styles.cacheDropDotWarn
             )}
@@ -730,11 +730,11 @@ function CacheDropDivider(props: { info: CacheDropInfo }) {
           <span>
             Cache drop {props.info.prevHitPercent}% → {props.info.hitPercent}%
           </span>
-          <span {...stylex.props(styles.keepaliveMeta)}>
+          <span {...stylex.attrs(styles.keepaliveMeta)}>
             {formatCacheDropTokens(props.info.missedTokens)} uncached
           </span>
         </span>
-        <span {...stylex.props(styles.keepaliveLine)} />
+        <span {...stylex.attrs(styles.keepaliveLine)} />
       </div>
     </div>
   );
@@ -756,39 +756,39 @@ function KeepaliveGroupView(props: {
     isSingle() ? first().time : `${first().time} – ${last().time}`;
 
   return (
-    <div {...stylex.props(styles.keepaliveGroup)} data-keepalive-group="true">
-      <div {...stylex.props(styles.keepaliveDividerRow)}>
-        <span {...stylex.props(styles.keepaliveLine)} />
+    <div {...stylex.attrs(styles.keepaliveGroup)} data-keepalive-group="true">
+      <div {...stylex.attrs(styles.keepaliveDividerRow)}>
+        <span {...stylex.attrs(styles.keepaliveLine)} />
         <button
           type="button"
-          aria-expanded={expanded()}
+          aria-expanded={expanded() ? 'true' : 'false'}
           title="Click to expand or collapse keep-alive pings"
-          {...stylex.props(styles.keepaliveToggle)}
+          {...stylex.attrs(styles.keepaliveToggle)}
           onClick={() => {
             props.onToggle?.();
             setExpanded((prev) => !prev);
           }}
         >
-          <span {...stylex.props(styles.keepaliveDot)} />
-          <span {...stylex.props(styles.keepaliveTitle)}>{label()}</span>
-          <span {...stylex.props(styles.keepaliveMeta)}>{timeRange()}</span>
-          <span {...stylex.props(styles.keepaliveMeta)}>{expanded() ? '▴' : '▾'}</span>
+          <span {...stylex.attrs(styles.keepaliveDot)} />
+          <span {...stylex.attrs(styles.keepaliveTitle)}>{label()}</span>
+          <span {...stylex.attrs(styles.keepaliveMeta)}>{timeRange()}</span>
+          <span {...stylex.attrs(styles.keepaliveMeta)}>{expanded() ? '▴' : '▾'}</span>
         </button>
-        <span {...stylex.props(styles.keepaliveLine)} />
+        <span {...stylex.attrs(styles.keepaliveLine)} />
       </div>
       <Show when={expanded()}>
-        <div {...stylex.props(styles.keepaliveList)}>
+        <div {...stylex.attrs(styles.keepaliveList)}>
           <For each={props.entries}>
             {(entry) => (
-              <div {...stylex.props(styles.keepaliveEntryRow)}>
-                <span {...stylex.props(styles.keepaliveEntryIndex)}>
+              <div {...stylex.attrs(styles.keepaliveEntryRow)}>
+                <span {...stylex.attrs(styles.keepaliveEntryIndex)}>
                   {entry.count}/{entry.maxCount}
                 </span>
                 <span>{entry.time}</span>
                 <span>→</span>
-                <span {...stylex.props(styles.keepaliveEntryReply)}>{entry.replyText}</span>
+                <span {...stylex.attrs(styles.keepaliveEntryReply)}>{entry.replyText}</span>
                 <Show when={entry.durationMs !== null}>
-                  <span {...stylex.props(styles.keepaliveMeta)}>
+                  <span {...stylex.attrs(styles.keepaliveMeta)}>
                     · {formatPingDuration(entry.durationMs)}
                   </span>
                 </Show>
@@ -895,17 +895,17 @@ function TurnMetaBar(props: {
     props.durationMs !== undefined ? formatTurnDuration(props.durationMs) : '';
 
   return (
-    <div {...stylex.props(styles.turnMeta, props.alignRight && styles.turnMetaRight)} data-turn-meta="">
+    <div {...stylex.attrs(styles.turnMeta, props.alignRight && styles.turnMetaRight)} data-turn-meta="">
       <Show when={formattedTime()}>
         <time
-          {...stylex.props(styles.turnTime)}
+          {...stylex.attrs(styles.turnTime)}
           title={new Date(props.createdAt).toLocaleString()}
         >
           {formattedTime()}
         </time>
       </Show>
       <Show when={formattedDuration()}>
-        <span {...stylex.props(styles.turnDuration)} title="Turn duration">
+        <span {...stylex.attrs(styles.turnDuration)} title="Turn duration">
           · {formattedDuration()}
         </span>
       </Show>
@@ -914,7 +914,7 @@ function TurnMetaBar(props: {
           type="button"
           title={copied() ? 'Copied' : 'Copy message'}
           aria-label={copied() ? 'Copied' : 'Copy message'}
-          {...stylex.props(styles.copyBtn, copied() && styles.copyBtnCopied)}
+          {...stylex.attrs(styles.copyBtn, copied() && styles.copyBtnCopied)}
           onClick={() => void handleCopy()}
         >
           <Show when={copied()} fallback={<CopyIcon size={11} />}>
@@ -928,7 +928,7 @@ function TurnMetaBar(props: {
           type="button"
           title="Edit in composer"
           aria-label="Edit message in composer"
-          {...stylex.props(styles.copyBtn)}
+          {...stylex.attrs(styles.copyBtn)}
           onClick={() => props.onEdit?.()}
         >
           <EditIcon size={11} />
@@ -940,7 +940,7 @@ function TurnMetaBar(props: {
           type="button"
           title="Retry prompt"
           aria-label="Retry prompt"
-          {...stylex.props(styles.copyBtn)}
+          {...stylex.attrs(styles.copyBtn)}
           onClick={() => props.onRetry?.()}
         >
           <RefreshIcon size={11} />
@@ -961,9 +961,9 @@ function AgentMessageFromChip(props: { from: AgentMessageFrom }) {
     return props.from.hop ? `${base} · 第 ${props.from.hop} 跳` : base;
   };
   return (
-    <div {...stylex.props(styles.userSkillRefsWrap)}>
+    <div {...stylex.attrs(styles.userSkillRefsWrap)}>
       <span
-        {...stylex.props(styles.userSkillRefsToggle)}
+        {...stylex.attrs(styles.userSkillRefsToggle)}
         title={`From session: ${props.from.sessionId}`}
       >
         <span>{label()}</span>
@@ -981,17 +981,17 @@ function HistoryRefsChip(props: { refs: HistorySessionRef[] }) {
   const tooltip = () => props.refs.map((r) => `${r.agentId}: ${r.title}`).join('\n');
 
   return (
-    <div {...stylex.props(styles.userSkillRefsWrap)}>
+    <div {...stylex.attrs(styles.userSkillRefsWrap)}>
       <button
         type="button"
-        {...stylex.props(styles.userSkillRefsToggle)}
+        {...stylex.attrs(styles.userSkillRefsToggle)}
         title={tooltip()}
-        aria-expanded={expanded()}
+        aria-expanded={expanded() ? 'true' : 'false'}
         onClick={() => setExpanded((v) => !v)}
       >
         <span>{label()}</span>
         <span
-          {...stylex.props(
+          {...stylex.attrs(
             styles.userSkillRefsChevron,
             !expanded() && styles.userSkillRefsChevronCollapsed
           )}
@@ -1000,11 +1000,11 @@ function HistoryRefsChip(props: { refs: HistorySessionRef[] }) {
         </span>
       </button>
       <Show when={expanded()}>
-        <div {...stylex.props(styles.userSkillRefsList)}>
+        <div {...stylex.attrs(styles.userSkillRefsList)}>
           <For each={props.refs}>
             {(ref) => (
-              <div {...stylex.props(styles.userSkillRefRow)}>
-                <span {...stylex.props(styles.userSkillRefName)}>{ref.agentId}</span>
+              <div {...stylex.attrs(styles.userSkillRefRow)}>
+                <span {...stylex.attrs(styles.userSkillRefName)}>{ref.agentId}</span>
                 <span>{ref.title}</span>
               </div>
             )}
@@ -1022,18 +1022,18 @@ function SkillRefsChip(props: { refs: PersistedTurnSkillRef[] }) {
   const tooltip = () => props.refs.map((r) => `${r.name}: ${r.filePath}`).join('\n');
 
   return (
-    <div {...stylex.props(styles.userSkillRefsWrap)}>
+    <div {...stylex.attrs(styles.userSkillRefsWrap)}>
       <button
         type="button"
-        {...stylex.props(styles.userSkillRefsToggle)}
+        {...stylex.attrs(styles.userSkillRefsToggle)}
         title={tooltip()}
-        aria-expanded={expanded()}
+        aria-expanded={expanded() ? 'true' : 'false'}
         onClick={() => setExpanded((v) => !v)}
       >
         <SparkleIcon size={11} />
         <span>{label()}</span>
         <span
-          {...stylex.props(
+          {...stylex.attrs(
             styles.userSkillRefsChevron,
             !expanded() && styles.userSkillRefsChevronCollapsed
           )}
@@ -1042,14 +1042,14 @@ function SkillRefsChip(props: { refs: PersistedTurnSkillRef[] }) {
         </span>
       </button>
       <Show when={expanded()}>
-        <div {...stylex.props(styles.userSkillRefsList)}>
+        <div {...stylex.attrs(styles.userSkillRefsList)}>
           <For each={props.refs}>
             {(ref) => (
-              <div {...stylex.props(styles.userSkillRefRow)}>
+              <div {...stylex.attrs(styles.userSkillRefRow)}>
                 <Show when={props.refs.length > 1}>
-                  <span {...stylex.props(styles.userSkillRefName)}>{ref.name}</span>
+                  <span {...stylex.attrs(styles.userSkillRefName)}>{ref.name}</span>
                 </Show>
-                <span {...stylex.props(styles.userSkillRefPath)} title={ref.filePath}>
+                <span {...stylex.attrs(styles.userSkillRefPath)} title={ref.filePath}>
                   {ref.filePath}
                 </span>
               </div>
@@ -1139,22 +1139,28 @@ function AssistantTurnView(props: {
     return stripDuplicateQuestionMarkdown(props.turn.text, q.data.questions);
   });
 
-  createEffect(() => {
-    if (!props.turn.isStreaming) {
-      return;
+  createEffect(
+    () => props.turn.isStreaming,
+    (isStreaming) => {
+      if (!isStreaming) {
+        return;
+      }
+      setNowMs(Date.now());
+      const timer = setInterval(() => setNowMs(Date.now()), 200);
+      return () => clearInterval(timer);
     }
-    setNowMs(Date.now());
-    const timer = setInterval(() => setNowMs(Date.now()), 200);
-    onCleanup(() => clearInterval(timer));
-  });
+  );
 
-  createEffect(() => {
-    if (props.thoughtDefaultState === 'expanded') {
-      setThoughtOpen(true);
-    } else if (props.thoughtDefaultState === 'collapsed') {
-      setThoughtOpen(false);
+  createEffect(
+    () => props.thoughtDefaultState,
+    (thoughtDefaultState) => {
+      if (thoughtDefaultState === 'expanded') {
+        setThoughtOpen(true);
+      } else if (thoughtDefaultState === 'collapsed') {
+        setThoughtOpen(false);
+      }
     }
-  });
+  );
 
   const liveElapsedText = () => formatTurnDuration(Math.max(0, nowMs() - props.turn.createdAt));
   const completedDurationMs = () =>
@@ -1163,7 +1169,7 @@ function AssistantTurnView(props: {
       : undefined;
 
   return (
-    <div {...stylex.props(styles.assistantRow)} data-turn-role="assistant">
+    <div {...stylex.attrs(styles.assistantRow)} data-turn-role="assistant">
       <Show
         when={
           props.thoughtDefaultState !== 'hidden' &&
@@ -1171,10 +1177,10 @@ function AssistantTurnView(props: {
           props.turn.thought.length > 0
         }
       >
-        <div {...stylex.props(styles.thoughtBox)}>
+        <div {...stylex.attrs(styles.thoughtBox)}>
           <button
             type="button"
-            {...stylex.props(styles.thoughtToggle)}
+            {...stylex.attrs(styles.thoughtToggle)}
             onClick={() => {
               const next = !thoughtOpen();
               setThoughtOpen(next);
@@ -1187,7 +1193,7 @@ function AssistantTurnView(props: {
             <span>{thoughtOpen() ? 'Hide' : 'Show'}</span>
           </button>
           <Show when={thoughtOpen()}>
-            <div {...stylex.props(styles.thoughtBody)}>{props.turn.thought}</div>
+            <div {...stylex.attrs(styles.thoughtBody)}>{props.turn.thought}</div>
           </Show>
         </div>
       </Show>
@@ -1236,15 +1242,15 @@ function AssistantTurnView(props: {
       </Show>
 
       <Show when={props.turn.error}>
-        <div {...stylex.props(styles.errorBanner)}>{props.turn.error}</div>
+        <div {...stylex.attrs(styles.errorBanner)}>{props.turn.error}</div>
       </Show>
 
       <Show when={props.turn.isStreaming}>
-        <div {...stylex.props(styles.turnMeta)}>
+        <div {...stylex.attrs(styles.turnMeta)}>
           <Show when={props.turn.text.length === 0}>
-            <span {...stylex.props(styles.streamingBadge)}>Thinking...</span>
+            <span {...stylex.attrs(styles.streamingBadge)}>Thinking...</span>
           </Show>
-          <span {...stylex.props(styles.turnDuration)} title="Elapsed time">
+          <span {...stylex.attrs(styles.turnDuration)} title="Elapsed time">
             {liveElapsedText()}
           </span>
         </div>
@@ -1383,7 +1389,7 @@ export function ChatTimeline(props: {
     });
   };
 
-  onMount(() => {
+  onSettled(() => {
     const onSelectionChange = () => updateSelectionPopup();
     const onScroll = () => {
       dismissSelectionPopup();
@@ -1446,7 +1452,7 @@ export function ChatTimeline(props: {
       resizeObserver.observe(trackRef);
     }
 
-    onCleanup(() => {
+    return () => {
       document.removeEventListener('selectionchange', onSelectionChange);
       document.removeEventListener('keydown', onKeyDown);
       scrollerRef?.removeEventListener('scroll', onScroll);
@@ -1455,30 +1461,38 @@ export function ChatTimeline(props: {
         cancelAnimationFrame(pendingRaf);
         pendingRaf = null;
       }
-    });
+    };
   });
 
-  createEffect(() => {
-    const count = props.turns.length;
-    const last = props.turns[count - 1];
-    void last?.text.length;
-    void last?.thought?.length;
-    void last?.toolCalls?.length;
-    void last?.isStreaming;
-
-    if (count > lastTurnCount) {
+  createEffect(
+    () => {
+      const count = props.turns.length;
+      const last = props.turns[count - 1];
       const prev = props.turns[count - 2];
-      if (last?.role === 'user' || prev?.role === 'user') {
-        pinnedToBottom = true;
+      return {
+        count,
+        lastRole: last?.role,
+        prevRole: prev?.role,
+        lastTextLen: last?.text.length ?? 0,
+        lastThoughtLen: last?.thought?.length ?? 0,
+        lastToolCallsLen: last?.toolCalls?.length ?? 0,
+        lastIsStreaming: last?.isStreaming ?? false,
+      };
+    },
+    ({ count, lastRole, prevRole }) => {
+      if (count > lastTurnCount) {
+        if (lastRole === 'user' || prevRole === 'user') {
+          pinnedToBottom = true;
+        }
+      }
+      lastTurnCount = count;
+
+      if (pinnedToBottom) {
+        setShowScrollBottom(false);
+        scrollToBottom();
       }
     }
-    lastTurnCount = count;
-
-    if (pinnedToBottom) {
-      setShowScrollBottom(false);
-      scrollToBottom();
-    }
-  });
+  );
 
   const findPrecedingUserText = (index: number): string | null => {
     for (let i = index - 1; i >= 0; i--) {
@@ -1506,9 +1520,9 @@ export function ChatTimeline(props: {
   const timelineItems = createMemo(() => groupTimelineItems(props.turns));
 
   return (
-    <div {...stylex.props(styles.stage)}>
-      <div ref={scrollerRef} {...stylex.props(styles.scroller)}>
-        <div ref={trackRef} {...stylex.props(styles.track)}>
+    <div {...stylex.attrs(styles.stage)}>
+      <div ref={scrollerRef} {...stylex.attrs(styles.scroller)}>
+        <div ref={trackRef} {...stylex.attrs(styles.track)}>
           <For each={timelineItems()}>
             {(item) => (
               <Show
@@ -1570,16 +1584,16 @@ export function ChatTimeline(props: {
                             ? turn.skillRefs
                             : parsed().skillRefs;
                         return (
-                          <div {...stylex.props(styles.userRow)} data-turn-role="user">
-                            <div {...stylex.props(styles.userBubble)}>
+                          <div {...stylex.attrs(styles.userRow)} data-turn-role="user">
+                            <div {...stylex.attrs(styles.userBubble)}>
                               <Show when={turn.images && turn.images.length > 0}>
-                                <div {...stylex.props(styles.userImages)}>
+                                <div {...stylex.attrs(styles.userImages)}>
                                   <For each={turn.images}>
                                     {(img, index) => (
                                       <button
                                         type="button"
                                         aria-label={`Preview ${img.token}`}
-                                        {...stylex.props(styles.userImageCard)}
+                                        {...stylex.attrs(styles.userImageCard)}
                                         title={`Click to preview ${img.name ?? img.token}`}
                                         onClick={() =>
                                           setPreviewState({
@@ -1591,9 +1605,9 @@ export function ChatTimeline(props: {
                                         <img
                                           src={img.dataUrl}
                                           alt={img.token}
-                                          {...stylex.props(styles.userImageThumb)}
+                                          {...stylex.attrs(styles.userImageThumb)}
                                         />
-                                        <span {...stylex.props(styles.userImageLabel)}>
+                                        <span {...stylex.attrs(styles.userImageLabel)}>
                                           {img.token}
                                         </span>
                                       </button>
@@ -1602,14 +1616,14 @@ export function ChatTimeline(props: {
                                 </div>
                               </Show>
                               <Show when={displayText().length > 0}>
-                                <div {...stylex.props(styles.userContentStack)}>
+                                <div {...stylex.attrs(styles.userContentStack)}>
                                   <For each={parseUserMessageSegments(displayText())}>
                                     {(seg) => (
                                       <Show
                                         when={seg.kind === 'quote'}
                                         fallback={<div>{seg.content}</div>}
                                       >
-                                        <div {...stylex.props(styles.userQuoteBlock)}>
+                                        <div {...stylex.attrs(styles.userQuoteBlock)}>
                                           {seg.content}
                                         </div>
                                       </Show>
@@ -1654,7 +1668,7 @@ export function ChatTimeline(props: {
           type="button"
           aria-label="Scroll to bottom"
           title="回到底部"
-          {...stylex.props(styles.scrollBottomBtn)}
+          {...stylex.attrs(styles.scrollBottomBtn)}
           onClick={() => {
             pinnedToBottom = true;
             setShowScrollBottom(false);
@@ -1667,7 +1681,7 @@ export function ChatTimeline(props: {
           }}
         >
           <Show when={props.isStreaming}>
-            <span {...stylex.props(styles.scrollBottomDot)} />
+            <span {...stylex.attrs(styles.scrollBottomDot)} />
           </Show>
           <ArrowDownIcon size={12} />
           <Show when={props.isStreaming}>
@@ -1681,16 +1695,16 @@ export function ChatTimeline(props: {
           const openUp = () => window.innerHeight - sel().y < 330;
           return (
             <div
-              {...stylex.props(styles.selectionToolbarWrap)}
+              {...stylex.attrs(styles.selectionToolbarWrap)}
               style={{ left: `${sel().x}px`, top: `${sel().y}px` }}
               onMouseDown={(e) => e.preventDefault()}
             >
-              <div {...stylex.props(styles.selectionToolbar)}>
+              <div {...stylex.attrs(styles.selectionToolbar)}>
                 <button
                   type="button"
                   title="Quote selected text"
                   aria-label="Quote selected text"
-                  {...stylex.props(styles.selectionToolBtn, styles.selectionToolBtnQuote)}
+                  {...stylex.attrs(styles.selectionToolBtn, styles.selectionToolBtnQuote)}
                   onClick={() => triggerQuote(sel().text)}
                 >
                   <QuoteIcon size={13} />
@@ -1699,8 +1713,8 @@ export function ChatTimeline(props: {
                   type="button"
                   title="Quick feedback actions"
                   aria-label="Quick feedback actions"
-                  aria-expanded={quickMenuOpen()}
-                  {...stylex.props(
+                  aria-expanded={quickMenuOpen() ? 'true' : 'false'}
+                  {...stylex.attrs(
                     styles.selectionToolBtn,
                     styles.selectionToolBtnZap,
                     quickMenuOpen() && styles.selectionToolBtnZapActive
@@ -1713,17 +1727,17 @@ export function ChatTimeline(props: {
                   type="button"
                   title="Looks good"
                   aria-label="Looks good"
-                  {...stylex.props(styles.selectionToolBtn)}
+                  {...stylex.attrs(styles.selectionToolBtn)}
                   onClick={() => triggerQuote(sel().text, 'Looks good.')}
                 >
                   👍
                 </button>
-                <span {...stylex.props(styles.selectionDivider)} />
+                <span {...stylex.attrs(styles.selectionDivider)} />
                 <button
                   type="button"
                   title="Copy selected text"
                   aria-label="Copy selected text"
-                  {...stylex.props(
+                  {...stylex.attrs(
                     styles.selectionToolBtn,
                     selectionCopied() && styles.selectionToolBtnCopied
                   )}
@@ -1742,17 +1756,17 @@ export function ChatTimeline(props: {
                   type="button"
                   title="Request deletion"
                   aria-label="Request deletion"
-                  {...stylex.props(styles.selectionToolBtn, styles.selectionToolBtnDelete)}
+                  {...stylex.attrs(styles.selectionToolBtn, styles.selectionToolBtnDelete)}
                   onClick={() => triggerQuote(sel().text, '请删除这部分内容。')}
                 >
                   <TrashIcon size={13} />
                 </button>
-                <span {...stylex.props(styles.selectionDivider)} />
+                <span {...stylex.attrs(styles.selectionDivider)} />
                 <button
                   type="button"
                   title="Dismiss"
                   aria-label="Dismiss selection toolbar"
-                  {...stylex.props(styles.selectionToolBtn)}
+                  {...stylex.attrs(styles.selectionToolBtn)}
                   onClick={() => dismissSelectionPopup(true)}
                 >
                   <CloseIcon size={12} />
@@ -1761,7 +1775,7 @@ export function ChatTimeline(props: {
 
               <Show when={quickMenuOpen()}>
                 <div
-                  {...stylex.props(
+                  {...stylex.attrs(
                     styles.quickMenu,
                     openUp() ? styles.quickMenuUp : styles.quickMenuDown
                   )}
@@ -1772,16 +1786,16 @@ export function ChatTimeline(props: {
                       <button
                         type="button"
                         role="menuitem"
-                        {...stylex.props(styles.quickMenuItem)}
+                        {...stylex.attrs(styles.quickMenuItem)}
                         onClick={() => triggerQuote(sel().text, action.prompt)}
                       >
                         <span
-                          {...stylex.props(styles.quickAccentBar)}
+                          {...stylex.attrs(styles.quickAccentBar)}
                           style={{ 'background-color': action.color }}
                         />
-                        <span {...stylex.props(styles.quickEmoji)}>{action.emoji}</span>
-                        <span {...stylex.props(styles.quickLabel)}>{action.label}</span>
-                        <span {...stylex.props(styles.quickShortcut)}>{action.key}</span>
+                        <span {...stylex.attrs(styles.quickEmoji)}>{action.emoji}</span>
+                        <span {...stylex.attrs(styles.quickLabel)}>{action.label}</span>
+                        <span {...stylex.attrs(styles.quickShortcut)}>{action.key}</span>
                       </button>
                     )}
                   </For>

@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import type { AgentDescriptor, AgentId, HistorySessionSummary } from '@vscode-chat/shared/protocol';
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { createMemo, createSignal, For, onCleanup, onSettled, Show } from 'solid-js';
 import type { ChatSessionState } from '../types';
 import { copySessionReadPrompt } from '../utils/sessionCopy';
 import { CheckIcon, CloseIcon, CopyIcon, SearchIcon } from './Icons';
@@ -320,7 +320,7 @@ export function SessionDrawer(props: {
     });
   });
 
-  onMount(() => {
+  onSettled(() => {
     searchInputRef?.focus();
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
@@ -338,15 +338,15 @@ export function SessionDrawer(props: {
     };
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
-    onCleanup(() => {
+    return () => {
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
-    });
+    };
   });
 
   return (
-    <div ref={popoverRef} role="menu" aria-label="Session history" {...stylex.props(styles.popover)}>
-      <div {...stylex.props(styles.searchWrap)}>
+    <div ref={popoverRef} role="menu" aria-label="Session history" {...stylex.attrs(styles.popover)}>
+      <div {...stylex.attrs(styles.searchWrap)}>
         <SearchIcon size={12} />
         <input
           ref={searchInputRef}
@@ -354,7 +354,7 @@ export function SessionDrawer(props: {
           value={query()}
           placeholder="Search sessions..."
           aria-label="Search sessions"
-          {...stylex.props(styles.searchInput)}
+          {...stylex.attrs(styles.searchInput)}
           onInput={(e) => {
             setQuery(e.currentTarget.value);
             setConfirmDeleteKey(null);
@@ -364,7 +364,7 @@ export function SessionDrawer(props: {
           <button
             type="button"
             aria-label="Clear search"
-            {...stylex.props(styles.deleteBtn)}
+            {...stylex.attrs(styles.deleteBtn)}
             onClick={() => setQuery('')}
           >
             <CloseIcon size={10} />
@@ -372,11 +372,11 @@ export function SessionDrawer(props: {
         </Show>
       </div>
 
-      <div {...stylex.props(styles.list)}>
+      <div {...stylex.attrs(styles.list)}>
         <Show
           when={filteredSessions().length > 0}
           fallback={
-            <div {...stylex.props(styles.empty)}>
+            <div {...stylex.attrs(styles.empty)}>
               {mergedSessions().length === 0
                 ? 'No sessions found for this workspace.'
                 : 'No matching sessions.'}
@@ -392,7 +392,7 @@ export function SessionDrawer(props: {
               const label = () => agentLabel(session.agentId);
               return (
                 <div
-                  {...stylex.props(
+                  {...stylex.attrs(
                     styles.row,
                     isActive() && styles.rowActive
                   )}
@@ -400,18 +400,18 @@ export function SessionDrawer(props: {
                   <button
                     type="button"
                     role="menuitem"
-                    {...stylex.props(styles.rowMainBtn)}
+                    {...stylex.attrs(styles.rowMainBtn)}
                     onClick={() => props.onSelect(session.id, session.agentId)}
                   >
-                    <div {...stylex.props(styles.titleRow)}>
+                    <div {...stylex.attrs(styles.titleRow)}>
                       <Show when={session.isRunning}>
-                        <span {...stylex.props(styles.runningDot)} title="Generating reply" />
+                        <span {...stylex.attrs(styles.runningDot)} title="Generating reply" />
                       </Show>
-                      <span {...stylex.props(styles.title)}>{session.title}</span>
+                      <span {...stylex.attrs(styles.title)}>{session.title}</span>
                     </div>
-                    <span {...stylex.props(styles.meta)}>
+                    <span {...stylex.attrs(styles.meta)}>
                       <Show when={label()}>
-                        {(text) => <span {...stylex.props(styles.agentTag)}>{text()}</span>}
+                        {(text) => <span {...stylex.attrs(styles.agentTag)}>{text()}</span>}
                       </Show>
                       <span>
                         {session.isRunning
@@ -430,7 +430,7 @@ export function SessionDrawer(props: {
                         : 'Copy session read prompt for external agent'
                     }
                     aria-label={`Copy session read prompt ${session.title}`}
-                    {...stylex.props(
+                    {...stylex.attrs(
                       styles.copyBtn,
                       copiedKey() === key() && styles.copyBtnDone
                     )}
@@ -457,7 +457,7 @@ export function SessionDrawer(props: {
                     type="button"
                     title={confirmDeleteKey() === key() ? 'Click again to delete' : 'Delete session'}
                     aria-label={`Delete session ${session.title}`}
-                    {...stylex.props(
+                    {...stylex.attrs(
                       styles.deleteBtn,
                       confirmDeleteKey() === key() && styles.deleteBtnConfirm
                     )}

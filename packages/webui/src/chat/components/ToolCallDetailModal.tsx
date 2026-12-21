@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { createSignal, For, onCleanup, onSettled, Show } from 'solid-js';
 import { useChatHost } from '../hostContext';
 import type { ToolCallItem } from '../types';
 import {
@@ -483,7 +483,7 @@ function CopySectionButton(props: { text: string; label: string }) {
       type="button"
       title={copied() ? 'Copied' : `Copy ${props.label}`}
       aria-label={copied() ? 'Copied' : `Copy ${props.label}`}
-      {...stylex.props(styles.copyBtn, copied() && styles.copyBtnCopied)}
+      {...stylex.attrs(styles.copyBtn, copied() && styles.copyBtnCopied)}
       onClick={() => void handleCopy()}
     >
       <Show when={copied()} fallback={<CopyIcon size={11} />}>
@@ -502,10 +502,10 @@ function StructuredCommandView(props: { data: StructuredCommandData }) {
   return (
     <>
       <Show when={props.data.toolSummary || showCwd() || props.data.exitCode !== undefined}>
-        <div {...stylex.props(styles.metaRow)}>
+        <div {...stylex.attrs(styles.metaRow)}>
           <Show when={props.data.exitCode !== undefined}>
             <span
-              {...stylex.props(
+              {...stylex.attrs(
                 styles.statusBadge,
                 props.data.exitCode === 0 ? styles.statusCompleted : styles.statusFailed
               )}
@@ -517,39 +517,39 @@ function StructuredCommandView(props: { data: StructuredCommandData }) {
             <span>{props.data.toolSummary}</span>
           </Show>
           <Show when={showCwd()}>
-            <span {...stylex.props(styles.metaPath)}>{props.data.cwd}</span>
+            <span {...stylex.attrs(styles.metaPath)}>{props.data.cwd}</span>
           </Show>
         </div>
       </Show>
 
-      <div {...stylex.props(styles.section)}>
-        <div {...stylex.props(styles.sectionHeader)}>
-          <span {...stylex.props(styles.sectionLabel)}>Command</span>
+      <div {...stylex.attrs(styles.section)}>
+        <div {...stylex.attrs(styles.sectionHeader)}>
+          <span {...stylex.attrs(styles.sectionLabel)}>Command</span>
           <CopySectionButton text={props.data.command} label="command" />
         </div>
-        <pre {...stylex.props(styles.pre)}>{`$ ${props.data.command}`}</pre>
+        <pre {...stylex.attrs(styles.pre)}>{`$ ${props.data.command}`}</pre>
       </div>
 
       <Show when={props.data.output}>
         {(out) => (
-          <div {...stylex.props(styles.section)}>
-            <div {...stylex.props(styles.sectionHeader)}>
-              <span {...stylex.props(styles.sectionLabel)}>Output</span>
+          <div {...stylex.attrs(styles.section)}>
+            <div {...stylex.attrs(styles.sectionHeader)}>
+              <span {...stylex.attrs(styles.sectionLabel)}>Output</span>
               <CopySectionButton text={out()} label="output" />
             </div>
-            <pre {...stylex.props(styles.pre)}>{out()}</pre>
+            <pre {...stylex.attrs(styles.pre)}>{out()}</pre>
           </div>
         )}
       </Show>
 
       <Show when={props.data.stderr}>
         {(err) => (
-          <div {...stylex.props(styles.section)}>
-            <div {...stylex.props(styles.sectionHeader)}>
-              <span {...stylex.props(styles.sectionLabel)}>Stderr</span>
+          <div {...stylex.attrs(styles.section)}>
+            <div {...stylex.attrs(styles.sectionHeader)}>
+              <span {...stylex.attrs(styles.sectionLabel)}>Stderr</span>
               <CopySectionButton text={err()} label="stderr" />
             </div>
-            <pre {...stylex.props(styles.hunkRemove)}>{err()}</pre>
+            <pre {...stylex.attrs(styles.hunkRemove)}>{err()}</pre>
           </div>
         )}
       </Show>
@@ -571,14 +571,14 @@ function StructuredFileOpView(props: { data: StructuredFileOpData }) {
 
   return (
     <>
-      <div {...stylex.props(styles.section)}>
-        <div {...stylex.props(styles.sectionHeader)}>
-          <span {...stylex.props(styles.sectionLabel)}>File</span>
+      <div {...stylex.attrs(styles.section)}>
+        <div {...stylex.attrs(styles.sectionHeader)}>
+          <span {...stylex.attrs(styles.sectionLabel)}>File</span>
         </div>
-        <div {...stylex.props(styles.locations)}>
+        <div {...stylex.attrs(styles.locations)}>
           <button
             type="button"
-            {...stylex.props(styles.locationLink)}
+            {...stylex.attrs(styles.locationLink)}
             onClick={() =>
               host.openFile?.({
                 path: props.data.path,
@@ -593,38 +593,38 @@ function StructuredFileOpView(props: { data: StructuredFileOpData }) {
       </div>
 
       <Show when={props.data.target !== undefined || props.data.replacement !== undefined}>
-        <div {...stylex.props(styles.section)}>
-          <div {...stylex.props(styles.sectionHeader)}>
-            <span {...stylex.props(styles.sectionLabel)}>Edit</span>
+        <div {...stylex.attrs(styles.section)}>
+          <div {...stylex.attrs(styles.sectionHeader)}>
+            <span {...stylex.attrs(styles.sectionLabel)}>Edit</span>
           </div>
-          <div {...stylex.props(styles.hunkPair)}>
+          <div {...stylex.attrs(styles.hunkPair)}>
             <Show when={props.data.target && props.data.target.length > 0}>
-              <pre {...stylex.props(styles.hunkRemove)}>- {props.data.target}</pre>
+              <pre {...stylex.attrs(styles.hunkRemove)}>- {props.data.target}</pre>
             </Show>
             <Show when={props.data.replacement !== undefined}>
-              <pre {...stylex.props(styles.hunkAdd)}>+ {props.data.replacement}</pre>
+              <pre {...stylex.attrs(styles.hunkAdd)}>+ {props.data.replacement}</pre>
             </Show>
           </div>
         </div>
       </Show>
 
       <Show when={props.data.content !== undefined}>
-        <div {...stylex.props(styles.section)}>
-          <div {...stylex.props(styles.sectionHeader)}>
-            <span {...stylex.props(styles.sectionLabel)}>Content</span>
+        <div {...stylex.attrs(styles.section)}>
+          <div {...stylex.attrs(styles.sectionHeader)}>
+            <span {...stylex.attrs(styles.sectionLabel)}>Content</span>
             <CopySectionButton text={props.data.content!} label="content" />
           </div>
-          <pre {...stylex.props(styles.pre)}>{props.data.content}</pre>
+          <pre {...stylex.attrs(styles.pre)}>{props.data.content}</pre>
         </div>
       </Show>
 
       <Show when={props.data.output !== undefined}>
-        <div {...stylex.props(styles.section)}>
-          <div {...stylex.props(styles.sectionHeader)}>
-            <span {...stylex.props(styles.sectionLabel)}>Output</span>
+        <div {...stylex.attrs(styles.section)}>
+          <div {...stylex.attrs(styles.sectionHeader)}>
+            <span {...stylex.attrs(styles.sectionLabel)}>Output</span>
             <CopySectionButton text={props.data.output!} label="output" />
           </div>
-          <pre {...stylex.props(styles.pre)}>{props.data.output}</pre>
+          <pre {...stylex.attrs(styles.pre)}>{props.data.output}</pre>
         </div>
       </Show>
     </>
@@ -649,17 +649,17 @@ function StructuredStepsView(props: { data: StructuredStepsData }) {
 
   return (
     <>
-      <div {...stylex.props(styles.metaRow)}>
+      <div {...stylex.attrs(styles.metaRow)}>
         <span>
           Progress: {doneCount()} / {props.data.steps.length} completed
         </span>
       </div>
-      <div {...stylex.props(styles.stepList)}>
+      <div {...stylex.attrs(styles.stepList)}>
         <For each={props.data.steps}>
           {(step, idx) => (
-            <div {...stylex.props(styles.stepRow)}>
+            <div {...stylex.attrs(styles.stepRow)}>
               <span
-                {...stylex.props(
+                {...stylex.attrs(
                   styles.stepTitle,
                   (step.status === 'pending' || step.status === 'skipped') &&
                     styles.stepTitleMuted
@@ -667,7 +667,7 @@ function StructuredStepsView(props: { data: StructuredStepsData }) {
               >
                 {idx() + 1}. {step.title}
               </span>
-              <span {...stylex.props(styles.statusBadge, stepBadgeStyle(step.status))}>
+              <span {...stylex.attrs(styles.statusBadge, stepBadgeStyle(step.status))}>
                 {step.status}
               </span>
             </div>
@@ -681,32 +681,32 @@ function StructuredStepsView(props: { data: StructuredStepsData }) {
 function StructuredQuestionsView(props: { data: StructuredQuestionsData }) {
   return (
     <>
-      <div {...stylex.props(styles.metaRow)}>
+      <div {...stylex.attrs(styles.metaRow)}>
         <span>
           {props.data.questions.length}{' '}
           {props.data.questions.length === 1 ? 'question' : 'questions'}
         </span>
       </div>
-      <div {...stylex.props(styles.stepList)}>
+      <div {...stylex.attrs(styles.stepList)}>
         <For each={props.data.questions}>
           {(q, qIdx) => (
-            <div {...stylex.props(styles.structuredCard)}>
-              <div {...stylex.props(styles.structuredCardHeader)}>
-                <div {...stylex.props(styles.structuredCardLeft)}>
-                  <span {...stylex.props(styles.typeTag)}>Q{qIdx() + 1}</span>
-                  <span {...stylex.props(styles.stepTitle)}>{q.question}</span>
+            <div {...stylex.attrs(styles.structuredCard)}>
+              <div {...stylex.attrs(styles.structuredCardHeader)}>
+                <div {...stylex.attrs(styles.structuredCardLeft)}>
+                  <span {...stylex.attrs(styles.typeTag)}>Q{qIdx() + 1}</span>
+                  <span {...stylex.attrs(styles.stepTitle)}>{q.question}</span>
                 </div>
                 <Show when={q.isMultiSelect}>
-                  <span {...stylex.props(styles.statusBadge)}>Multi-select</span>
+                  <span {...stylex.attrs(styles.statusBadge)}>Multi-select</span>
                 </Show>
               </div>
               <Show when={q.options.length > 0}>
-                <div {...stylex.props(styles.structuredBody)}>
-                  <div {...stylex.props(styles.questionOptions)}>
+                <div {...stylex.attrs(styles.structuredBody)}>
+                  <div {...stylex.attrs(styles.questionOptions)}>
                     <For each={q.options}>
                       {(opt, optIdx) => (
-                        <div {...stylex.props(styles.questionOptionRow)}>
-                          <span {...stylex.props(styles.questionOptionIndex)}>
+                        <div {...stylex.attrs(styles.questionOptionRow)}>
+                          <span {...stylex.attrs(styles.questionOptionIndex)}>
                             [{optIdx() + 1}]
                           </span>
                           <span>{opt}</span>
@@ -722,12 +722,12 @@ function StructuredQuestionsView(props: { data: StructuredQuestionsData }) {
       </div>
       <Show when={props.data.output}>
         {(output) => (
-          <div {...stylex.props(styles.section)}>
-            <div {...stylex.props(styles.sectionHeader)}>
+          <div {...stylex.attrs(styles.section)}>
+            <div {...stylex.attrs(styles.sectionHeader)}>
               <span>Answer</span>
               <CopySectionButton text={output()} label="Copy" />
             </div>
-            <pre {...stylex.props(styles.pre)}>{output()}</pre>
+            <pre {...stylex.attrs(styles.pre)}>{output()}</pre>
           </div>
         )}
       </Show>
@@ -805,14 +805,14 @@ function StructuredCodemodeView(props: { data: StructuredCodemodeData }) {
 
   return (
     <>
-      <div {...stylex.props(styles.section)}>
-        <div {...stylex.props(styles.sectionHeader)}>
-          <span {...stylex.props(styles.sectionLabel)}>Code</span>
-          <div {...stylex.props(styles.controls)}>
+      <div {...stylex.attrs(styles.section)}>
+        <div {...stylex.attrs(styles.sectionHeader)}>
+          <span {...stylex.attrs(styles.sectionLabel)}>Code</span>
+          <div {...stylex.attrs(styles.controls)}>
             <Show when={hasCalls()}>
               <button
                 type="button"
-                {...stylex.props(styles.copyBtn)}
+                {...stylex.attrs(styles.copyBtn)}
                 onClick={() => setCodeOpen((prev) => !prev)}
               >
                 {codeOpen() ? 'Hide' : 'Show'}
@@ -822,14 +822,14 @@ function StructuredCodemodeView(props: { data: StructuredCodemodeData }) {
           </div>
         </div>
         <Show when={codeOpen()}>
-          <pre {...stylex.props(styles.pre)}>{props.data.code}</pre>
+          <pre {...stylex.attrs(styles.pre)}>{props.data.code}</pre>
         </Show>
       </div>
 
       <Show when={hasCalls()}>
-        <div {...stylex.props(styles.section)}>
-          <div {...stylex.props(styles.sectionHeader)}>
-            <span {...stylex.props(styles.sectionLabel)}>
+        <div {...stylex.attrs(styles.section)}>
+          <div {...stylex.attrs(styles.sectionHeader)}>
+            <span {...stylex.attrs(styles.sectionLabel)}>
               Sub-calls ({props.data.calls!.length})
             </span>
           </div>
@@ -848,12 +848,12 @@ function StructuredCodemodeView(props: { data: StructuredCodemodeData }) {
               const isOk = () => call.status === 'ok' || call.status === 'completed';
               const isErr = () => call.status === 'error' || call.status === 'failed';
               return (
-                <div {...stylex.props(styles.structuredCard)}>
-                  <div {...stylex.props(styles.structuredCardHeader)}>
-                    <div {...stylex.props(styles.structuredCardLeft)}>
+                <div {...stylex.attrs(styles.structuredCard)}>
+                  <div {...stylex.attrs(styles.structuredCardHeader)}>
+                    <div {...stylex.attrs(styles.structuredCardLeft)}>
                       <Show when={call.status}>
                         <span
-                          {...stylex.props(
+                          {...stylex.attrs(
                             styles.statusBadge,
                             isOk() && styles.statusCompleted,
                             isErr() && styles.statusFailed
@@ -863,20 +863,20 @@ function StructuredCodemodeView(props: { data: StructuredCodemodeData }) {
                         </span>
                       </Show>
                       <Show when={formatted().badge}>
-                        {(badge) => <span {...stylex.props(styles.toolBadge)}>{badge()}</span>}
+                        {(badge) => <span {...stylex.attrs(styles.toolBadge)}>{badge()}</span>}
                       </Show>
                       <span
-                        {...stylex.props(styles.title)}
+                        {...stylex.attrs(styles.title)}
                         title={formatted().fullTitle ?? formatted().title}
                       >
                         {formatted().title}
                       </span>
                     </div>
-                    <div {...stylex.props(styles.controls)}>
+                    <div {...stylex.attrs(styles.controls)}>
                       <Show when={fileRef() && host.openFile}>
                         <button
                           type="button"
-                          {...stylex.props(styles.actionBtn)}
+                          {...stylex.attrs(styles.actionBtn)}
                           onClick={() => {
                             const ref = fileRef();
                             if (ref) host.openFile?.(ref);
@@ -886,15 +886,15 @@ function StructuredCodemodeView(props: { data: StructuredCodemodeData }) {
                         </button>
                       </Show>
                       <Show when={call.durationMs !== undefined}>
-                        <span {...stylex.props(styles.subMeta)}>
+                        <span {...stylex.attrs(styles.subMeta)}>
                           {Math.round(call.durationMs!)}ms
                         </span>
                       </Show>
                     </div>
                   </div>
                   <Show when={showBody()}>
-                    <div {...stylex.props(styles.structuredBody)}>
-                      <pre {...stylex.props(styles.pre)}>{parsed().pretty}</pre>
+                    <div {...stylex.attrs(styles.structuredBody)}>
+                      <pre {...stylex.attrs(styles.pre)}>{parsed().pretty}</pre>
                     </div>
                   </Show>
                 </div>
@@ -906,12 +906,12 @@ function StructuredCodemodeView(props: { data: StructuredCodemodeData }) {
 
       <Show when={props.data.output}>
         {(out) => (
-          <div {...stylex.props(styles.section)}>
-            <div {...stylex.props(styles.sectionHeader)}>
-              <span {...stylex.props(styles.sectionLabel)}>Output</span>
+          <div {...stylex.attrs(styles.section)}>
+            <div {...stylex.attrs(styles.sectionHeader)}>
+              <span {...stylex.attrs(styles.sectionLabel)}>Output</span>
               <CopySectionButton text={out()} label="output" />
             </div>
-            <pre {...stylex.props(styles.pre)}>{out()}</pre>
+            <pre {...stylex.attrs(styles.pre)}>{out()}</pre>
           </div>
         )}
       </Show>
@@ -936,34 +936,34 @@ function StructuredMcpView(props: { data: StructuredMcpData }) {
 
   return (
     <>
-      <div {...stylex.props(styles.metaRow)}>
-        <span {...stylex.props(styles.typeTag)}>{props.data.serverName}</span>
+      <div {...stylex.attrs(styles.metaRow)}>
+        <span {...stylex.attrs(styles.typeTag)}>{props.data.serverName}</span>
         <span>{props.data.toolName}</span>
         <Show when={showCwd()}>
-          <span {...stylex.props(styles.metaPath)}>{props.data.cwd}</span>
+          <span {...stylex.attrs(styles.metaPath)}>{props.data.cwd}</span>
         </Show>
       </div>
 
       <Show when={argsText()}>
         {(args) => (
-          <div {...stylex.props(styles.section)}>
-            <div {...stylex.props(styles.sectionHeader)}>
-              <span {...stylex.props(styles.sectionLabel)}>Arguments</span>
+          <div {...stylex.attrs(styles.section)}>
+            <div {...stylex.attrs(styles.sectionHeader)}>
+              <span {...stylex.attrs(styles.sectionLabel)}>Arguments</span>
               <CopySectionButton text={args()} label="arguments" />
             </div>
-            <pre {...stylex.props(styles.pre)}>{args()}</pre>
+            <pre {...stylex.attrs(styles.pre)}>{args()}</pre>
           </div>
         )}
       </Show>
 
       <Show when={props.data.output}>
         {(out) => (
-          <div {...stylex.props(styles.section)}>
-            <div {...stylex.props(styles.sectionHeader)}>
-              <span {...stylex.props(styles.sectionLabel)}>Output</span>
+          <div {...stylex.attrs(styles.section)}>
+            <div {...stylex.attrs(styles.sectionHeader)}>
+              <span {...stylex.attrs(styles.sectionLabel)}>Output</span>
               <CopySectionButton text={out()} label="output" />
             </div>
-            <pre {...stylex.props(styles.pre)}>{out()}</pre>
+            <pre {...stylex.attrs(styles.pre)}>{out()}</pre>
           </div>
         )}
       </Show>
@@ -1024,27 +1024,27 @@ function StructuredAgyFastView(props: { data: StructuredAgyFastData }) {
   return (
     <>
       <Show when={showCwd()}>
-        <div {...stylex.props(styles.metaRow)}>
+        <div {...stylex.attrs(styles.metaRow)}>
           <span>cwd:</span>
-          <span {...stylex.props(styles.metaPath)}>{props.data.cwd}</span>
+          <span {...stylex.attrs(styles.metaPath)}>{props.data.cwd}</span>
         </div>
       </Show>
 
       <Show when={props.data.kind === 'batch_search' && props.data.searchQueries}>
         <For each={props.data.searchQueries}>
           {(q) => (
-            <div {...stylex.props(styles.structuredCard)}>
-              <div {...stylex.props(styles.structuredCardHeader)}>
-                <div {...stylex.props(styles.structuredCardLeft)}>
-                  <span {...stylex.props(styles.typeTag)}>{q.type}</span>
-                  <span {...stylex.props(styles.codePattern)} title={q.pattern}>
+            <div {...stylex.attrs(styles.structuredCard)}>
+              <div {...stylex.attrs(styles.structuredCardHeader)}>
+                <div {...stylex.attrs(styles.structuredCardLeft)}>
+                  <span {...stylex.attrs(styles.typeTag)}>{q.type}</span>
+                  <span {...stylex.attrs(styles.codePattern)} title={q.pattern}>
                     {q.pattern || `Query ${q.index}`}
                   </span>
                   <Show when={q.path}>
-                    <span {...stylex.props(styles.subMeta)}>in {q.path}</span>
+                    <span {...stylex.attrs(styles.subMeta)}>in {q.path}</span>
                   </Show>
                   <Show when={q.glob}>
-                    <span {...stylex.props(styles.subMeta)}>({q.glob})</span>
+                    <span {...stylex.attrs(styles.subMeta)}>({q.glob})</span>
                   </Show>
                 </div>
                 <Show when={q.output}>
@@ -1052,8 +1052,8 @@ function StructuredAgyFastView(props: { data: StructuredAgyFastData }) {
                 </Show>
               </div>
               <Show when={q.output !== undefined}>
-                <div {...stylex.props(styles.structuredBody)}>
-                  <pre {...stylex.props(styles.pre)}>{q.output || '(no output)'}</pre>
+                <div {...stylex.attrs(styles.structuredBody)}>
+                  <pre {...stylex.attrs(styles.pre)}>{q.output || '(no output)'}</pre>
                 </div>
               </Show>
             </div>
@@ -1064,36 +1064,36 @@ function StructuredAgyFastView(props: { data: StructuredAgyFastData }) {
       <Show when={props.data.kind === 'apply_edits' && props.data.edits}>
         <For each={props.data.edits}>
           {(edit) => (
-            <div {...stylex.props(styles.structuredCard)}>
-              <div {...stylex.props(styles.structuredCardHeader)}>
-                <div {...stylex.props(styles.structuredCardLeft)}>
-                  <span {...stylex.props(styles.typeTag)}>{edit.mode}</span>
+            <div {...stylex.attrs(styles.structuredCard)}>
+              <div {...stylex.attrs(styles.structuredCardHeader)}>
+                <div {...stylex.attrs(styles.structuredCardLeft)}>
+                  <span {...stylex.attrs(styles.typeTag)}>{edit.mode}</span>
                   <button
                     type="button"
-                    {...stylex.props(styles.locationLink)}
+                    {...stylex.attrs(styles.locationLink)}
                     onClick={() => openFile(edit.path, edit.hunks?.[0]?.startLine)}
                   >
                     {edit.path}
                   </button>
                 </div>
                 <Show when={edit.mode === 'hunks' && edit.hunks}>
-                  <span {...stylex.props(styles.subMeta)}>
+                  <span {...stylex.attrs(styles.subMeta)}>
                     {edit.hunks!.length} {edit.hunks!.length === 1 ? 'hunk' : 'hunks'}
                   </span>
                 </Show>
               </div>
-              <div {...stylex.props(styles.structuredBody)}>
+              <div {...stylex.attrs(styles.structuredBody)}>
                 <Show when={edit.createContent !== undefined}>
-                  <pre {...stylex.props(styles.pre)}>{edit.createContent}</pre>
+                  <pre {...stylex.attrs(styles.pre)}>{edit.createContent}</pre>
                 </Show>
                 <Show when={edit.hunks && edit.hunks.length > 0}>
                   <For each={edit.hunks}>
                     {(hunk) => (
-                      <div {...stylex.props(styles.hunkPair)}>
+                      <div {...stylex.attrs(styles.hunkPair)}>
                         <Show when={hunk.target.length > 0}>
-                          <pre {...stylex.props(styles.hunkRemove)}>- {hunk.target}</pre>
+                          <pre {...stylex.attrs(styles.hunkRemove)}>- {hunk.target}</pre>
                         </Show>
-                        <pre {...stylex.props(styles.hunkAdd)}>+ {hunk.replacement}</pre>
+                        <pre {...stylex.attrs(styles.hunkAdd)}>+ {hunk.replacement}</pre>
                       </div>
                     )}
                   </For>
@@ -1104,22 +1104,22 @@ function StructuredAgyFastView(props: { data: StructuredAgyFastData }) {
         </For>
         <Show when={props.data.verifyCommand}>
           {(cmd) => (
-            <div {...stylex.props(styles.section)}>
-              <div {...stylex.props(styles.sectionHeader)}>
-                <span {...stylex.props(styles.sectionLabel)}>Verify</span>
+            <div {...stylex.attrs(styles.section)}>
+              <div {...stylex.attrs(styles.sectionHeader)}>
+                <span {...stylex.attrs(styles.sectionLabel)}>Verify</span>
               </div>
-              <pre {...stylex.props(styles.pre)}>{cmd()}</pre>
+              <pre {...stylex.attrs(styles.pre)}>{cmd()}</pre>
             </div>
           )}
         </Show>
         <Show when={props.data.rawOutputText}>
           {(out) => (
-            <div {...stylex.props(styles.section)}>
-              <div {...stylex.props(styles.sectionHeader)}>
-                <span {...stylex.props(styles.sectionLabel)}>Result</span>
+            <div {...stylex.attrs(styles.section)}>
+              <div {...stylex.attrs(styles.sectionHeader)}>
+                <span {...stylex.attrs(styles.sectionLabel)}>Result</span>
                 <CopySectionButton text={out()} label="result" />
               </div>
-              <pre {...stylex.props(styles.pre)}>{out()}</pre>
+              <pre {...stylex.attrs(styles.pre)}>{out()}</pre>
             </div>
           )}
         </Show>
@@ -1128,13 +1128,13 @@ function StructuredAgyFastView(props: { data: StructuredAgyFastData }) {
       <Show when={props.data.kind === 'run_checks' && props.data.checks}>
         <For each={props.data.checks}>
           {(check, idx) => (
-            <div {...stylex.props(styles.structuredCard)}>
-              <div {...stylex.props(styles.structuredCardHeader)}>
-                <div {...stylex.props(styles.structuredCardLeft)}>
-                  <span {...stylex.props(styles.typeTag)}>
+            <div {...stylex.attrs(styles.structuredCard)}>
+              <div {...stylex.attrs(styles.structuredCardHeader)}>
+                <div {...stylex.attrs(styles.structuredCardLeft)}>
+                  <span {...stylex.attrs(styles.typeTag)}>
                     {check.name || `Cmd ${idx() + 1}`}
                   </span>
-                  <span {...stylex.props(styles.codePattern)} title={check.command}>
+                  <span {...stylex.attrs(styles.codePattern)} title={check.command}>
                     {check.command}
                   </span>
                 </div>
@@ -1145,12 +1145,12 @@ function StructuredAgyFastView(props: { data: StructuredAgyFastData }) {
         </For>
         <Show when={props.data.rawOutputText}>
           {(out) => (
-            <div {...stylex.props(styles.section)}>
-              <div {...stylex.props(styles.sectionHeader)}>
-                <span {...stylex.props(styles.sectionLabel)}>Output</span>
+            <div {...stylex.attrs(styles.section)}>
+              <div {...stylex.attrs(styles.sectionHeader)}>
+                <span {...stylex.attrs(styles.sectionLabel)}>Output</span>
                 <CopySectionButton text={out()} label="output" />
               </div>
-              <pre {...stylex.props(styles.pre)}>{out()}</pre>
+              <pre {...stylex.attrs(styles.pre)}>{out()}</pre>
             </div>
           )}
         </Show>
@@ -1162,16 +1162,16 @@ function StructuredAgyFastView(props: { data: StructuredAgyFastData }) {
           props.data.reads
         }
       >
-        <div {...stylex.props(styles.section)}>
-          <div {...stylex.props(styles.sectionHeader)}>
-            <span {...stylex.props(styles.sectionLabel)}>Targets</span>
+        <div {...stylex.attrs(styles.section)}>
+          <div {...stylex.attrs(styles.sectionHeader)}>
+            <span {...stylex.attrs(styles.sectionLabel)}>Targets</span>
           </div>
-          <div {...stylex.props(styles.locations)}>
+          <div {...stylex.attrs(styles.locations)}>
             <For each={props.data.reads}>
               {(entry) => (
                 <button
                   type="button"
-                  {...stylex.props(styles.locationLink)}
+                  {...stylex.attrs(styles.locationLink)}
                   onClick={() => openFile(entry.path ?? entry.label, entry.line)}
                 >
                   [{entry.kind}] {entry.label}
@@ -1182,12 +1182,12 @@ function StructuredAgyFastView(props: { data: StructuredAgyFastData }) {
         </div>
         <Show when={props.data.rawOutputText}>
           {(out) => (
-            <div {...stylex.props(styles.section)}>
-              <div {...stylex.props(styles.sectionHeader)}>
-                <span {...stylex.props(styles.sectionLabel)}>Output</span>
+            <div {...stylex.attrs(styles.section)}>
+              <div {...stylex.attrs(styles.sectionHeader)}>
+                <span {...stylex.attrs(styles.sectionLabel)}>Output</span>
                 <CopySectionButton text={out()} label="output" />
               </div>
-              <pre {...stylex.props(styles.pre)}>{out()}</pre>
+              <pre {...stylex.attrs(styles.pre)}>{out()}</pre>
             </div>
           )}
         </Show>
@@ -1231,7 +1231,7 @@ export function ToolCallDetailModal(props: {
     }
   };
 
-  onMount(() => {
+  onSettled(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -1239,7 +1239,7 @@ export function ToolCallDetailModal(props: {
       }
     };
     document.addEventListener('keydown', onKeyDown);
-    onCleanup(() => document.removeEventListener('keydown', onKeyDown));
+    return () => document.removeEventListener('keydown', onKeyDown);
   });
 
   return (
@@ -1261,34 +1261,34 @@ export function ToolCallDetailModal(props: {
             role="dialog"
             aria-modal="true"
             aria-label={`Tool details: ${formatted().title}`}
-            {...stylex.props(styles.backdrop)}
+            {...stylex.attrs(styles.backdrop)}
             onClick={() => props.onClose()}
           >
-            <div {...stylex.props(styles.dialog)} onClick={(e) => e.stopPropagation()}>
-              <div {...stylex.props(styles.header)}>
-                <div {...stylex.props(styles.headerLeft)}>
-                  <span {...stylex.props(styles.statusBadge, statusStyle(item().status))}>
+            <div {...stylex.attrs(styles.dialog)} onClick={(e) => e.stopPropagation()}>
+              <div {...stylex.attrs(styles.header)}>
+                <div {...stylex.attrs(styles.headerLeft)}>
+                  <span {...stylex.attrs(styles.statusBadge, statusStyle(item().status))}>
                     {item().status ?? item().kind ?? 'tool'}
                   </span>
                   <Show when={formatted().badge}>
-                    {(badge) => <span {...stylex.props(styles.toolBadge)}>{badge()}</span>}
+                    {(badge) => <span {...stylex.attrs(styles.toolBadge)}>{badge()}</span>}
                   </Show>
-                  <span {...stylex.props(styles.title)} title={item().title}>
+                  <span {...stylex.attrs(styles.title)} title={item().title}>
                     {formatted().title}
                   </span>
                   <Show when={hasMultiple()}>
-                    <span {...stylex.props(styles.counter)}>
+                    <span {...stylex.attrs(styles.counter)}>
                       {props.index + 1} / {props.items.length}
                     </span>
                   </Show>
                 </div>
 
-                <div {...stylex.props(styles.controls)}>
+                <div {...stylex.attrs(styles.controls)}>
                   <Show when={structured()}>
-                    <div {...stylex.props(styles.viewToggle)} role="group" aria-label="View mode">
+                    <div {...stylex.attrs(styles.viewToggle)} role="group" aria-label="View mode">
                       <button
                         type="button"
-                        {...stylex.props(
+                        {...stylex.attrs(
                           styles.viewToggleBtn,
                           viewMode() === 'structured' && styles.viewToggleBtnActive
                         )}
@@ -1298,7 +1298,7 @@ export function ToolCallDetailModal(props: {
                       </button>
                       <button
                         type="button"
-                        {...stylex.props(
+                        {...stylex.attrs(
                           styles.viewToggleBtn,
                           viewMode() === 'raw' && styles.viewToggleBtnActive
                         )}
@@ -1312,7 +1312,7 @@ export function ToolCallDetailModal(props: {
                     {(diff) => (
                       <button
                         type="button"
-                        {...stylex.props(styles.actionBtn)}
+                        {...stylex.attrs(styles.actionBtn)}
                         onClick={() =>
                           host.openDiff?.({
                             path: diff().path,
@@ -1327,10 +1327,10 @@ export function ToolCallDetailModal(props: {
                     )}
                   </Show>
                   <Show when={hasMultiple()}>
-                    <button type="button" {...stylex.props(styles.actionBtn)} onClick={goPrev}>
+                    <button type="button" {...stylex.attrs(styles.actionBtn)} onClick={goPrev}>
                       Prev
                     </button>
-                    <button type="button" {...stylex.props(styles.actionBtn)} onClick={goNext}>
+                    <button type="button" {...stylex.attrs(styles.actionBtn)} onClick={goNext}>
                       Next
                     </button>
                   </Show>
@@ -1338,7 +1338,7 @@ export function ToolCallDetailModal(props: {
                     type="button"
                     aria-label="Close tool details"
                     title="Close (Esc)"
-                    {...stylex.props(styles.closeBtn)}
+                    {...stylex.attrs(styles.closeBtn)}
                     onClick={() => props.onClose()}
                   >
                     <CloseIcon size={13} />
@@ -1346,22 +1346,22 @@ export function ToolCallDetailModal(props: {
                 </div>
               </div>
 
-              <div {...stylex.props(styles.body)}>
+              <div {...stylex.attrs(styles.body)}>
                 <Show
                   when={showStructured()}
                   fallback={
                     <>
                       <Show when={hasLocations()}>
-                        <div {...stylex.props(styles.section)}>
-                          <div {...stylex.props(styles.sectionHeader)}>
-                            <span {...stylex.props(styles.sectionLabel)}>Locations</span>
+                        <div {...stylex.attrs(styles.section)}>
+                          <div {...stylex.attrs(styles.sectionHeader)}>
+                            <span {...stylex.attrs(styles.sectionLabel)}>Locations</span>
                           </div>
-                          <div {...stylex.props(styles.locations)}>
+                          <div {...stylex.attrs(styles.locations)}>
                             <For each={item().locations}>
                               {(loc) => (
                                 <button
                                   type="button"
-                                  {...stylex.props(styles.locationLink)}
+                                  {...stylex.attrs(styles.locationLink)}
                                   onClick={() =>
                                     host.openFile?.({
                                       path: loc.path,
@@ -1379,27 +1379,27 @@ export function ToolCallDetailModal(props: {
                       </Show>
 
                       <Show when={inputText() !== undefined}>
-                        <div {...stylex.props(styles.section)}>
-                          <div {...stylex.props(styles.sectionHeader)}>
-                            <span {...stylex.props(styles.sectionLabel)}>Input</span>
+                        <div {...stylex.attrs(styles.section)}>
+                          <div {...stylex.attrs(styles.sectionHeader)}>
+                            <span {...stylex.attrs(styles.sectionLabel)}>Input</span>
                             <CopySectionButton text={inputText()!} label="input" />
                           </div>
-                          <pre {...stylex.props(styles.pre)}>{inputText()}</pre>
+                          <pre {...stylex.attrs(styles.pre)}>{inputText()}</pre>
                         </div>
                       </Show>
 
                       <Show when={outputText() !== undefined}>
-                        <div {...stylex.props(styles.section)}>
-                          <div {...stylex.props(styles.sectionHeader)}>
-                            <span {...stylex.props(styles.sectionLabel)}>Output</span>
+                        <div {...stylex.attrs(styles.section)}>
+                          <div {...stylex.attrs(styles.sectionHeader)}>
+                            <span {...stylex.attrs(styles.sectionLabel)}>Output</span>
                             <CopySectionButton text={outputText()!} label="output" />
                           </div>
-                          <pre {...stylex.props(styles.pre)}>{outputText()}</pre>
+                          <pre {...stylex.attrs(styles.pre)}>{outputText()}</pre>
                         </div>
                       </Show>
 
                       <Show when={!hasAnyDetails()}>
-                        <div {...stylex.props(styles.emptyState)}>No additional details available.</div>
+                        <div {...stylex.attrs(styles.emptyState)}>No additional details available.</div>
                       </Show>
                     </>
                   }

@@ -1,4 +1,4 @@
-import { createStore, produce } from 'solid-js/store';
+import { createStore } from 'solid-js';
 import type {
   AgentId,
   ExtensionToWebviewMessage,
@@ -63,14 +63,12 @@ function takeNextQueuedPrompt(sessionId: string): QueuedPromptItem | null {
     return null;
   }
   const nextItem = state.queuedPrompts[idx];
-  setState(
-    produce((draft) => {
-      const targetIdx = draft.queuedPrompts.findIndex((item) => item.id === nextItem.id);
-      if (targetIdx !== -1) {
-        draft.queuedPrompts.splice(targetIdx, 1);
-      }
-    })
-  );
+  setState((draft) => {
+    const targetIdx = draft.queuedPrompts.findIndex((item) => item.id === nextItem.id);
+    if (targetIdx !== -1) {
+      draft.queuedPrompts.splice(targetIdx, 1);
+    }
+  });
   return nextItem;
 }
 
@@ -278,9 +276,8 @@ function findMatchingToolCall(
 
 export function handleExtensionMessage(message: ExtensionToWebviewMessage): void {
   let finishedSessionIdToFlush: string | null = null;
-  setState(
-    produce((draft) => {
-      switch (message.type) {
+  setState((draft) => {
+    switch (message.type) {
         case 'host/init': {
           draft.placement = message.payload.placement;
           draft.workspaceName = message.payload.workspaceName;
@@ -526,8 +523,7 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
         default:
           break;
       }
-    })
-  );
+  });
   if (finishedSessionIdToFlush) {
     flushNextQueuedForSession(finishedSessionIdToFlush);
   }
@@ -567,8 +563,7 @@ export function sendUserPrompt(
       : undefined;
 
   let sessionIdForSend: string | undefined;
-  setState(
-    produce((draft) => {
+  setState((draft) => {
       let sid = explicitSessionId ?? draft.activeSessionId;
       if (!sid) {
         sid = `pending-${++localDraftCounter}`;
@@ -597,8 +592,7 @@ export function sendUserPrompt(
       });
       session.updatedAt = Date.now();
       sessionIdForSend = sid.startsWith('pending-') ? undefined : sid;
-    })
-  );
+  });
 
   postToExtension({
     type: 'acp/sendPrompt',
@@ -650,38 +644,32 @@ export function enqueueUserPrompt(
     images: attachedImages.length > 0 ? [...attachedImages] : undefined,
     createdAt: Date.now(),
   };
-  setState(
-    produce((draft) => {
-      if (front) {
-        draft.queuedPrompts.unshift(item);
-      } else {
-        draft.queuedPrompts.push(item);
-      }
-    })
-  );
+  setState((draft) => {
+    if (front) {
+      draft.queuedPrompts.unshift(item);
+    } else {
+      draft.queuedPrompts.push(item);
+    }
+  });
 }
 
 export function removeQueuedPrompt(id: string): void {
-  setState(
-    produce((draft) => {
-      const idx = draft.queuedPrompts.findIndex((item) => item.id === id);
-      if (idx !== -1) {
-        draft.queuedPrompts.splice(idx, 1);
-      }
-    })
-  );
+  setState((draft) => {
+    const idx = draft.queuedPrompts.findIndex((item) => item.id === id);
+    if (idx !== -1) {
+      draft.queuedPrompts.splice(idx, 1);
+    }
+  });
 }
 
 export function steerQueuedPrompt(id: string): void {
-  setState(
-    produce((draft) => {
-      const idx = draft.queuedPrompts.findIndex((item) => item.id === id);
-      if (idx > 0) {
-        const [item] = draft.queuedPrompts.splice(idx, 1);
-        draft.queuedPrompts.unshift(item);
-      }
-    })
-  );
+  setState((draft) => {
+    const idx = draft.queuedPrompts.findIndex((item) => item.id === id);
+    if (idx > 0) {
+      const [item] = draft.queuedPrompts.splice(idx, 1);
+      draft.queuedPrompts.unshift(item);
+    }
+  });
   requestCancelTurn();
 }
 

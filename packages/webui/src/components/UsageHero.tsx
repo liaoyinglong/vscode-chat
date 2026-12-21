@@ -195,17 +195,17 @@ export function UsageHero(props: UsageHeroProps) {
   const todayKey = createMemo(() => todayLocalKey());
 
   return (
-    <div {...stylex.props(styles.col)}>
-      <div {...stylex.props(styles.header)}>
-        <span {...stylex.props(styles.label)}>{meta().label}</span>
-        <div {...stylex.props(styles.tabs)} role="tablist" aria-label="Usage period">
+    <div {...stylex.attrs(styles.col)}>
+      <div {...stylex.attrs(styles.header)}>
+        <span {...stylex.attrs(styles.label)}>{meta().label}</span>
+        <div {...stylex.attrs(styles.tabs)} role="tablist" aria-label="Usage period">
           <For each={['day', 'week', 'month'] as UsageRange[]}>
             {(r) => (
               <button
-                {...stylex.props(styles.tab, props.range === r && styles.tabActive)}
+                {...stylex.attrs(styles.tab, props.range === r && styles.tabActive)}
                 type="button"
                 role="tab"
-                aria-selected={props.range === r}
+                aria-selected={props.range === r ? 'true' : 'false'}
                 onClick={() => props.onRangeChange(r)}
               >
                 {r === 'day' ? 'Today' : r === 'week' ? 'Week' : 'Month'}
@@ -215,22 +215,22 @@ export function UsageHero(props: UsageHeroProps) {
         </div>
       </div>
 
-      <div {...stylex.props(styles.heroNum)} title={`${fmtExact(total())} tokens`}>
+      <div {...stylex.attrs(styles.heroNum)} title={`${fmtExact(total())} tokens`}>
         {props.data ? fmtCompact(total()) : '—'}
       </div>
-      <div {...stylex.props(styles.heroUnit)}>tokens</div>
-      <div {...stylex.props(styles.subline)}>{props.data ? subline() : '—'}</div>
+      <div {...stylex.attrs(styles.heroUnit)}>tokens</div>
+      <div {...stylex.attrs(styles.subline)}>{props.data ? subline() : '—'}</div>
 
-      <div {...stylex.props(styles.sparkRow)}>
+      <div {...stylex.attrs(styles.sparkRow)}>
         <div
-          {...stylex.props(styles.sparkline)}
+          {...stylex.attrs(styles.sparkline)}
           aria-label="Token usage sparkline"
           onMouseLeave={() => setHoverTip(null)}
         >
           <Show when={hoverTip()}>
             {(tip) => (
               <div
-                {...stylex.props(styles.sparkTip)}
+                {...stylex.attrs(styles.sparkTip)}
                 role="tooltip"
                 style={{ left: `${tip().leftPx}px` }}
               >
@@ -253,7 +253,7 @@ export function UsageHero(props: UsageHeroProps) {
               const isFuture = () => point.date > todayKey();
               return (
                 <div
-                  {...stylex.props(
+                  {...stylex.attrs(
                     styles.sparkBar,
                     props.range === 'month' && styles.sparkBarMonth,
                     isToday() && styles.sparkBarToday,
@@ -285,7 +285,7 @@ export function UsageHero(props: UsageHeroProps) {
             }}
           </For>
         </div>
-        <span {...stylex.props(styles.delta)}>{deltaText()}</span>
+        <span {...stylex.attrs(styles.delta)}>{deltaText()}</span>
       </div>
     </div>
   );

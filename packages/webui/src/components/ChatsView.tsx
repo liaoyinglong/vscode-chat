@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onSettled } from 'solid-js';
 import type {
   AgentId,
   ChatSessionSummary,
@@ -1007,9 +1007,12 @@ export function ChatsView(props: ChatsViewProps) {
   const [loading, setLoading] = createSignal(false);
   const [wsConnected, setWsConnected] = createSignal(false);
   const [mobileShowChat, setMobileShowChat] = createSignal(Boolean(props.initialSessionId));
-  createEffect(() => {
-    props.onMobileThreadChange?.(mobileShowChat());
-  });
+  createEffect(
+    () => mobileShowChat(),
+    (show) => {
+      props.onMobileThreadChange?.(show);
+    }
+  );
   onCleanup(() => {
     props.onMobileThreadChange?.(false);
   });
@@ -1505,15 +1508,20 @@ export function ChatsView(props: ChatsViewProps) {
     }
   };
 
-  createEffect(() => {
-    if (!selectedCwd() && props.workspaces.length > 0) {
-      const first = props.workspaces[0].cwd;
-      setSelectedCwd(first);
-      void initWorkspace(first, agentId());
+  createEffect(
+    () => ({
+      cwd: selectedCwd(),
+      firstWorkspaceCwd: props.workspaces[0]?.cwd ?? '',
+    }),
+    ({ cwd, firstWorkspaceCwd }) => {
+      if (!cwd && firstWorkspaceCwd) {
+        setSelectedCwd(firstWorkspaceCwd);
+        void initWorkspace(firstWorkspaceCwd, agentId());
+      }
     }
-  });
+  );
 
-  onMount(() => {
+  onSettled(() => {
     wsClient.connect();
     const offEvent = wsClient.onEvent(handleWsEvent);
     const offStatus = wsClient.onStatus(setWsConnected);
@@ -1535,11 +1543,11 @@ export function ChatsView(props: ChatsViewProps) {
         }
       });
     }
-    onCleanup(() => {
+    return () => {
       offEvent();
       offStatus();
       offReconnect();
-    });
+    };
   });
 
   const mappedTurns = createMemo<SharedChatTurn[]>(() =>
@@ -1567,18 +1575,18 @@ export function ChatsView(props: ChatsViewProps) {
   );
 
   return (
-    <div {...stylex.props(styles.root)}>
-      <aside {...stylex.props(styles.sidebar, mobileShowChat() && styles.mobileHidden)}>
-        <div {...stylex.props(styles.topBar)}>
-          <div {...stylex.props(styles.searchWrapFlex)}>
-            <span {...stylex.props(styles.searchIcon)} aria-hidden="true">
+    <div {...stylex.attrs(styles.root)}>
+      <aside {...stylex.attrs(styles.sidebar, mobileShowChat() && styles.mobileHidden)}>
+        <div {...stylex.attrs(styles.topBar)}>
+          <div {...stylex.attrs(styles.searchWrapFlex)}>
+            <span {...stylex.attrs(styles.searchIcon)} aria-hidden="true">
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
                 <circle cx="7" cy="7" r="4.5" />
                 <path d="m10.5 10.5 3 3" />
               </svg>
             </span>
             <input
-              {...stylex.props(styles.searchInput)}
+              {...stylex.attrs(styles.searchInput)}
               type="text"
               placeholder="Search sessions…"
               aria-label="Search sessions"
@@ -1587,7 +1595,7 @@ export function ChatsView(props: ChatsViewProps) {
             />
             <Show when={sessionQuery()}>
               <button
-                {...stylex.props(styles.searchClear)}
+                {...stylex.attrs(styles.searchClear)}
                 type="button"
                 aria-label="Clear search"
                 onClick={() => setSessionQuery('')}
@@ -1599,7 +1607,7 @@ export function ChatsView(props: ChatsViewProps) {
             </Show>
           </div>
           <button
-            {...stylex.props(styles.composeBtn)}
+            {...stylex.attrs(styles.composeBtn)}
             type="button"
             title="Add workspace path"
             aria-label="Add workspace path"
@@ -1613,9 +1621,9 @@ export function ChatsView(props: ChatsViewProps) {
         </div>
 
         <Show when={showAddPath()}>
-          <form {...stylex.props(styles.addPathBar)} onSubmit={(ev) => void addQuickWorkspace(ev)}>
+          <form {...stylex.attrs(styles.addPathBar)} onSubmit={(ev) => void addQuickWorkspace(ev)}>
             <input
-              {...stylex.props(styles.addPathInput)}
+              {...stylex.attrs(styles.addPathInput)}
               type="text"
               placeholder="/path/to/repo (Enter)"
               autocapitalize="none"
@@ -1632,15 +1640,15 @@ export function ChatsView(props: ChatsViewProps) {
           </form>
         </Show>
 
-        <div {...stylex.props(styles.agentBar)}>
-          <div {...stylex.props(styles.agentTabs)} role="tablist" aria-label="Agent">
+        <div {...stylex.attrs(styles.agentBar)}>
+          <div {...stylex.attrs(styles.agentTabs)} role="tablist" aria-label="Agent">
             <For each={['agy', 'pi'] as AgentId[]}>
               {(id) => (
                 <button
-                  {...stylex.props(styles.agentTab, agentId() === id && styles.agentTabActive)}
+                  {...stylex.attrs(styles.agentTab, agentId() === id && styles.agentTabActive)}
                   type="button"
                   role="tab"
-                  aria-selected={agentId() === id}
+                  aria-selected={agentId() === id ? 'true' : 'false'}
                   onClick={() => {
                     if (agentId() === id) return;
                     setAgentId(id);
@@ -1662,15 +1670,15 @@ export function ChatsView(props: ChatsViewProps) {
               )}
             </For>
           </div>
-          <span {...stylex.props(styles.sessionCount)}>
+          <span {...stylex.attrs(styles.sessionCount)}>
             {totalVisibleSessions()}
           </span>
         </div>
 
-        <div {...stylex.props(styles.folderList)}>
+        <div {...stylex.attrs(styles.folderList)}>
           <For
             each={props.workspaces}
-            fallback={<p {...stylex.props(styles.folderHint)}>No workspaces yet. Tap + to add a folder.</p>}
+            fallback={<p {...stylex.attrs(styles.folderHint)}>No workspaces yet. Tap + to add a folder.</p>}
           >
             {(ws) => {
               const cachedList = () => sessionsByKey()[cacheKey(ws.cwd, agentId())];
@@ -1687,16 +1695,16 @@ export function ChatsView(props: ChatsViewProps) {
               };
 
               return (
-                <div {...stylex.props(styles.folderGroup)}>
-                  <div {...stylex.props(styles.folderHeaderRow)}>
+                <div {...stylex.attrs(styles.folderGroup)}>
+                  <div {...stylex.attrs(styles.folderHeaderRow)}>
                     <button
-                      {...stylex.props(styles.folderHeaderBtn)}
+                      {...stylex.attrs(styles.folderHeaderBtn)}
                       type="button"
-                      aria-expanded={Boolean(sessionQuery().trim()) || expandedCwds().includes(ws.cwd)}
+                      aria-expanded={Boolean(sessionQuery().trim()) || expandedCwds().includes(ws.cwd) ? 'true' : 'false'}
                       onClick={() => toggleWorkspaceExpanded(ws.cwd)}
                     >
                       <span
-                        {...stylex.props(
+                        {...stylex.attrs(
                           styles.folderChevron,
                           !sessionQuery().trim() && !expandedCwds().includes(ws.cwd) && styles.folderChevronCollapsed
                         )}
@@ -1707,7 +1715,7 @@ export function ChatsView(props: ChatsViewProps) {
                         </svg>
                       </span>
                       <span
-                        {...stylex.props(
+                        {...stylex.attrs(
                           styles.folderIcon,
                           ws.cwd === selectedCwd() && styles.folderIconActive
                         )}
@@ -1717,27 +1725,27 @@ export function ChatsView(props: ChatsViewProps) {
                           <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6a1 1 0 0 1 .76.35L7.9 4.65A1 1 0 0 0 8.66 5H12.5A1.5 1.5 0 0 1 14 6.5v5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5v-7Z" />
                         </svg>
                       </span>
-                      <span {...stylex.props(styles.folderName)} title={ws.cwd}>
+                      <span {...stylex.attrs(styles.folderName)} title={ws.cwd}>
                         {ws.name}
                       </span>
                       <Show when={!sessionQuery().trim() && !expandedCwds().includes(ws.cwd) && isFolderRunning()}>
                         <span
-                          {...stylex.props(styles.statusDot, styles.statusDotRunning)}
+                          {...stylex.attrs(styles.statusDot, styles.statusDotRunning)}
                           aria-label="Running"
                         />
                       </Show>
                       <Show when={!sessionQuery().trim() && !expandedCwds().includes(ws.cwd) && isFolderError()}>
                         <span
-                          {...stylex.props(styles.statusDot, styles.statusDotError)}
+                          {...stylex.attrs(styles.statusDot, styles.statusDotError)}
                           aria-label="Error"
                         />
                       </Show>
                       <Show when={!sessionQuery().trim() && !expandedCwds().includes(ws.cwd) && collapsedCount() > 0}>
-                        <span {...stylex.props(styles.folderCount)}>{collapsedCount()}</span>
+                        <span {...stylex.attrs(styles.folderCount)}>{collapsedCount()}</span>
                       </Show>
                     </button>
                     <button
-                      {...stylex.props(styles.folderNewBtn)}
+                      {...stylex.attrs(styles.folderNewBtn)}
                       type="button"
                       title={`New chat in ${ws.name}`}
                       aria-label={`New chat in ${ws.name}`}
@@ -1754,15 +1762,15 @@ export function ChatsView(props: ChatsViewProps) {
                   </div>
 
                   <Show when={Boolean(sessionQuery().trim()) || expandedCwds().includes(ws.cwd)}>
-                    <div {...stylex.props(styles.folderBody)}>
+                    <div {...stylex.attrs(styles.folderBody)}>
                       <Show
                         when={!isFolderLoading() || wsSessions().length > 0}
-                        fallback={<div {...stylex.props(styles.folderHint)}>Loading…</div>}
+                        fallback={<div {...stylex.attrs(styles.folderHint)}>Loading…</div>}
                       >
                         <For
                           each={wsSessions()}
                           fallback={
-                            <div {...stylex.props(styles.folderHint)}>
+                            <div {...stylex.attrs(styles.folderHint)}>
                               {sessionQuery().trim() ? 'No matching sessions.' : 'No sessions yet.'}
                             </div>
                           }
@@ -1782,7 +1790,7 @@ export function ChatsView(props: ChatsViewProps) {
                             };
                             return (
                               <button
-                                {...stylex.props(
+                                {...stylex.attrs(
                                   styles.sessionItem,
                                   isActive() && styles.sessionItemActive
                                 )}
@@ -1791,20 +1799,20 @@ export function ChatsView(props: ChatsViewProps) {
                               >
                                 <Show when={isRunning()}>
                                   <span
-                                    {...stylex.props(styles.statusDot, styles.statusDotRunning)}
+                                    {...stylex.attrs(styles.statusDot, styles.statusDotRunning)}
                                     title="Running"
                                     aria-label="Running"
                                   />
                                 </Show>
                                 <Show when={isError()}>
                                   <span
-                                    {...stylex.props(styles.statusDot, styles.statusDotError)}
+                                    {...stylex.attrs(styles.statusDot, styles.statusDotError)}
                                     title={lastError() || 'Error'}
                                     aria-label="Error"
                                   />
                                 </Show>
                                 <span
-                                  {...stylex.props(
+                                  {...stylex.attrs(
                                     styles.sessionTitle,
                                     isActive() && styles.sessionTitleActive
                                   )}
@@ -1812,7 +1820,7 @@ export function ChatsView(props: ChatsViewProps) {
                                   {s.title || 'Untitled chat'}
                                 </span>
                                 <span
-                                  {...stylex.props(
+                                  {...stylex.attrs(
                                     styles.sessionMeta,
                                     isRunning() && styles.sessionMetaRunning
                                   )}
@@ -1833,11 +1841,11 @@ export function ChatsView(props: ChatsViewProps) {
         </div>
       </aside>
 
-      <section {...stylex.props(styles.main, !mobileShowChat() && styles.mobileHidden)}>
-        <div {...stylex.props(styles.mainHeader)}>
-          <div {...stylex.props(styles.headerLeft)}>
+      <section {...stylex.attrs(styles.main, !mobileShowChat() && styles.mobileHidden)}>
+        <div {...stylex.attrs(styles.mainHeader)}>
+          <div {...stylex.attrs(styles.headerLeft)}>
             <button
-              {...stylex.props(styles.backBtn)}
+              {...stylex.attrs(styles.backBtn)}
               type="button"
               aria-label="Back to chats"
               onClick={() => setMobileShowChat(false)}
@@ -1846,18 +1854,18 @@ export function ChatsView(props: ChatsViewProps) {
                 <path d="M10 3.5 5.5 8 10 12.5" />
               </svg>
             </button>
-            <div {...stylex.props(styles.titleGroup)}>
-              <span {...stylex.props(styles.chatTitle)}>
+            <div {...stylex.attrs(styles.titleGroup)}>
+              <span {...stylex.attrs(styles.chatTitle)}>
                 {activeSession()?.title || (activeSessionId() ? 'New chat' : '')}
               </span>
               <Show when={activeSessionId() && activeWorkspaceName()}>
-                <span {...stylex.props(styles.chatSub)}>
+                <span {...stylex.attrs(styles.chatSub)}>
                   {activeWorkspaceName()} · {agentId().toUpperCase()}
                 </span>
               </Show>
             </div>
           </div>
-          <div {...stylex.props(styles.headerRight)}>
+          <div {...stylex.attrs(styles.headerRight)}>
             <Show when={activeSessionId()}>
               {(sid) => (
                 <button
@@ -1868,7 +1876,7 @@ export function ChatsView(props: ChatsViewProps) {
                       : 'Copy session read prompt for external agent'
                   }
                   aria-label="Copy session read prompt"
-                  {...stylex.props(styles.copySessionBtn)}
+                  {...stylex.attrs(styles.copySessionBtn)}
                   onClick={() => {
                     void copySessionReadPrompt(sid(), activeSession()?.title).then((ok) => {
                       if (!ok) return;
@@ -1891,7 +1899,7 @@ export function ChatsView(props: ChatsViewProps) {
             <Show when={activeSessionId() ? modelOption() : null}>
               {(opt) => (
                 <select
-                  {...stylex.props(styles.modelSelect)}
+                  {...stylex.attrs(styles.modelSelect)}
                   aria-label="Model"
                   value={opt().currentValue ?? ''}
                   onChange={(ev) => void handleModelChange(ev.currentTarget.value)}
@@ -1912,24 +1920,24 @@ export function ChatsView(props: ChatsViewProps) {
         <Show
           when={activeSessionId() && turns().length > 0}
           fallback={
-            <div ref={timelineRef} {...stylex.props(styles.timeline)}>
+            <div ref={timelineRef} {...stylex.attrs(styles.timeline)}>
               <Show
                 when={activeSessionId()}
                 fallback={
-                  <div {...stylex.props(styles.emptyWrap)}>
-                    <div {...stylex.props(styles.emptyIcon)}>
+                  <div {...stylex.attrs(styles.emptyWrap)}>
+                    <div {...stylex.attrs(styles.emptyIcon)}>
                       <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H6.5L3 14v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" />
                       </svg>
                     </div>
-                    <div {...stylex.props(styles.emptyTitle)}>
+                    <div {...stylex.attrs(styles.emptyTitle)}>
                       {activeWorkspaceName() || 'Start a conversation'}
                     </div>
-                    <div {...stylex.props(styles.emptyDesc)}>
+                    <div {...stylex.attrs(styles.emptyDesc)}>
                       Pick a session on the left or start a new {agentId().toUpperCase()} chat.
                     </div>
                     <button
-                      {...stylex.props(styles.emptyActionBtn)}
+                      {...stylex.attrs(styles.emptyActionBtn)}
                       type="button"
                       disabled={loading() || !selectedCwd()}
                       onClick={() => void createNewChat()}
@@ -1942,8 +1950,8 @@ export function ChatsView(props: ChatsViewProps) {
                   </div>
                 }
               >
-                <div {...stylex.props(styles.emptyWrap)}>
-                  <div {...stylex.props(styles.emptyDesc)}>
+                <div {...stylex.attrs(styles.emptyWrap)}>
+                  <div {...stylex.attrs(styles.emptyDesc)}>
                     {loading()
                       ? 'Loading conversation…'
                       : wsConnected()

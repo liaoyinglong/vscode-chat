@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { useNavigate } from '@solidjs/router';
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import type { ArchivedSession, DashboardSession, UsageRange } from '../types';
 import {
   RANGE_META,
@@ -476,7 +476,7 @@ const styles = stylex.create({
 
 function SessionGlyph(props: { cls: string }) {
   return (
-    <span {...stylex.props(styles.glyphWrap)}>
+    <span {...stylex.attrs(styles.glyphWrap)}>
       <Show
         when={props.cls === 'error'}
         fallback={
@@ -485,17 +485,17 @@ function SessionGlyph(props: { cls: string }) {
             fallback={
               <Show
                 when={props.cls === 'active' || props.cls === 'pinging'}
-                fallback={<span {...stylex.props(styles.glyphRing)} />}
+                fallback={<span {...stylex.attrs(styles.glyphRing)} />}
               >
-                <span {...stylex.props(styles.glyphDot)} />
+                <span {...stylex.attrs(styles.glyphDot)} />
               </Show>
             }
           >
-            <span {...stylex.props(styles.glyphHalf)} />
+            <span {...stylex.attrs(styles.glyphHalf)} />
           </Show>
         }
       >
-        <span {...stylex.props(styles.glyphErr)}>!</span>
+        <span {...stylex.attrs(styles.glyphErr)}>!</span>
       </Show>
     </span>
   );
@@ -511,39 +511,45 @@ export function SessionsSection(props: SessionsSectionProps) {
     typeof window !== 'undefined' &&
       Boolean(window.matchMedia?.('(hover: hover) and (pointer: fine) and (min-width: 721px)').matches)
   );
-  createEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return;
-    const mq = window.matchMedia('(hover: hover) and (pointer: fine) and (min-width: 721px)');
-    const onChange = (ev: MediaQueryListEvent) => setIsDesktop(ev.matches);
-    setIsDesktop(mq.matches);
-    mq.addEventListener('change', onChange);
-    onCleanup(() => mq.removeEventListener('change', onChange));
-  });
+  createEffect(
+    () => undefined,
+    () => {
+      if (typeof window === 'undefined' || !window.matchMedia) return;
+      const mq = window.matchMedia('(hover: hover) and (pointer: fine) and (min-width: 721px)');
+      const onChange = (ev: MediaQueryListEvent) => setIsDesktop(ev.matches);
+      setIsDesktop(mq.matches);
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+  );
 
   let menuRef: HTMLDivElement | undefined;
   let menuBtnRef: HTMLButtonElement | undefined;
 
-  createEffect(() => {
-    if (!menuOpen()) return;
-    const onDocClick = (ev: MouseEvent) => {
-      const target = ev.target as Node | null;
-      if (target && !menuRef?.contains(target) && !menuBtnRef?.contains(target)) {
-        setMenuOpen(false);
-      }
-    };
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') {
-        setMenuOpen(false);
-        menuBtnRef?.focus();
-      }
-    };
-    document.addEventListener('click', onDocClick);
-    document.addEventListener('keydown', onKey);
-    onCleanup(() => {
-      document.removeEventListener('click', onDocClick);
-      document.removeEventListener('keydown', onKey);
-    });
-  });
+  createEffect(
+    () => menuOpen(),
+    (open) => {
+      if (!open) return;
+      const onDocClick = (ev: MouseEvent) => {
+        const target = ev.target as Node | null;
+        if (target && !menuRef?.contains(target) && !menuBtnRef?.contains(target)) {
+          setMenuOpen(false);
+        }
+      };
+      const onKey = (ev: KeyboardEvent) => {
+        if (ev.key === 'Escape') {
+          setMenuOpen(false);
+          menuBtnRef?.focus();
+        }
+      };
+      document.addEventListener('click', onDocClick);
+      document.addEventListener('keydown', onKey);
+      return () => {
+        document.removeEventListener('click', onDocClick);
+        document.removeEventListener('keydown', onKey);
+      };
+    }
+  );
 
   const sorted = createMemo(() => {
     const q = props.sessions.length > 6 ? search().trim().toLowerCase() : '';
@@ -629,7 +635,7 @@ export function SessionsSection(props: SessionsSectionProps) {
 
     return (
       <div
-        {...stylex.props(
+        {...stylex.attrs(
           styles.row,
           isFirst && !inGroup && styles.rowFirst,
           isFirst && inGroup && styles.rowInGroupFirst,
@@ -640,24 +646,24 @@ export function SessionsSection(props: SessionsSectionProps) {
         onClick={() => props.onSelectSession(key)}
       >
         <SessionGlyph cls={st.cls} />
-        <span {...stylex.props(styles.rowTitle)}>
-          <span {...stylex.props(styles.rowTitleText)}>{s.title || 'Untitled session'}</span>
+        <span {...stylex.attrs(styles.rowTitle)}>
+          <span {...stylex.attrs(styles.rowTitleText)}>{s.title || 'Untitled session'}</span>
           <Show
             when={reply.state !== 'idle'}
             fallback={
               <Show when={unreadCount > 0}>
                 <span
-                  {...stylex.props(styles.badge, styles.badgeUnread)}
+                  {...stylex.attrs(styles.badge, styles.badgeUnread)}
                   title="Reply finished while panel was hidden"
                 >
-                  <span {...stylex.props(styles.badgeDot, styles.badgeDotAccent)} />
+                  <span {...stylex.attrs(styles.badgeDot, styles.badgeDotAccent)} />
                   {unreadCount > 1 ? `Unread ${unreadCount}` : 'Unread'}
                 </span>
               </Show>
             }
           >
             <span
-              {...stylex.props(
+              {...stylex.attrs(
                 styles.badge,
                 reply.cls === 'responding' && styles.badgeResponding,
                 reply.cls === 'error' && styles.badgeError
@@ -665,7 +671,7 @@ export function SessionsSection(props: SessionsSectionProps) {
               title={reply.detail || reply.text}
             >
               <span
-                {...stylex.props(
+                {...stylex.attrs(
                   styles.badgeDot,
                   reply.cls === 'responding' && styles.badgeDotPulse,
                   reply.cls === 'error' && styles.badgeDotDanger
@@ -675,12 +681,12 @@ export function SessionsSection(props: SessionsSectionProps) {
             </span>
           </Show>
         </span>
-        <span {...stylex.props(styles.rowMeta)}>
+        <span {...stylex.attrs(styles.rowMeta)}>
           <span>
             {basename(s.workspaceKey)} · {s.agentId}
           </span>
           <a
-            {...stylex.props(styles.openLink)}
+            {...stylex.attrs(styles.openLink)}
             href={
               isDesktop()
                 ? buildVscodeOpenUrl(s)
@@ -695,7 +701,7 @@ export function SessionsSection(props: SessionsSectionProps) {
                 focusSessionInVsCode(s);
               } else {
                 navigate(
-                  `/chats?workspace=${encodeURIComponent(s.workspaceKey)}&agentId=${encodeURIComponent(s.agentId)}&sessionId=${encodeURIComponent(s.sessionId)}`
+                  `/dashboard/chats?workspace=${encodeURIComponent(s.workspaceKey)}&agentId=${encodeURIComponent(s.agentId)}&sessionId=${encodeURIComponent(s.sessionId)}`
                 );
               }
             }}
@@ -703,14 +709,14 @@ export function SessionsSection(props: SessionsSectionProps) {
             Open
           </a>
         </span>
-        <span {...stylex.props(styles.rowTok, totalTok === 0 && styles.rowTokEmpty)}>
+        <span {...stylex.attrs(styles.rowTok, totalTok === 0 && styles.rowTokEmpty)}>
           {totalTok > 0 ? fmtCompact(totalTok) : '—'}
         </span>
         <button
           type="button"
           role="switch"
-          {...stylex.props(styles.switchBtn, s.keepaliveEnabled && styles.switchOn)}
-          aria-checked={s.keepaliveEnabled}
+          {...stylex.attrs(styles.switchBtn, s.keepaliveEnabled && styles.switchOn)}
+          aria-checked={s.keepaliveEnabled ? 'true' : 'false'}
           aria-label="Toggle keepalive"
           disabled={pendingToggleKey() === key}
           onClick={(ev) => {
@@ -720,26 +726,26 @@ export function SessionsSection(props: SessionsSectionProps) {
             void props.onToggleKeepalive(s, next).finally(() => setPendingToggleKey(null));
           }}
         >
-          <span {...stylex.props(styles.switchKnob, s.keepaliveEnabled && styles.switchKnobOn)} />
+          <span {...stylex.attrs(styles.switchKnob, s.keepaliveEnabled && styles.switchKnobOn)} />
         </button>
         <Show when={metrics.length > 0}>
-          <div {...stylex.props(styles.rowMetrics)}>{metrics.join(' · ')}</div>
+          <div {...stylex.attrs(styles.rowMetrics)}>{metrics.join(' · ')}</div>
         </Show>
       </div>
     );
   };
 
   return (
-    <section {...stylex.props(styles.section)} aria-label="Sessions">
-      <div {...stylex.props(styles.head)}>
-        <div {...stylex.props(styles.headLeft)}>
-          <h2 {...stylex.props(styles.title)}>Sessions</h2>
-          <span {...stylex.props(styles.count)}>{props.sessions.length}</span>
+    <section {...stylex.attrs(styles.section)} aria-label="Sessions">
+      <div {...stylex.attrs(styles.head)}>
+        <div {...stylex.attrs(styles.headLeft)}>
+          <h2 {...stylex.attrs(styles.title)}>Sessions</h2>
+          <span {...stylex.attrs(styles.count)}>{props.sessions.length}</span>
         </div>
-        <div {...stylex.props(styles.headRight)}>
+        <div {...stylex.attrs(styles.headRight)}>
           <Show when={props.sessions.length > 6}>
             <input
-              {...stylex.props(styles.searchInput)}
+              {...stylex.attrs(styles.searchInput)}
               type="search"
               placeholder="Search…"
               aria-label="Search sessions"
@@ -747,14 +753,14 @@ export function SessionsSection(props: SessionsSectionProps) {
               onInput={(e) => setSearch(e.currentTarget.value)}
             />
           </Show>
-          <div {...stylex.props(styles.menuAnchor)}>
+          <div {...stylex.attrs(styles.menuAnchor)}>
             <button
               ref={menuBtnRef}
-              {...stylex.props(styles.iconBtn)}
+              {...stylex.attrs(styles.iconBtn)}
               type="button"
               aria-label="Session actions"
               aria-haspopup="menu"
-              aria-expanded={menuOpen()}
+              aria-expanded={menuOpen() ? 'true' : 'false'}
               onClick={(ev) => {
                 ev.stopPropagation();
                 setMenuOpen(!menuOpen());
@@ -767,9 +773,9 @@ export function SessionsSection(props: SessionsSectionProps) {
               </svg>
             </button>
             <Show when={menuOpen()}>
-              <div ref={menuRef} {...stylex.props(styles.menuPopover)} role="menu">
+              <div ref={menuRef} {...stylex.attrs(styles.menuPopover)} role="menu">
                 <button
-                  {...stylex.props(styles.menuItem)}
+                  {...stylex.attrs(styles.menuItem)}
                   type="button"
                   role="menuitem"
                   onClick={() => {
@@ -780,7 +786,7 @@ export function SessionsSection(props: SessionsSectionProps) {
                   Turn all on
                 </button>
                 <button
-                  {...stylex.props(styles.menuItem, styles.menuItemDanger)}
+                  {...stylex.attrs(styles.menuItem, styles.menuItemDanger)}
                   type="button"
                   role="menuitem"
                   onClick={() => {
@@ -796,18 +802,18 @@ export function SessionsSection(props: SessionsSectionProps) {
         </div>
       </div>
 
-      <div {...stylex.props(styles.list)}>
+      <div {...stylex.attrs(styles.list)}>
         <Show
           when={props.sessions.length > 0}
-          fallback={<div {...stylex.props(styles.emptyLine)}>No active sessions. Start a chat in VS Code.</div>}
+          fallback={<div {...stylex.attrs(styles.emptyLine)}>No active sessions. Start a chat in VS Code.</div>}
         >
           <Show
             when={sorted().length > 0}
-            fallback={<div {...stylex.props(styles.emptyLine)}>No matching sessions.</div>}
+            fallback={<div {...stylex.attrs(styles.emptyLine)}>No matching sessions.</div>}
           >
             <Show when={waiting().length > 0}>
-              <div {...stylex.props(styles.attentionGroup)}>
-                <div {...stylex.props(styles.attentionHeader)}>
+              <div {...stylex.attrs(styles.attentionGroup)}>
+                <div {...stylex.attrs(styles.attentionHeader)}>
                   Waiting for you · {waiting().length}
                 </div>
                 <For each={waiting()}>{(s, idx) => renderRow(s, idx() === 0, true)}</For>
@@ -819,11 +825,11 @@ export function SessionsSection(props: SessionsSectionProps) {
       </div>
 
       <Show when={sortedArchived().length > 0}>
-        <div {...stylex.props(styles.archiveWrap)}>
+        <div {...stylex.attrs(styles.archiveWrap)}>
           <button
-            {...stylex.props(styles.archiveFold)}
+            {...stylex.attrs(styles.archiveFold)}
             type="button"
-            aria-expanded={archiveOpen()}
+            aria-expanded={archiveOpen() ? 'true' : 'false'}
             onClick={() => setArchiveOpen(!archiveOpen())}
           >
             <span>{archiveOpen() ? '▾' : '▸'}</span>
@@ -833,7 +839,7 @@ export function SessionsSection(props: SessionsSectionProps) {
             </span>
           </button>
           <Show when={archiveOpen()}>
-            <div {...stylex.props(styles.archiveBody)}>
+            <div {...stylex.attrs(styles.archiveBody)}>
               <For each={sortedArchived()}>
                 {(item) => {
                   const u = getItemUsage(item);
@@ -853,15 +859,15 @@ export function SessionsSection(props: SessionsSectionProps) {
                     ...(item.updatedAt ? [fmtTime(item.updatedAt)] : []),
                   ];
                   return (
-                    <div {...stylex.props(styles.archiveItem)}>
-                      <span {...stylex.props(styles.archiveTitle)}>{item.title || 'Untitled session'}</span>
-                      <span {...stylex.props(styles.archiveMeta)}>
+                    <div {...stylex.attrs(styles.archiveItem)}>
+                      <span {...stylex.attrs(styles.archiveTitle)}>{item.title || 'Untitled session'}</span>
+                      <span {...stylex.attrs(styles.archiveMeta)}>
                         {basename(item.workspaceKey)} · {item.agentId}
                       </span>
-                      <span {...stylex.props(styles.archiveTok)} title={`${fmtExact(total)} tokens`}>
+                      <span {...stylex.attrs(styles.archiveTok)} title={`${fmtExact(total)} tokens`}>
                         {fmtCompact(total)}
                       </span>
-                      <div {...stylex.props(styles.archiveMetrics)}>{metrics.join(' · ')}</div>
+                      <div {...stylex.attrs(styles.archiveMetrics)}>{metrics.join(' · ')}</div>
                     </div>
                   );
                 }}

@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { Show, createEffect, createMemo, onCleanup } from 'solid-js';
+import { Show, createEffect, createMemo } from 'solid-js';
 import type { DashboardSession, UsageRange } from '../types';
 import {
   RANGE_META,
@@ -211,14 +211,17 @@ const styles = stylex.create({
 });
 
 export function SessionDrawer(props: SessionDrawerProps) {
-  createEffect(() => {
-    if (!props.session) return;
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') props.onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    onCleanup(() => document.removeEventListener('keydown', onKey));
-  });
+  createEffect(
+    () => Boolean(props.session),
+    (open) => {
+      if (!open) return;
+      const onKey = (ev: KeyboardEvent) => {
+        if (ev.key === 'Escape') props.onClose();
+      };
+      document.addEventListener('keydown', onKey);
+      return () => document.removeEventListener('keydown', onKey);
+    }
+  );
 
   const info = createMemo(() => {
     const s = props.session;
@@ -253,12 +256,12 @@ export function SessionDrawer(props: SessionDrawerProps) {
 
   return (
     <Show when={props.session}>
-      <div {...stylex.props(styles.backdrop)} onClick={() => props.onClose()} />
-      <aside {...stylex.props(styles.drawer)} aria-label="Session details">
-        <div {...stylex.props(styles.head)}>
-          <h3 {...stylex.props(styles.title)}>{props.session?.title || 'Session details'}</h3>
+      <div {...stylex.attrs(styles.backdrop)} onClick={() => props.onClose()} />
+      <aside {...stylex.attrs(styles.drawer)} aria-label="Session details">
+        <div {...stylex.attrs(styles.head)}>
+          <h3 {...stylex.attrs(styles.title)}>{props.session?.title || 'Session details'}</h3>
           <button
-            {...stylex.props(styles.closeBtn)}
+            {...stylex.attrs(styles.closeBtn)}
             type="button"
             aria-label="Close drawer"
             onClick={() => props.onClose()}
@@ -266,7 +269,7 @@ export function SessionDrawer(props: SessionDrawerProps) {
             ✕
           </button>
         </div>
-        <div {...stylex.props(styles.body)}>
+        <div {...stylex.attrs(styles.body)}>
           <Show when={info()}>
             {(ctxInfo) => {
               const s = () => ctxInfo().s;
@@ -277,7 +280,7 @@ export function SessionDrawer(props: SessionDrawerProps) {
               return (
                 <>
                   <a
-                    {...stylex.props(styles.openLink)}
+                    {...stylex.attrs(styles.openLink)}
                     href={buildVscodeOpenUrl(s())}
                     onClick={(ev) => {
                       ev.preventDefault();
@@ -288,28 +291,28 @@ export function SessionDrawer(props: SessionDrawerProps) {
                   </a>
 
                   <Show when={s().lastTurnError && s().lastTurnError !== s().lastError}>
-                    <div {...stylex.props(styles.section)}>
-                      <div {...stylex.props(styles.sectionTitle)}>Last turn error</div>
-                      <div {...stylex.props(styles.errBox)}>{s().lastTurnError}</div>
+                    <div {...stylex.attrs(styles.section)}>
+                      <div {...stylex.attrs(styles.sectionTitle)}>Last turn error</div>
+                      <div {...stylex.attrs(styles.errBox)}>{s().lastTurnError}</div>
                     </div>
                   </Show>
 
                   <Show when={s().lastError}>
-                    <div {...stylex.props(styles.section)}>
-                      <div {...stylex.props(styles.sectionTitle)}>Last error</div>
-                      <div {...stylex.props(styles.errBox)}>{s().lastError}</div>
+                    <div {...stylex.attrs(styles.section)}>
+                      <div {...stylex.attrs(styles.sectionTitle)}>Last error</div>
+                      <div {...stylex.attrs(styles.errBox)}>{s().lastError}</div>
                     </div>
                   </Show>
 
-                  <div {...stylex.props(styles.section)}>
-                    <div {...stylex.props(styles.sectionTitle)}>Session info</div>
-                    <div {...stylex.props(styles.kvList)}>
-                      <div {...stylex.props(styles.kvRow)}>
-                        <span {...stylex.props(styles.kvK)}>Reply</span>
-                        <span {...stylex.props(styles.kvV)}>
-                          <span {...stylex.props(styles.pill)}>
+                  <div {...stylex.attrs(styles.section)}>
+                    <div {...stylex.attrs(styles.sectionTitle)}>Session info</div>
+                    <div {...stylex.attrs(styles.kvList)}>
+                      <div {...stylex.attrs(styles.kvRow)}>
+                        <span {...stylex.attrs(styles.kvK)}>Reply</span>
+                        <span {...stylex.attrs(styles.kvV)}>
+                          <span {...stylex.attrs(styles.pill)}>
                             <span
-                              {...stylex.props(
+                              {...stylex.attrs(
                                 styles.dot,
                                 ctxInfo().isReplyResponding && styles.dotAccent,
                                 ctxInfo().isReplyError && styles.dotDanger
@@ -319,12 +322,12 @@ export function SessionDrawer(props: SessionDrawerProps) {
                           </span>
                         </span>
                       </div>
-                      <div {...stylex.props(styles.kvRow)}>
-                        <span {...stylex.props(styles.kvK)}>Status</span>
-                        <span {...stylex.props(styles.kvV)}>
-                          <span {...stylex.props(styles.pill)}>
+                      <div {...stylex.attrs(styles.kvRow)}>
+                        <span {...stylex.attrs(styles.kvK)}>Status</span>
+                        <span {...stylex.attrs(styles.kvV)}>
+                          <span {...stylex.attrs(styles.pill)}>
                             <span
-                              {...stylex.props(
+                              {...stylex.attrs(
                                 styles.dot,
                                 ctxInfo().isStActive && styles.dotAccent,
                                 ctxInfo().isStWarn && styles.dotWarn,
@@ -335,24 +338,24 @@ export function SessionDrawer(props: SessionDrawerProps) {
                           </span>
                         </span>
                       </div>
-                      <div {...stylex.props(styles.kvRow)}>
-                        <span {...stylex.props(styles.kvK)}>Agent</span>
-                        <span {...stylex.props(styles.kvV)}>{s().agentId}</span>
+                      <div {...stylex.attrs(styles.kvRow)}>
+                        <span {...stylex.attrs(styles.kvK)}>Agent</span>
+                        <span {...stylex.attrs(styles.kvV)}>{s().agentId}</span>
                       </div>
-                      <div {...stylex.props(styles.kvRow)}>
-                        <span {...stylex.props(styles.kvK)}>Model</span>
-                        <span {...stylex.props(styles.kvV)}>{s().modelName || s().modelId || '—'}</span>
+                      <div {...stylex.attrs(styles.kvRow)}>
+                        <span {...stylex.attrs(styles.kvK)}>Model</span>
+                        <span {...stylex.attrs(styles.kvV)}>{s().modelName || s().modelId || '—'}</span>
                       </div>
-                      <div {...stylex.props(styles.kvRow)}>
-                        <span {...stylex.props(styles.kvK)}>Effort</span>
-                        <span {...stylex.props(styles.kvV)}>{s().effortLabel || s().effortId || '—'}</span>
+                      <div {...stylex.attrs(styles.kvRow)}>
+                        <span {...stylex.attrs(styles.kvK)}>Effort</span>
+                        <span {...stylex.attrs(styles.kvV)}>{s().effortLabel || s().effortId || '—'}</span>
                       </div>
-                      <div {...stylex.props(styles.kvRow)}>
-                        <span {...stylex.props(styles.kvK)}>Session ID</span>
-                        <span {...stylex.props(styles.kvV)}>
-                          <span {...stylex.props(styles.mono)} title={s().sessionId}>{s().sessionId}</span>
+                      <div {...stylex.attrs(styles.kvRow)}>
+                        <span {...stylex.attrs(styles.kvK)}>Session ID</span>
+                        <span {...stylex.attrs(styles.kvV)}>
+                          <span {...stylex.attrs(styles.mono)} title={s().sessionId}>{s().sessionId}</span>
                           <button
-                            {...stylex.props(styles.copyBtn)}
+                            {...stylex.attrs(styles.copyBtn)}
                             type="button"
                             onClick={() => props.onCopy(s().sessionId)}
                           >
@@ -360,12 +363,12 @@ export function SessionDrawer(props: SessionDrawerProps) {
                           </button>
                         </span>
                       </div>
-                      <div {...stylex.props(styles.kvRow)}>
-                        <span {...stylex.props(styles.kvK)}>Workspace</span>
-                        <span {...stylex.props(styles.kvV)}>
-                          <span {...stylex.props(styles.mono)} title={s().workspaceKey}>{s().workspaceKey}</span>
+                      <div {...stylex.attrs(styles.kvRow)}>
+                        <span {...stylex.attrs(styles.kvK)}>Workspace</span>
+                        <span {...stylex.attrs(styles.kvV)}>
+                          <span {...stylex.attrs(styles.mono)} title={s().workspaceKey}>{s().workspaceKey}</span>
                           <button
-                            {...stylex.props(styles.copyBtn)}
+                            {...stylex.attrs(styles.copyBtn)}
                             type="button"
                             onClick={() => props.onCopy(s().workspaceKey)}
                           >
@@ -373,43 +376,43 @@ export function SessionDrawer(props: SessionDrawerProps) {
                           </button>
                         </span>
                       </div>
-                      <div {...stylex.props(styles.kvRow)}>
-                        <span {...stylex.props(styles.kvK)}>Duration</span>
-                        <span {...stylex.props(styles.kvV)}>
+                      <div {...stylex.attrs(styles.kvRow)}>
+                        <span {...stylex.attrs(styles.kvK)}>Duration</span>
+                        <span {...stylex.attrs(styles.kvV)}>
                           {s().createdAt ? fmtSessionDuration(s().createdAt, props.now) : '—'}
                         </span>
                       </div>
                     </div>
                   </div>
 
-                  <div {...stylex.props(styles.section)}>
-                    <div {...stylex.props(styles.sectionTitle)}>Keepalive</div>
-                    <div {...stylex.props(styles.kvList)}>
-                      <div {...stylex.props(styles.kvRow)}>
-                        <span {...stylex.props(styles.kvK)}>Enabled</span>
-                        <span {...stylex.props(styles.kvV)}>{s().keepaliveEnabled ? 'On' : 'Off'}</span>
+                  <div {...stylex.attrs(styles.section)}>
+                    <div {...stylex.attrs(styles.sectionTitle)}>Keepalive</div>
+                    <div {...stylex.attrs(styles.kvList)}>
+                      <div {...stylex.attrs(styles.kvRow)}>
+                        <span {...stylex.attrs(styles.kvK)}>Enabled</span>
+                        <span {...stylex.attrs(styles.kvV)}>{s().keepaliveEnabled ? 'On' : 'Off'}</span>
                       </div>
-                      <div {...stylex.props(styles.kvRow)}>
-                        <span {...stylex.props(styles.kvK)}>Pings</span>
-                        <span {...stylex.props(styles.kvV)}>
+                      <div {...stylex.attrs(styles.kvRow)}>
+                        <span {...stylex.attrs(styles.kvK)}>Pings</span>
+                        <span {...stylex.attrs(styles.kvV)}>
                           {s().count} / {s().maxCount}
                         </span>
                       </div>
-                      <div {...stylex.props(styles.kvRow)}>
-                        <span {...stylex.props(styles.kvK)}>Idle since</span>
-                        <span {...stylex.props(styles.kvV)}>
+                      <div {...stylex.attrs(styles.kvRow)}>
+                        <span {...stylex.attrs(styles.kvK)}>Idle since</span>
+                        <span {...stylex.attrs(styles.kvV)}>
                           {s().idleSince
                             ? `${fmtTime(s().idleSince)} (${fmtAgo(s().idleSince, props.now)})`
                             : '—'}
                         </span>
                       </div>
-                      <div {...stylex.props(styles.kvRow)}>
-                        <span {...stylex.props(styles.kvK)}>Last ping</span>
-                        <span {...stylex.props(styles.kvV)}>{s().lastPingAt ? fmtTime(s().lastPingAt) : '—'}</span>
+                      <div {...stylex.attrs(styles.kvRow)}>
+                        <span {...stylex.attrs(styles.kvK)}>Last ping</span>
+                        <span {...stylex.attrs(styles.kvV)}>{s().lastPingAt ? fmtTime(s().lastPingAt) : '—'}</span>
                       </div>
-                      <div {...stylex.props(styles.kvRow)}>
-                        <span {...stylex.props(styles.kvK)}>Next ping</span>
-                        <span {...stylex.props(styles.kvV)}>
+                      <div {...stylex.attrs(styles.kvRow)}>
+                        <span {...stylex.attrs(styles.kvK)}>Next ping</span>
+                        <span {...stylex.attrs(styles.kvV)}>
                           {s().nextPingAt
                             ? `${fmtCountdown(s().nextPingAt, props.now)} (${fmtTime(s().nextPingAt)})`
                             : '—'}
@@ -420,30 +423,30 @@ export function SessionDrawer(props: SessionDrawerProps) {
 
                   <Show when={ctx()}>
                     {(c) => (
-                      <div {...stylex.props(styles.section)}>
-                        <div {...stylex.props(styles.sectionTitle)}>Context window</div>
-                        <div {...stylex.props(styles.kvList)}>
-                          <div {...stylex.props(styles.kvRow)}>
-                            <span {...stylex.props(styles.kvK)}>Used / limit</span>
-                            <span {...stylex.props(styles.kvV)}>
+                      <div {...stylex.attrs(styles.section)}>
+                        <div {...stylex.attrs(styles.sectionTitle)}>Context window</div>
+                        <div {...stylex.attrs(styles.kvList)}>
+                          <div {...stylex.attrs(styles.kvRow)}>
+                            <span {...stylex.attrs(styles.kvK)}>Used / limit</span>
+                            <span {...stylex.attrs(styles.kvV)}>
                               {fmtExact(c().usedTokens)} / {fmtExact(c().contextWindow)} ({c().usedPercent}%)
                             </span>
                           </div>
-                          <div {...stylex.props(styles.kvRow)}>
-                            <span {...stylex.props(styles.kvK)}>Avg cached</span>
-                            <span {...stylex.props(styles.kvV)}>
+                          <div {...stylex.attrs(styles.kvRow)}>
+                            <span {...stylex.attrs(styles.kvK)}>Avg cached</span>
+                            <span {...stylex.attrs(styles.kvV)}>
                               {c().avgCacheHitPercent != null ? `${c().avgCacheHitPercent}%` : '—'}
                             </span>
                           </div>
-                          <div {...stylex.props(styles.kvRow)}>
-                            <span {...stylex.props(styles.kvK)}>Last cached</span>
-                            <span {...stylex.props(styles.kvV)}>
+                          <div {...stylex.attrs(styles.kvRow)}>
+                            <span {...stylex.attrs(styles.kvK)}>Last cached</span>
+                            <span {...stylex.attrs(styles.kvV)}>
                               {c().lastCacheHitPercent != null ? `${c().lastCacheHitPercent}%` : '—'}
                             </span>
                           </div>
-                          <div {...stylex.props(styles.kvRow)}>
-                            <span {...stylex.props(styles.kvK)}>Speed</span>
-                            <span {...stylex.props(styles.kvV)}>
+                          <div {...stylex.attrs(styles.kvRow)}>
+                            <span {...stylex.attrs(styles.kvK)}>Speed</span>
+                            <span {...stylex.attrs(styles.kvV)}>
                               {c().tokensPerSecond != null ? `${c().tokensPerSecond!.toFixed(1)} tok/s` : '—'}
                             </span>
                           </div>
@@ -452,28 +455,28 @@ export function SessionDrawer(props: SessionDrawerProps) {
                     )}
                   </Show>
 
-                  <div {...stylex.props(styles.section)}>
-                    <div {...stylex.props(styles.sectionTitle)}>{RANGE_META[props.range].drawerTitle}</div>
-                    <div {...stylex.props(styles.kvList)}>
-                      <div {...stylex.props(styles.kvRow)}>
-                        <span {...stylex.props(styles.kvK)}>Total</span>
-                        <span {...stylex.props(styles.kvV)}>{fmtExact(ctxInfo().tot)}</span>
+                  <div {...stylex.attrs(styles.section)}>
+                    <div {...stylex.attrs(styles.sectionTitle)}>{RANGE_META[props.range].drawerTitle}</div>
+                    <div {...stylex.attrs(styles.kvList)}>
+                      <div {...stylex.attrs(styles.kvRow)}>
+                        <span {...stylex.attrs(styles.kvK)}>Total</span>
+                        <span {...stylex.attrs(styles.kvV)}>{fmtExact(ctxInfo().tot)}</span>
                       </div>
-                      <div {...stylex.props(styles.kvRow)}>
-                        <span {...stylex.props(styles.kvK)}>Cache hit</span>
-                        <span {...stylex.props(styles.kvV)}>{ctxInfo().hitRate}</span>
+                      <div {...stylex.attrs(styles.kvRow)}>
+                        <span {...stylex.attrs(styles.kvK)}>Cache hit</span>
+                        <span {...stylex.attrs(styles.kvV)}>{ctxInfo().hitRate}</span>
                       </div>
-                      <div {...stylex.props(styles.kvRow)}>
-                        <span {...stylex.props(styles.kvK)}>cached</span>
-                        <span {...stylex.props(styles.kvV)}>{fmtExact(su().cacheReadTokens)}</span>
+                      <div {...stylex.attrs(styles.kvRow)}>
+                        <span {...stylex.attrs(styles.kvK)}>cached</span>
+                        <span {...stylex.attrs(styles.kvV)}>{fmtExact(su().cacheReadTokens)}</span>
                       </div>
-                      <div {...stylex.props(styles.kvRow)}>
-                        <span {...stylex.props(styles.kvK)}>in</span>
-                        <span {...stylex.props(styles.kvV)}>{fmtExact(su().inputTokens)}</span>
+                      <div {...stylex.attrs(styles.kvRow)}>
+                        <span {...stylex.attrs(styles.kvK)}>in</span>
+                        <span {...stylex.attrs(styles.kvV)}>{fmtExact(su().inputTokens)}</span>
                       </div>
-                      <div {...stylex.props(styles.kvRow)}>
-                        <span {...stylex.props(styles.kvK)}>out</span>
-                        <span {...stylex.props(styles.kvV)}>{fmtExact(su().outputTokens)}</span>
+                      <div {...stylex.attrs(styles.kvRow)}>
+                        <span {...stylex.attrs(styles.kvK)}>out</span>
+                        <span {...stylex.attrs(styles.kvV)}>{fmtExact(su().outputTokens)}</span>
                       </div>
                     </div>
                   </div>

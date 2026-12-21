@@ -1,8 +1,8 @@
 import * as stylex from '@stylexjs/stylex';
 import { renderMermaidSVG } from 'beautiful-mermaid';
 import { marked, type Token, type Tokens } from 'marked';
-import { createMemo, createSignal, For, Match, onCleanup, onMount, Show, Switch, type JSX } from 'solid-js';
-import { Portal } from 'solid-js/web';
+import { createMemo, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js';
+import { Portal, type JSX } from '@solidjs/web';
 import { parseFileReference } from '@vscode-chat/shared/fileLink';
 import type { SlashCommandItem } from '@vscode-chat/shared/protocol';
 import { matchSlashCodeToken } from '../utils/slashTrigger';
@@ -284,7 +284,7 @@ function MermaidPreviewModal(props: {
   const zoomOut = () => setZoom((z) => Math.max(0.5, Math.round((z - 0.25) * 100) / 100));
   const zoomReset = () => setZoom(1);
 
-  onMount(() => {
+  onSettled(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -301,7 +301,7 @@ function MermaidPreviewModal(props: {
       }
     };
     document.addEventListener('keydown', onKeyDown);
-    onCleanup(() => document.removeEventListener('keydown', onKeyDown));
+    return () => document.removeEventListener('keydown', onKeyDown);
   });
 
   return (
@@ -310,39 +310,39 @@ function MermaidPreviewModal(props: {
         role="dialog"
         aria-modal="true"
         aria-label="Mermaid diagram fullscreen preview"
-        {...stylex.props(styles.modalBackdrop)}
+        {...stylex.attrs(styles.modalBackdrop)}
         onClick={() => props.onClose()}
       >
-        <div {...stylex.props(styles.modalTopBar)} onClick={(e) => e.stopPropagation()}>
-          <span {...stylex.props(styles.modalBadge)}>mermaid</span>
-          <div {...stylex.props(styles.modalControls)}>
-            <button type="button" {...stylex.props(styles.modalBtn)} onClick={zoomOut} title="Zoom out (-)">
+        <div {...stylex.attrs(styles.modalTopBar)} onClick={(e) => e.stopPropagation()}>
+          <span {...stylex.attrs(styles.modalBadge)}>mermaid</span>
+          <div {...stylex.attrs(styles.modalControls)}>
+            <button type="button" {...stylex.attrs(styles.modalBtn)} onClick={zoomOut} title="Zoom out (-)">
               -
             </button>
-            <span {...stylex.props(styles.modalZoomLabel)}>{`${Math.round(zoom() * 100)}%`}</span>
-            <button type="button" {...stylex.props(styles.modalBtn)} onClick={zoomIn} title="Zoom in (+)">
+            <span {...stylex.attrs(styles.modalZoomLabel)}>{`${Math.round(zoom() * 100)}%`}</span>
+            <button type="button" {...stylex.attrs(styles.modalBtn)} onClick={zoomIn} title="Zoom in (+)">
               +
             </button>
-            <button type="button" {...stylex.props(styles.modalBtn)} onClick={zoomReset} title="Reset (0)">
+            <button type="button" {...stylex.attrs(styles.modalBtn)} onClick={zoomReset} title="Reset (0)">
               Reset
             </button>
-            <button type="button" {...stylex.props(styles.modalBtn)} onClick={props.onCopy}>
+            <button type="button" {...stylex.attrs(styles.modalBtn)} onClick={props.onCopy}>
               {props.copied ? 'Copied' : 'Copy'}
             </button>
             <button
               type="button"
               aria-label="Close preview"
               title="Close (Esc)"
-              {...stylex.props(styles.modalCloseBtn)}
+              {...stylex.attrs(styles.modalCloseBtn)}
               onClick={() => props.onClose()}
             >
               <CloseIcon size={13} />
             </button>
           </div>
         </div>
-        <div {...stylex.props(styles.modalStage)} onClick={(e) => e.stopPropagation()}>
+        <div {...stylex.attrs(styles.modalStage)} onClick={(e) => e.stopPropagation()}>
           <div
-            {...stylex.props(styles.modalSvgInner)}
+            {...stylex.attrs(styles.modalSvgInner)}
             style={{ zoom: String(zoom()) }}
             innerHTML={props.svg}
           />
@@ -377,27 +377,27 @@ function MermaidBlock(props: { text: string }) {
   };
 
   return (
-    <div {...stylex.props(styles.codeBlock)}>
-      <div {...stylex.props(styles.codeHeader)}>
+    <div {...stylex.attrs(styles.codeBlock)}>
+      <div {...stylex.attrs(styles.codeHeader)}>
         <span>mermaid</span>
-        <div {...stylex.props(styles.headerActions)}>
+        <div {...stylex.attrs(styles.headerActions)}>
           <Show when={rendered().svg !== null}>
             <button
               type="button"
-              {...stylex.props(styles.copyBtn)}
+              {...stylex.attrs(styles.copyBtn)}
               onClick={() => setFullscreen(true)}
             >
               Fullscreen
             </button>
             <button
               type="button"
-              {...stylex.props(styles.copyBtn)}
+              {...stylex.attrs(styles.copyBtn)}
               onClick={() => setShowSource((v) => !v)}
             >
               {showSource() ? 'Diagram' : 'Source'}
             </button>
           </Show>
-          <button type="button" {...stylex.props(styles.copyBtn)} onClick={handleCopy}>
+          <button type="button" {...stylex.attrs(styles.copyBtn)} onClick={handleCopy}>
             {copied() ? 'Copied' : 'Copy'}
           </button>
         </div>
@@ -407,18 +407,18 @@ function MermaidBlock(props: { text: string }) {
         fallback={
           <>
             <Show when={rendered().error !== null}>
-              <div {...stylex.props(styles.mermaidError)}>
+              <div {...stylex.attrs(styles.mermaidError)}>
                 {`Mermaid render fallback: ${rendered().error}`}
               </div>
             </Show>
-            <pre {...stylex.props(styles.pre)}>
+            <pre {...stylex.attrs(styles.pre)}>
               <code>{props.text}</code>
             </pre>
           </>
         }
       >
         <div
-          {...stylex.props(styles.mermaidWrap)}
+          {...stylex.attrs(styles.mermaidWrap)}
           title="Click to open fullscreen"
           onClick={() => setFullscreen(true)}
           innerHTML={rendered().svg ?? ''}
@@ -447,14 +447,14 @@ function CodeBlock(props: { lang?: string; text: string }) {
   };
 
   return (
-    <div {...stylex.props(styles.codeBlock)}>
-      <div {...stylex.props(styles.codeHeader)}>
+    <div {...stylex.attrs(styles.codeBlock)}>
+      <div {...stylex.attrs(styles.codeHeader)}>
         <span>{props.lang || 'text'}</span>
-        <button type="button" {...stylex.props(styles.copyBtn)} onClick={handleCopy}>
+        <button type="button" {...stylex.attrs(styles.copyBtn)} onClick={handleCopy}>
           {copied() ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre {...stylex.props(styles.pre)}>
+      <pre {...stylex.attrs(styles.pre)}>
         <code>{props.text}</code>
       </pre>
     </div>
@@ -506,7 +506,7 @@ function renderInlineTokens(
                 return (
                   <button
                     type="button"
-                    {...stylex.props(styles.inlineCodeBtn)}
+                    {...stylex.attrs(styles.inlineCodeBtn)}
                     title={`Insert ${slashMatch.insertText} into composer`}
                     onClick={() => ctx?.onInsertSlash?.(slashMatch.insertText)}
                   >
@@ -519,7 +519,7 @@ function renderInlineTokens(
                 return (
                   <button
                     type="button"
-                    {...stylex.props(styles.inlineCodeBtn)}
+                    {...stylex.attrs(styles.inlineCodeBtn)}
                     onClick={() =>
                       ctx?.onOpenFile?.({
                         path: target.path,
@@ -532,7 +532,7 @@ function renderInlineTokens(
                   </button>
                 );
               }
-              return <code {...stylex.props(styles.inlineCode)}>{codeText}</code>;
+              return <code {...stylex.attrs(styles.inlineCode)}>{codeText}</code>;
             })()}
           </Match>
           <Match when={token.type === 'br'}>
@@ -551,7 +551,7 @@ function renderInlineTokens(
                 return (
                   <a
                     href="#"
-                    {...stylex.props(styles.link)}
+                    {...stylex.attrs(styles.link)}
                     onClick={(e) => {
                       e.preventDefault();
                       ctx?.onOpenFile?.({
@@ -570,7 +570,7 @@ function renderInlineTokens(
                   href={linkToken.href}
                   target="_blank"
                   rel="noreferrer"
-                  {...stylex.props(styles.link)}
+                  {...stylex.attrs(styles.link)}
                 >
                   {renderInlineTokens(linkToken.tokens, ctx)}
                 </a>
@@ -596,26 +596,26 @@ function renderBlockToken(token: Token, ctx?: InlineRenderContext): JSX.Element 
     case 'html':
       return isHtmlCommentToken(token)
         ? null
-        : <p {...stylex.props(styles.paragraph)}>{token.raw}</p>;
+        : <p {...stylex.attrs(styles.paragraph)}>{token.raw}</p>;
     case 'heading': {
       const h = token as Tokens.Heading;
       const sizeStyle =
         h.depth === 1 ? styles.h1 : h.depth === 2 ? styles.h2 : styles.h3;
       return (
-        <div {...stylex.props(styles.heading, sizeStyle)}>
+        <div {...stylex.attrs(styles.heading, sizeStyle)}>
           {renderInlineTokens(h.tokens, ctx)}
         </div>
       );
     }
     case 'paragraph':
       return (
-        <p {...stylex.props(styles.paragraph)}>
+        <p {...stylex.attrs(styles.paragraph)}>
           {renderInlineTokens((token as Tokens.Paragraph).tokens, ctx)}
         </p>
       );
     case 'text':
       return (
-        <p {...stylex.props(styles.paragraph)}>
+        <p {...stylex.attrs(styles.paragraph)}>
           {'tokens' in token && token.tokens
             ? renderInlineTokens(token.tokens, ctx)
             : (token as Tokens.Text).text}
@@ -631,7 +631,7 @@ function renderBlockToken(token: Token, ctx?: InlineRenderContext): JSX.Element 
     case 'blockquote': {
       const bq = token as Tokens.Blockquote;
       return (
-        <blockquote {...stylex.props(styles.blockquote)}>
+        <blockquote {...stylex.attrs(styles.blockquote)}>
           <For each={bq.tokens}>{(child) => renderBlockToken(child, ctx)}</For>
         </blockquote>
       );
@@ -648,23 +648,23 @@ function renderBlockToken(token: Token, ctx?: InlineRenderContext): JSX.Element 
         </For>
       );
       return list.ordered ? (
-        <ol {...stylex.props(styles.list)}>{items}</ol>
+        <ol {...stylex.attrs(styles.list)}>{items}</ol>
       ) : (
-        <ul {...stylex.props(styles.list)}>{items}</ul>
+        <ul {...stylex.attrs(styles.list)}>{items}</ul>
       );
     }
     case 'hr':
-      return <hr {...stylex.props(styles.hr)} />;
+      return <hr {...stylex.attrs(styles.hr)} />;
     case 'table': {
       const table = token as Tokens.Table;
       return (
-        <div {...stylex.props(styles.tableWrap)}>
-          <table {...stylex.props(styles.table)}>
+        <div {...stylex.attrs(styles.tableWrap)}>
+          <table {...stylex.attrs(styles.table)}>
             <thead>
               <tr>
                 <For each={table.header}>
                   {(cell) => (
-                    <th {...stylex.props(styles.th)}>
+                    <th {...stylex.attrs(styles.th)}>
                       {renderInlineTokens(cell.tokens, ctx)}
                     </th>
                   )}
@@ -677,7 +677,7 @@ function renderBlockToken(token: Token, ctx?: InlineRenderContext): JSX.Element 
                   <tr>
                     <For each={row}>
                       {(cell) => (
-                        <td {...stylex.props(styles.td)}>
+                        <td {...stylex.attrs(styles.td)}>
                           {renderInlineTokens(cell.tokens, ctx)}
                         </td>
                       )}
@@ -691,7 +691,7 @@ function renderBlockToken(token: Token, ctx?: InlineRenderContext): JSX.Element 
       );
     }
     default:
-      return <p {...stylex.props(styles.paragraph)}>{token.raw}</p>;
+      return <p {...stylex.attrs(styles.paragraph)}>{token.raw}</p>;
   }
 }
 
@@ -706,7 +706,7 @@ export function MarkdownRenderer(props: {
   );
 
   return (
-    <div {...stylex.props(styles.root)}>
+    <div {...stylex.attrs(styles.root)}>
       <For each={tokens()}>
         {(token) =>
           renderBlockToken(token, {

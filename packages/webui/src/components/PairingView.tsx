@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { For, Show, createMemo, createSignal, onMount } from 'solid-js';
+import { For, Show, createMemo, createSignal, onSettled } from 'solid-js';
 import { renderSVG } from 'uqr';
 import type { AuthState, KnownWorkspaceItem, PairingOverview } from '../types';
 import { rpcCall } from '../api';
@@ -580,7 +580,7 @@ export function PairingView(props: PairingViewProps) {
     }
   };
 
-  onMount(() => {
+  onSettled(() => {
     void loadPairing();
     void props.onRefreshWorkspaces();
   });
@@ -673,23 +673,23 @@ export function PairingView(props: PairingViewProps) {
   };
 
   return (
-    <div {...stylex.props(styles.page)}>
-      <section {...stylex.props(styles.section)}>
-        <div {...stylex.props(styles.sectionHead)}>
-          <div {...stylex.props(styles.sectionHeadLeft)}>
-            <div {...stylex.props(styles.titleRow)}>
-              <h2 {...stylex.props(styles.title)}>Workspaces</h2>
-              <span {...stylex.props(styles.count)}>{props.workspaces.length}</span>
+    <div {...stylex.attrs(styles.page)}>
+      <section {...stylex.attrs(styles.section)}>
+        <div {...stylex.attrs(styles.sectionHead)}>
+          <div {...stylex.attrs(styles.sectionHeadLeft)}>
+            <div {...stylex.attrs(styles.titleRow)}>
+              <h2 {...stylex.attrs(styles.title)}>Workspaces</h2>
+              <span {...stylex.attrs(styles.count)}>{props.workspaces.length}</span>
             </div>
-            <p {...stylex.props(styles.desc)}>
+            <p {...stylex.attrs(styles.desc)}>
               Tracked workspaces plus any folder paths you add manually.
             </p>
           </div>
         </div>
 
-        <form {...stylex.props(styles.formRow)} onSubmit={(ev) => void addWorkspace(ev)}>
+        <form {...stylex.attrs(styles.formRow)} onSubmit={(ev) => void addWorkspace(ev)}>
           <input
-            {...stylex.props(styles.input, styles.inputMono)}
+            {...stylex.attrs(styles.input, styles.inputMono)}
             type="text"
             placeholder="/path/to/project"
             autocapitalize="none"
@@ -698,7 +698,7 @@ export function PairingView(props: PairingViewProps) {
             onInput={(ev) => setNewPath(ev.currentTarget.value)}
           />
           <button
-            {...stylex.props(styles.btn, styles.btnPrimary)}
+            {...stylex.attrs(styles.btn, styles.btnPrimary)}
             type="submit"
             disabled={busy() || !newPath().trim()}
           >
@@ -706,44 +706,44 @@ export function PairingView(props: PairingViewProps) {
           </button>
         </form>
 
-        <div {...stylex.props(styles.sheet)}>
+        <div {...stylex.attrs(styles.sheet)}>
           <For
             each={props.workspaces}
-            fallback={<p {...stylex.props(styles.emptyState)}>No workspaces registered yet.</p>}
+            fallback={<p {...stylex.attrs(styles.emptyState)}>No workspaces registered yet.</p>}
           >
             {(ws, idx) => (
-              <div {...stylex.props(styles.listItem, idx() > 0 && styles.listItemDivider)}>
-                <div {...stylex.props(styles.itemLeading)}>
-                  <span {...stylex.props(styles.itemIconBox)}>
+              <div {...stylex.attrs(styles.listItem, idx() > 0 && styles.listItemDivider)}>
+                <div {...stylex.attrs(styles.itemLeading)}>
+                  <span {...stylex.attrs(styles.itemIconBox)}>
                     <FolderIcon />
                   </span>
-                  <div {...stylex.props(styles.itemMain)}>
-                    <div {...stylex.props(styles.itemTitleRow)}>
-                      <span {...stylex.props(styles.itemTitle)} title={ws.name}>
+                  <div {...stylex.attrs(styles.itemMain)}>
+                    <div {...stylex.attrs(styles.itemTitleRow)}>
+                      <span {...stylex.attrs(styles.itemTitle)} title={ws.name}>
                         {ws.name}
                       </span>
                       <Show when={ws.isActive}>
-                        <span {...stylex.props(styles.activeBadge)}>
-                          <span {...stylex.props(styles.activeDot)} />
+                        <span {...stylex.attrs(styles.activeBadge)}>
+                          <span {...stylex.attrs(styles.activeDot)} />
                           active
                         </span>
                       </Show>
                     </div>
-                    <span {...stylex.props(styles.itemSub)} title={ws.cwd}>
+                    <span {...stylex.attrs(styles.itemSub)} title={ws.cwd}>
                       {ws.cwd}
                     </span>
                   </div>
                 </div>
-                <div {...stylex.props(styles.itemActions)}>
+                <div {...stylex.attrs(styles.itemActions)}>
                   <button
-                    {...stylex.props(styles.btn, styles.btnSm)}
+                    {...stylex.attrs(styles.btn, styles.btnSm)}
                     type="button"
                     onClick={() => props.onOpenWorkspaceChat(ws.cwd)}
                   >
                     Chat
                   </button>
                   <button
-                    {...stylex.props(styles.btn, styles.btnSm, styles.btnGhostDanger)}
+                    {...stylex.attrs(styles.btn, styles.btnSm, styles.btnGhostDanger)}
                     type="button"
                     disabled={busy()}
                     onClick={() => void removeWorkspace(ws.cwd)}
@@ -760,16 +760,16 @@ export function PairingView(props: PairingViewProps) {
       <Show
         when={props.auth.isLoopback}
         fallback={
-          <section {...stylex.props(styles.section)}>
-            <div {...stylex.props(styles.fallbackCard)}>
-              <div {...stylex.props(styles.sectionHeadLeft)}>
-                <h2 {...stylex.props(styles.title)}>Paired device</h2>
-                <p {...stylex.props(styles.desc)}>
+          <section {...stylex.attrs(styles.section)}>
+            <div {...stylex.attrs(styles.fallbackCard)}>
+              <div {...stylex.attrs(styles.sectionHeadLeft)}>
+                <h2 {...stylex.attrs(styles.title)}>Paired device</h2>
+                <p {...stylex.attrs(styles.desc)}>
                   Token management is only available from localhost on your computer.
                 </p>
               </div>
               <button
-                {...stylex.props(styles.btn, styles.btnSm, styles.btnDangerSubtle)}
+                {...stylex.attrs(styles.btn, styles.btnSm, styles.btnDangerSubtle)}
                 type="button"
                 onClick={() => void logout()}
               >
@@ -779,52 +779,52 @@ export function PairingView(props: PairingViewProps) {
           </section>
         }
       >
-        <section {...stylex.props(styles.section)}>
-          <div {...stylex.props(styles.sectionHead)}>
-            <div {...stylex.props(styles.sectionHeadLeft)}>
-              <div {...stylex.props(styles.titleRow)}>
-                <h2 {...stylex.props(styles.title)}>LAN Access & Phone Pairing</h2>
-                <span {...stylex.props(styles.count)}>{tokens().length}</span>
+        <section {...stylex.attrs(styles.section)}>
+          <div {...stylex.attrs(styles.sectionHead)}>
+            <div {...stylex.attrs(styles.sectionHeadLeft)}>
+              <div {...stylex.attrs(styles.titleRow)}>
+                <h2 {...stylex.attrs(styles.title)}>LAN Access & Phone Pairing</h2>
+                <span {...stylex.attrs(styles.count)}>{tokens().length}</span>
               </div>
-              <p {...stylex.props(styles.desc)}>
+              <p {...stylex.attrs(styles.desc)}>
                 Allow devices on the same WiFi to connect with a revocable pairing token.
               </p>
             </div>
             <button
-              {...stylex.props(styles.switchBtn, lanEnabled() && styles.switchBtnOn)}
+              {...stylex.attrs(styles.switchBtn, lanEnabled() && styles.switchBtnOn)}
               type="button"
               role="switch"
-              aria-checked={lanEnabled()}
+              aria-checked={lanEnabled() ? 'true' : 'false'}
               disabled={busy()}
               onClick={() => void toggleLan()}
             >
               <span>{lanEnabled() ? 'LAN on' : 'LAN off'}</span>
-              <span {...stylex.props(styles.switchTrack, lanEnabled() && styles.switchTrackOn)}>
-                <span {...stylex.props(styles.switchThumb, lanEnabled() && styles.switchThumbOn)} />
+              <span {...stylex.attrs(styles.switchTrack, lanEnabled() && styles.switchTrackOn)}>
+                <span {...stylex.attrs(styles.switchThumb, lanEnabled() && styles.switchThumbOn)} />
               </span>
             </button>
           </div>
 
           <Show when={pairing()?.lan.bindHost === '127.0.0.1'}>
-            <div {...stylex.props(styles.noteBanner)} role="status">
+            <div {...stylex.attrs(styles.noteBanner)} role="status">
               <WarnIcon />
               <span>
-                Daemon is bound to <code {...stylex.props(styles.inlineCode)}>127.0.0.1</code>. Start{' '}
-                <code {...stylex.props(styles.inlineCode)}>duneagent --host 0.0.0.0</code> to accept WiFi connections.
+                Daemon is bound to <code {...stylex.attrs(styles.inlineCode)}>127.0.0.1</code>. Start{' '}
+                <code {...stylex.attrs(styles.inlineCode)}>duneagent --host 0.0.0.0</code> to accept WiFi connections.
               </span>
             </div>
           </Show>
 
-          <form {...stylex.props(styles.formRow)} onSubmit={(ev) => void createToken(ev)}>
+          <form {...stylex.attrs(styles.formRow)} onSubmit={(ev) => void createToken(ev)}>
             <input
-              {...stylex.props(styles.input)}
+              {...stylex.attrs(styles.input)}
               type="text"
               placeholder="Device label (e.g. iPhone)"
               value={label()}
               onInput={(ev) => setLabel(ev.currentTarget.value)}
             />
             <button
-              {...stylex.props(styles.btn, styles.btnPrimary)}
+              {...stylex.attrs(styles.btn, styles.btnPrimary)}
               type="submit"
               disabled={busy()}
             >
@@ -835,20 +835,20 @@ export function PairingView(props: PairingViewProps) {
 
           <Show when={createdUrl()}>
             {(url) => (
-              <div {...stylex.props(styles.qrBox)}>
+              <div {...stylex.attrs(styles.qrBox)}>
                 {/* eslint-disable-next-line solid/no-innerhtml */}
-                <div {...stylex.props(styles.qrSvgWrap)} innerHTML={qrSvg()} />
-                <div {...stylex.props(styles.qrMeta)}>
-                  <div {...stylex.props(styles.qrHeading)}>
-                    <div {...stylex.props(styles.title)}>Scan on your phone</div>
-                    <p {...stylex.props(styles.desc)}>
+                <div {...stylex.attrs(styles.qrSvgWrap)} innerHTML={qrSvg()} />
+                <div {...stylex.attrs(styles.qrMeta)}>
+                  <div {...stylex.attrs(styles.qrHeading)}>
+                    <div {...stylex.attrs(styles.title)}>Scan on your phone</div>
+                    <p {...stylex.attrs(styles.desc)}>
                       Make sure your device is on the same WiFi network.
                     </p>
                   </div>
-                  <div {...stylex.props(styles.urlText)}>{url()}</div>
-                  <div {...stylex.props(styles.qrActions)}>
+                  <div {...stylex.attrs(styles.urlText)}>{url()}</div>
+                  <div {...stylex.attrs(styles.qrActions)}>
                     <button
-                      {...stylex.props(styles.btn, styles.btnSm)}
+                      {...stylex.attrs(styles.btn, styles.btnSm)}
                       type="button"
                       onClick={() => props.onCopy(url(), 'Pairing link copied')}
                     >
@@ -856,7 +856,7 @@ export function PairingView(props: PairingViewProps) {
                       Copy link
                     </button>
                     <button
-                      {...stylex.props(styles.btn, styles.btnSm, styles.btnGhost)}
+                      {...stylex.attrs(styles.btn, styles.btnSm, styles.btnGhost)}
                       type="button"
                       onClick={() => setCreatedUrl(null)}
                     >
@@ -868,21 +868,21 @@ export function PairingView(props: PairingViewProps) {
             )}
           </Show>
 
-          <div {...stylex.props(styles.sheet)}>
+          <div {...stylex.attrs(styles.sheet)}>
             <For
               each={tokens()}
-              fallback={<p {...stylex.props(styles.emptyState)}>No pairing tokens created yet.</p>}
+              fallback={<p {...stylex.attrs(styles.emptyState)}>No pairing tokens created yet.</p>}
             >
               {(tok, idx) => (
-                <div {...stylex.props(styles.listItem, idx() > 0 && styles.listItemDivider)}>
-                  <div {...stylex.props(styles.itemLeading)}>
-                    <span {...stylex.props(styles.itemIconBox)}>
+                <div {...stylex.attrs(styles.listItem, idx() > 0 && styles.listItemDivider)}>
+                  <div {...stylex.attrs(styles.itemLeading)}>
+                    <span {...stylex.attrs(styles.itemIconBox)}>
                       <PhoneIcon />
                     </span>
-                    <div {...stylex.props(styles.itemMain)}>
-                      <span {...stylex.props(styles.itemTitle)}>{tok.label}</span>
-                      <div {...stylex.props(styles.itemMeta)}>
-                        <span {...stylex.props(styles.tokenChip)}>{tok.tokenPrefix}…</span>
+                    <div {...stylex.attrs(styles.itemMain)}>
+                      <span {...stylex.attrs(styles.itemTitle)}>{tok.label}</span>
+                      <div {...stylex.attrs(styles.itemMeta)}>
+                        <span {...stylex.attrs(styles.tokenChip)}>{tok.tokenPrefix}…</span>
                         <span>created {fmtAgo(tok.createdAt)}</span>
                         <Show when={tok.lastUsedAt}>
                           <span>· used {fmtAgo(tok.lastUsedAt)}</span>
@@ -890,9 +890,9 @@ export function PairingView(props: PairingViewProps) {
                       </div>
                     </div>
                   </div>
-                  <div {...stylex.props(styles.itemActions)}>
+                  <div {...stylex.attrs(styles.itemActions)}>
                     <button
-                      {...stylex.props(styles.btn, styles.btnSm, styles.btnGhostDanger)}
+                      {...stylex.attrs(styles.btn, styles.btnSm, styles.btnGhostDanger)}
                       type="button"
                       disabled={busy()}
                       onClick={() => void revokeToken(tok.id)}

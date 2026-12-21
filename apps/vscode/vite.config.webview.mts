@@ -1,5 +1,5 @@
 import { defineConfig } from 'vite';
-import solidPlugin from 'vite-plugin-solid';
+import solidPlugin from '@solidjs/vite-plugin';
 import stylex from '@stylexjs/unplugin';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createSignal, onCleanup, onSettled, Show } from 'solid-js';
 import {
   ActiveStepsBar,
   ChatHostProvider,
@@ -240,13 +240,15 @@ export function App() {
     requestNewSession();
   };
 
-  createEffect(() => {
-    const sid = chatState.activeSessionId;
-    if (focusAfterNewSession && sid && sid !== sessionIdBeforeNew) {
-      focusAfterNewSession = false;
-      requestComposerFocus();
+  createEffect(
+    () => chatState.activeSessionId,
+    (sid) => {
+      if (focusAfterNewSession && sid && sid !== sessionIdBeforeNew) {
+        focusAfterNewSession = false;
+        requestComposerFocus();
+      }
     }
-  });
+  );
 
   const insertQuote = (text: string, prompt?: string) => {
     const trimmed = text.trim();
@@ -272,7 +274,7 @@ export function App() {
     setPendingDraft({ seq: ++draftSeq, text: trimmed, mode: 'insert' });
   };
 
-  onMount(() => {
+  onSettled(() => {
     const dispose = onExtensionMessage((message) => {
       if (message.type === 'host/focusComposer') {
         requestComposerFocus();
@@ -285,7 +287,7 @@ export function App() {
     });
     postToExtension({ type: 'webview/ready' });
     requestComposerFocus();
-    onCleanup(dispose);
+    return dispose;
   });
 
   const activeTurns = () => getActiveSession()?.turns ?? [];
@@ -387,20 +389,20 @@ export function App() {
   return (
     <ChatHostProvider host={vscodeHost}>
     <div
-      {...stylex.props(styles.shell)}
+      {...stylex.attrs(styles.shell)}
       style={{ '--chat-font-size': `${chatState.settings.fontSize}px` }}
     >
-      <header {...stylex.props(styles.header)}>
-        <div {...stylex.props(styles.headerLeft)}>
+      <header {...stylex.attrs(styles.header)}>
+        <div {...stylex.attrs(styles.headerLeft)}>
           <span
-            {...stylex.props(styles.title)}
+            {...stylex.attrs(styles.title)}
             title={getActiveSession()?.title ?? 'New Thread'}
           >
             {getActiveSession()?.title ?? 'New Thread'}
           </span>
         </div>
 
-        <div {...stylex.props(styles.headerActions)}>
+        <div {...stylex.attrs(styles.headerActions)}>
           <Show when={chatState.activeSessionId}>
             {(sid) => (
               <button
@@ -411,7 +413,7 @@ export function App() {
                     : 'Copy session read prompt for external agent'
                 }
                 aria-label="Copy session read prompt"
-                {...stylex.props(styles.ghostBtn, styles.ghostIconBtn)}
+                {...stylex.attrs(styles.ghostBtn, styles.ghostIconBtn)}
                 onClick={() => {
                   void copySessionReadPrompt(sid(), getActiveSession()?.title).then((ok) => {
                     if (!ok) return;
@@ -436,8 +438,8 @@ export function App() {
             type="button"
             title="Session history"
             aria-haspopup="menu"
-            aria-expanded={historyOpen()}
-            {...stylex.props(styles.ghostBtn, historyOpen() && styles.ghostBtnActive)}
+            aria-expanded={historyOpen() ? 'true' : 'false'}
+            {...stylex.attrs(styles.ghostBtn, historyOpen() && styles.ghostBtnActive)}
             onClick={() => setHistoryOpen((prev) => !prev)}
           >
             <HistoryIcon size={13} />
@@ -446,7 +448,7 @@ export function App() {
           <button
             type="button"
             title="New thread"
-            {...stylex.props(styles.ghostBtn)}
+            {...stylex.attrs(styles.ghostBtn)}
             onClick={startNewSession}
           >
             <PlusIcon size={13} />
@@ -456,7 +458,7 @@ export function App() {
             type="button"
             title="Settings"
             aria-label="Open VSCode Chat settings"
-            {...stylex.props(styles.ghostBtn, styles.ghostIconBtn)}
+            {...stylex.attrs(styles.ghostBtn, styles.ghostIconBtn)}
             onClick={() => postToExtension({ type: 'webview/openSettings' })}
           >
             <SettingsIcon size={13} />
@@ -465,7 +467,7 @@ export function App() {
             type="button"
             title="Open new chat tab"
             aria-label="Open new chat tab"
-            {...stylex.props(styles.ghostBtn, styles.ghostIconBtn)}
+            {...stylex.attrs(styles.ghostBtn, styles.ghostIconBtn)}
             onClick={() => postToExtension({ type: 'webview/openTab' })}
           >
             <OpenTabIcon size={13} />
@@ -498,10 +500,10 @@ export function App() {
           <Show
             when={isLoadingActiveSession()}
             fallback={
-              <div {...stylex.props(styles.heroStage)}>
-                <div {...stylex.props(styles.heroHeader)}>
-                  <div {...stylex.props(styles.heroTitle)}>What can I help you build?</div>
-                  <div {...stylex.props(styles.heroSubtitle)}>
+              <div {...stylex.attrs(styles.heroStage)}>
+                <div {...stylex.attrs(styles.heroHeader)}>
+                  <div {...stylex.attrs(styles.heroTitle)}>What can I help you build?</div>
+                  <div {...stylex.attrs(styles.heroSubtitle)}>
                     Ask about your workspace, edit files, or inspect diffs directly in VSCode.
                   </div>
                 </div>
@@ -509,8 +511,8 @@ export function App() {
               </div>
             }
           >
-            <div {...stylex.props(styles.loadingStage)} role="status" aria-live="polite">
-              <div {...stylex.props(styles.loadingSpinner)} />
+            <div {...stylex.attrs(styles.loadingStage)} role="status" aria-live="polite">
+              <div {...stylex.attrs(styles.loadingSpinner)} />
               <span>Loading session history…</span>
             </div>
             {renderComposer(false)}

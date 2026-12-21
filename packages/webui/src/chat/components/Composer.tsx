@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createSignal, For, onCleanup, onSettled, Show } from 'solid-js';
 import type {
   AcpConnectionState,
   AgentDescriptor,
@@ -1201,7 +1201,7 @@ export function Composer(props: {
   let fileInputRef: HTMLInputElement | undefined;
   let focusScrollTimer: number | undefined;
 
-  onMount(() => {
+  onSettled(() => {
     const onPointerDown = (e: PointerEvent) => {
       if (pickerOpen() && pickerGroupRef && !pickerGroupRef.contains(e.target as Node)) {
         setPickerOpen(false);
@@ -1272,7 +1272,7 @@ export function Composer(props: {
     window.addEventListener('dragend', resetDrag, true);
     window.addEventListener('blur', resetDrag);
     window.addEventListener('pointerdown', resetDrag, true);
-    onCleanup(() => {
+    return () => {
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('dragstart', onDocumentDragStart, true);
@@ -1283,97 +1283,105 @@ export function Composer(props: {
       window.removeEventListener('dragend', resetDrag, true);
       window.removeEventListener('blur', resetDrag);
       window.removeEventListener('pointerdown', resetDrag, true);
-    });
+    };
   });
 
   let lastHandledQuoteSeq = 0;
-  createEffect(() => {
-    const incoming = props.pendingQuote;
-    if (!incoming || incoming.seq === lastHandledQuoteSeq) {
-      return;
-    }
-    lastHandledQuoteSeq = incoming.seq;
-    const quotedBlock = incoming.text
-      .split('\n')
-      .map((line) => `> ${line}`)
-      .join('\n');
-    const current = text();
-    const start =
-      textareaRef && document.activeElement === textareaRef
-        ? (textareaRef.selectionStart ?? current.length)
-        : current.length;
-    const end =
-      textareaRef && document.activeElement === textareaRef
-        ? (textareaRef.selectionEnd ?? start)
-        : current.length;
-    const before = current.slice(0, start);
-    const after = current.slice(end);
-    const leadingSep =
-      before.length === 0 ? '' : before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
-    const suffix = incoming.prompt?.trim() ? `${incoming.prompt.trim()} ` : '';
-    const inserted = `${leadingSep}${quotedBlock}\n\n${suffix}`;
-    const nextValue = `${before}${inserted}${after}`;
-    const nextCursor = before.length + inserted.length;
-    setText(nextValue);
-    props.onPendingQuoteHandled?.();
-    queueMicrotask(() => {
-      if (!textareaRef) {
+  createEffect(
+    () => props.pendingQuote,
+    (incoming) => {
+      if (!incoming || incoming.seq === lastHandledQuoteSeq) {
         return;
       }
-      resize();
-      textareaRef.focus();
-      textareaRef.setSelectionRange(nextCursor, nextCursor);
-      textareaRef.scrollTop = textareaRef.scrollHeight;
-    });
-  });
+      lastHandledQuoteSeq = incoming.seq;
+      const quotedBlock = incoming.text
+        .split('\n')
+        .map((line) => `> ${line}`)
+        .join('\n');
+      const current = text();
+      const start =
+        textareaRef && document.activeElement === textareaRef
+          ? (textareaRef.selectionStart ?? current.length)
+          : current.length;
+      const end =
+        textareaRef && document.activeElement === textareaRef
+          ? (textareaRef.selectionEnd ?? start)
+          : current.length;
+      const before = current.slice(0, start);
+      const after = current.slice(end);
+      const leadingSep =
+        before.length === 0 ? '' : before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+      const suffix = incoming.prompt?.trim() ? `${incoming.prompt.trim()} ` : '';
+      const inserted = `${leadingSep}${quotedBlock}\n\n${suffix}`;
+      const nextValue = `${before}${inserted}${after}`;
+      const nextCursor = before.length + inserted.length;
+      setText(nextValue);
+      props.onPendingQuoteHandled?.();
+      queueMicrotask(() => {
+        if (!textareaRef) {
+          return;
+        }
+        resize();
+        textareaRef.focus();
+        textareaRef.setSelectionRange(nextCursor, nextCursor);
+        textareaRef.scrollTop = textareaRef.scrollHeight;
+      });
+    }
+  );
 
   let lastHandledDraftSeq = 0;
-  createEffect(() => {
-    const incoming = props.pendingDraft;
-    if (!incoming || incoming.seq === lastHandledDraftSeq) {
-      return;
-    }
-    lastHandledDraftSeq = incoming.seq;
-    let nextText = incoming.text;
-    if (incoming.mode === 'insert') {
-      const base = text().trimEnd();
-      nextText = base ? `${base} ${incoming.text} ` : `${incoming.text} `;
-    }
-    setText(nextText);
-    props.onPendingDraftHandled?.();
-    queueMicrotask(() => {
-      if (!textareaRef) {
+  createEffect(
+    () => props.pendingDraft,
+    (incoming) => {
+      if (!incoming || incoming.seq === lastHandledDraftSeq) {
         return;
       }
-      resize();
-      textareaRef.focus();
-      const end = nextText.length;
-      textareaRef.setSelectionRange(end, end);
-      textareaRef.scrollTop = textareaRef.scrollHeight;
-    });
-  });
+      lastHandledDraftSeq = incoming.seq;
+      let nextText = incoming.text;
+      if (incoming.mode === 'insert') {
+        const base = text().trimEnd();
+        nextText = base ? `${base} ${incoming.text} ` : `${incoming.text} `;
+      }
+      setText(nextText);
+      props.onPendingDraftHandled?.();
+      queueMicrotask(() => {
+        if (!textareaRef) {
+          return;
+        }
+        resize();
+        textareaRef.focus();
+        const end = nextText.length;
+        textareaRef.setSelectionRange(end, end);
+        textareaRef.scrollTop = textareaRef.scrollHeight;
+      });
+    }
+  );
 
   let lastHandledFocusSeq = 0;
-  createEffect(() => {
-    const seq = props.focusRequest;
-    if (!seq || seq === lastHandledFocusSeq) {
-      return;
-    }
-    lastHandledFocusSeq = seq;
-    queueMicrotask(() => {
-      if (!textareaRef) {
+  createEffect(
+    () => props.focusRequest,
+    (seq) => {
+      if (!seq || seq === lastHandledFocusSeq) {
         return;
       }
-      textareaRef.focus();
-      props.onFocusRequestHandled?.();
-    });
-  });
+      lastHandledFocusSeq = seq;
+      queueMicrotask(() => {
+        if (!textareaRef) {
+          return;
+        }
+        textareaRef.focus();
+        props.onFocusRequestHandled?.();
+      });
+    }
+  );
 
-  createEffect(() => {
-    const current = text();
-    setMentions((prev) => syncMentionChips(prev, current));
-    setImages((prev) => syncImageChips(prev, current));
-  });
+  createEffect(
+    () => text(),
+    (current) => {
+      setMentions((prev) => syncMentionChips(prev, current));
+      setImages((prev) => syncImageChips(prev, current));
+    }
+  );
 
   const syncBackdropMetrics = () => {
     if (!textareaRef || !backdropRef) {
@@ -1460,23 +1468,33 @@ export function Composer(props: {
 
   const showSlashPopup = () => slashMatch() !== null && matchedSlashItems().length > 0;
 
-  createEffect(() => {
-    const idx = slashSelectedIndex();
-    if (!showSlashPopup() || !slashPopupRef) {
-      return;
+  createEffect(
+    () => ({
+      idx: slashSelectedIndex(),
+      open: showSlashPopup(),
+    }),
+    ({ idx, open }) => {
+      if (!open || !slashPopupRef) {
+        return;
+      }
+      const activeEl = slashPopupRef.querySelector<HTMLElement>(`[data-slash-idx="${idx}"]`);
+      activeEl?.scrollIntoView({ block: 'nearest' });
     }
-    const activeEl = slashPopupRef.querySelector<HTMLElement>(`[data-slash-idx="${idx}"]`);
-    activeEl?.scrollIntoView({ block: 'nearest' });
-  });
+  );
 
-  createEffect(() => {
-    const idx = selectedIndex();
-    if (!showMentionPopup() || !mentionPopupRef) {
-      return;
+  createEffect(
+    () => ({
+      idx: selectedIndex(),
+      open: showMentionPopup(),
+    }),
+    ({ idx, open }) => {
+      if (!open || !mentionPopupRef) {
+        return;
+      }
+      const activeEl = mentionPopupRef.querySelector<HTMLElement>(`[data-mention-idx="${idx}"]`);
+      activeEl?.scrollIntoView({ block: 'nearest' });
     }
-    const activeEl = mentionPopupRef.querySelector<HTMLElement>(`[data-mention-idx="${idx}"]`);
-    activeEl?.scrollIntoView({ block: 'nearest' });
-  });
+  );
 
   const applySlashItem = (item: SlashCommandItem) => {
     const match = slashMatch();
@@ -1856,24 +1874,24 @@ export function Composer(props: {
   };
 
   return (
-    <div {...stylex.props(styles.wrapper, props.isHero && styles.wrapperHero)}>
+    <div {...stylex.attrs(styles.wrapper, props.isHero && styles.wrapperHero)}>
       <Show when={isDragging()}>
-        <div {...stylex.props(styles.dropOverlay)} aria-hidden="true">
-          <div {...stylex.props(styles.dropOverlayBox)}>松开以添加到输入框</div>
+        <div {...stylex.attrs(styles.dropOverlay)} aria-hidden="true">
+          <div {...stylex.attrs(styles.dropOverlayBox)}>松开以添加到输入框</div>
         </div>
       </Show>
-      <div {...stylex.props(styles.container)}>
+      <div {...stylex.attrs(styles.container)}>
         <Show when={showSlashPopup()}>
-          <div ref={slashPopupRef} {...stylex.props(styles.slashPopup)} role="listbox">
+          <div ref={slashPopupRef} {...stylex.attrs(styles.slashPopup)} role="listbox">
             <For each={matchedSlashItems()}>
               {(item, index) => (
                 <button
                   type="button"
                   role="option"
                   data-slash-idx={index()}
-                  aria-selected={index() === slashSelectedIndex()}
+                  aria-selected={index() === slashSelectedIndex() ? 'true' : 'false'}
                   title={item.description || item.name}
-                  {...stylex.props(
+                  {...stylex.attrs(
                     styles.slashItem,
                     index() === slashSelectedIndex() && styles.mentionItemActive
                   )}
@@ -1883,12 +1901,12 @@ export function Composer(props: {
                     applySlashItem(item);
                   }}
                 >
-                  <span {...stylex.props(styles.slashItemLeft)}>
-                    <span {...stylex.props(styles.slashItemName)}>
+                  <span {...stylex.attrs(styles.slashItemLeft)}>
+                    <span {...stylex.attrs(styles.slashItemName)}>
                       {item.insertText ?? `/${item.name}`}
                     </span>
                     <span
-                      {...stylex.props(
+                      {...stylex.attrs(
                         styles.slashBadge,
                         item.kind === 'skill' && styles.slashBadgeSkill
                       )}
@@ -1897,7 +1915,7 @@ export function Composer(props: {
                     </span>
                   </span>
                   <Show when={item.description}>
-                    <span {...stylex.props(styles.slashItemDesc)}>{item.description}</span>
+                    <span {...stylex.attrs(styles.slashItemDesc)}>{item.description}</span>
                   </Show>
                 </button>
               )}
@@ -1906,13 +1924,13 @@ export function Composer(props: {
         </Show>
 
         <Show when={showMentionPopup()}>
-          <div ref={mentionPopupRef} {...stylex.props(styles.mentionPopup)}>
+          <div ref={mentionPopupRef} {...stylex.attrs(styles.mentionPopup)}>
             <For each={mentionOptions()}>
               {(option, index) => (
                 <button
                   type="button"
                   data-mention-idx={index()}
-                  {...stylex.props(
+                  {...stylex.attrs(
                     styles.mentionItem,
                     index() === selectedIndex() && styles.mentionItemActive
                   )}
@@ -1923,26 +1941,26 @@ export function Composer(props: {
                 >
                   {option.kind === 'history' ? (
                     <>
-                      <span {...stylex.props(styles.mentionItemMain)}>
-                        <span {...stylex.props(styles.mentionItemBadge)}>
+                      <span {...stylex.attrs(styles.mentionItemMain)}>
+                        <span {...stylex.attrs(styles.mentionItemBadge)}>
                           {option.session.agentId}
                         </span>
-                        <span {...stylex.props(styles.mentionItemTitle)}>
+                        <span {...stylex.attrs(styles.mentionItemTitle)}>
                           {option.session.title}
                         </span>
                       </span>
-                      <span {...stylex.props(styles.mentionItemMeta)}>
+                      <span {...stylex.attrs(styles.mentionItemMeta)}>
                         History · {formatHistoryAge(option.session.updatedAt)}
                       </span>
                     </>
                   ) : (
                     <>
-                      <span {...stylex.props(styles.mentionItemMain)}>
-                        <span {...stylex.props(styles.mentionItemTitle)}>
+                      <span {...stylex.attrs(styles.mentionItemMain)}>
+                        <span {...stylex.attrs(styles.mentionItemTitle)}>
                           {option.file.relativePath}
                         </span>
                       </span>
-                      <span {...stylex.props(styles.mentionItemMeta)}>File</span>
+                      <span {...stylex.attrs(styles.mentionItemMeta)}>File</span>
                     </>
                   )}
                 </button>
@@ -1952,27 +1970,27 @@ export function Composer(props: {
         </Show>
 
         <div
-          {...stylex.props(
+          {...stylex.attrs(
             styles.card,
             focused() && styles.cardFocused,
             isDragging() && styles.cardDragging
           )}
         >
           <Show when={props.reviewComments.length > 0}>
-            <div {...stylex.props(styles.reviewBox)}>
-              <div {...stylex.props(styles.reviewHeader)}>
-                <span {...stylex.props(styles.reviewTitle)}>
+            <div {...stylex.attrs(styles.reviewBox)}>
+              <div {...stylex.attrs(styles.reviewHeader)}>
+                <span {...stylex.attrs(styles.reviewTitle)}>
                   待发批注 ({props.reviewComments.length})
                 </span>
                 <button
                   type="button"
-                  {...stylex.props(styles.reviewClearBtn)}
+                  {...stylex.attrs(styles.reviewClearBtn)}
                   onClick={() => props.onClearReviewComments()}
                 >
                   清空
                 </button>
               </div>
-              <div {...stylex.props(styles.reviewList)}>
+              <div {...stylex.attrs(styles.reviewList)}>
                 <For each={props.reviewComments}>
                   {(item) => {
                     const loc = () => {
@@ -1984,20 +2002,20 @@ export function Composer(props: {
                       return `${item.relativePath}:${range}${side}`;
                     };
                     return (
-                      <div {...stylex.props(styles.reviewItem)}>
+                      <div {...stylex.attrs(styles.reviewItem)}>
                         <button
                           type="button"
                           title={`${loc()}\n${item.body}`}
-                          {...stylex.props(styles.reviewJumpBtn)}
+                          {...stylex.attrs(styles.reviewJumpBtn)}
                           onClick={() => props.onRevealReviewComment(item.id)}
                         >
-                          <span {...stylex.props(styles.reviewLoc)}>{loc()}</span>
-                          <span {...stylex.props(styles.reviewBody)}>{item.body}</span>
+                          <span {...stylex.attrs(styles.reviewLoc)}>{loc()}</span>
+                          <span {...stylex.attrs(styles.reviewBody)}>{item.body}</span>
                         </button>
                         <button
                           type="button"
                           aria-label={`Remove review comment ${loc()}`}
-                          {...stylex.props(styles.chipDismiss)}
+                          {...stylex.attrs(styles.chipDismiss)}
                           onClick={() => props.onRemoveReviewComment(item.id)}
                         >
                           <CloseIcon size={10} />
@@ -2011,13 +2029,13 @@ export function Composer(props: {
           </Show>
 
           <Show when={props.queuedPrompts.length > 0}>
-            <div {...stylex.props(styles.reviewBox)}>
-              <div {...stylex.props(styles.reviewHeader)}>
-                <span {...stylex.props(styles.reviewTitle)}>
+            <div {...stylex.attrs(styles.reviewBox)}>
+              <div {...stylex.attrs(styles.reviewHeader)}>
+                <span {...stylex.attrs(styles.reviewTitle)}>
                   待发送队列 ({props.queuedPrompts.length})
                 </span>
               </div>
-              <div {...stylex.props(styles.reviewList)}>
+              <div {...stylex.attrs(styles.reviewList)}>
                 <For each={props.queuedPrompts}>
                   {(item, idx) => {
                     const preview = () =>
@@ -2026,15 +2044,15 @@ export function Composer(props: {
                         ? `待发批注 (${item.reviewCommentIds.length})`
                         : item.images?.map((img) => img.token).join(' ') ?? '');
                     return (
-                      <div {...stylex.props(styles.reviewItem)}>
-                        <span {...stylex.props(styles.reviewLoc)}>#{idx() + 1}</span>
-                        <span {...stylex.props(styles.reviewBody)} title={preview()}>
+                      <div {...stylex.attrs(styles.reviewItem)}>
+                        <span {...stylex.attrs(styles.reviewLoc)}>#{idx() + 1}</span>
+                        <span {...stylex.attrs(styles.reviewBody)} title={preview()}>
                           {preview()}
                         </span>
                         <button
                           type="button"
                           title="取消当前生成并立即发送此条"
-                          {...stylex.props(styles.queueActionBtn)}
+                          {...stylex.attrs(styles.queueActionBtn)}
                           onClick={() => props.onSteerQueued(item.id)}
                         >
                           插话
@@ -2042,7 +2060,7 @@ export function Composer(props: {
                         <button
                           type="button"
                           aria-label="Remove queued prompt"
-                          {...stylex.props(styles.chipDismiss)}
+                          {...stylex.attrs(styles.chipDismiss)}
                           onClick={() => props.onRemoveQueued(item.id)}
                         >
                           <CloseIcon size={10} />
@@ -2062,23 +2080,23 @@ export function Composer(props: {
               images().length > 0
             }
           >
-            <div {...stylex.props(styles.contextRow)}>
+            <div {...stylex.attrs(styles.contextRow)}>
               <For each={images()}>
                 {(img, index) => (
-                  <span {...stylex.props(styles.imageChip)} title={img.name ?? img.token}>
+                  <span {...stylex.attrs(styles.imageChip)} title={img.name ?? img.token}>
                     <button
                       type="button"
                       aria-label={`Preview ${img.token}`}
-                      {...stylex.props(styles.imagePreviewTrigger)}
+                      {...stylex.attrs(styles.imagePreviewTrigger)}
                       onClick={() => setPreviewIndex(index())}
                     >
-                      <img src={img.dataUrl} alt={img.token} {...stylex.props(styles.imageThumb)} />
-                      <span {...stylex.props(styles.imageTokenLabel)}>{img.token}</span>
+                      <img src={img.dataUrl} alt={img.token} {...stylex.attrs(styles.imageThumb)} />
+                      <span {...stylex.attrs(styles.imageTokenLabel)}>{img.token}</span>
                     </button>
                     <button
                       type="button"
                       aria-label={`Remove ${img.token}`}
-                      {...stylex.props(styles.chipDismiss)}
+                      {...stylex.attrs(styles.chipDismiss)}
                       onClick={() => removeImage(img)}
                     >
                       <CloseIcon size={10} />
@@ -2088,12 +2106,12 @@ export function Composer(props: {
               </For>
               <For each={historyRefs()}>
                 {(ref) => (
-                  <span {...stylex.props(styles.chip)} title={`${ref.agentId}: ${ref.title}`}>
+                  <span {...stylex.attrs(styles.chip)} title={`${ref.agentId}: ${ref.title}`}>
                     <span>@{ref.agentId}: {ref.title}</span>
                     <button
                       type="button"
                       aria-label={`Remove history ${ref.title}`}
-                      {...stylex.props(styles.chipDismiss)}
+                      {...stylex.attrs(styles.chipDismiss)}
                       onClick={() =>
                         setHistoryRefs((prev) =>
                           prev.filter(
@@ -2110,12 +2128,12 @@ export function Composer(props: {
               </For>
               <For each={mentions()}>
                 {(file) => (
-                  <span {...stylex.props(styles.chip)}>
+                  <span {...stylex.attrs(styles.chip)}>
                     <span>@{file}</span>
                     <button
                       type="button"
                       aria-label={`Remove @${file}`}
-                      {...stylex.props(styles.chipDismiss)}
+                      {...stylex.attrs(styles.chipDismiss)}
                       onClick={() =>
                         setMentions((prev) => prev.filter((item) => item !== file))
                       }
@@ -2134,16 +2152,16 @@ export function Composer(props: {
             </div>
           </Show>
 
-          <div {...stylex.props(styles.editorWrap)}>
+          <div {...stylex.attrs(styles.editorWrap)}>
             <Show when={text().length > 0}>
-              <div ref={backdropRef} aria-hidden="true" {...stylex.props(styles.backdrop)}>
+              <div ref={backdropRef} aria-hidden="true" {...stylex.attrs(styles.backdrop)}>
                 <For each={highlightedSegments()}>
                   {(seg) =>
                     seg.kind === 'text' ? (
                       seg.text
                     ) : (
                       <span
-                        {...stylex.props(
+                        {...stylex.attrs(
                           seg.kind === 'skill' && styles.tokenSkill,
                           seg.kind === 'command' && styles.tokenCommand,
                           seg.kind === 'mention' && styles.tokenMention,
@@ -2162,7 +2180,7 @@ export function Composer(props: {
               rows={1}
               value={text()}
               placeholder="Ask anything... / commands & skills, @ files, paste images"
-              {...stylex.props(styles.textarea)}
+              {...stylex.attrs(styles.textarea)}
               onFocus={() => {
                 setFocused(true);
                 if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 760px), (pointer: coarse)').matches) {
@@ -2275,14 +2293,14 @@ export function Composer(props: {
             />
           </div>
 
-          <div {...stylex.props(styles.footer)}>
-            <div ref={pickerGroupRef} {...stylex.props(styles.footerLeft)}>
+          <div {...stylex.attrs(styles.footer)}>
+            <div ref={pickerGroupRef} {...stylex.attrs(styles.footerLeft)}>
               <input
                 ref={fileInputRef}
                 type="file"
                 accept="image/*"
                 multiple
-                {...stylex.props(styles.hiddenFileInput)}
+                {...stylex.attrs(styles.hiddenFileInput)}
                 onChange={(e) => {
                   const files = Array.from(e.currentTarget.files ?? []);
                   e.currentTarget.value = '';
@@ -2295,25 +2313,25 @@ export function Composer(props: {
                 type="button"
                 aria-label="Attach image"
                 title="Attach image"
-                {...stylex.props(styles.attachBtn)}
+                {...stylex.attrs(styles.attachBtn)}
                 onClick={() => fileInputRef?.click()}
               >
                 <PlusIcon size={15} />
               </button>
-              <div {...stylex.props(styles.pickerWrap)}>
+              <div {...stylex.attrs(styles.pickerWrap)}>
                 <button
                   type="button"
                   aria-haspopup="dialog"
-                  aria-expanded={pickerOpen()}
-                  {...stylex.props(styles.modelBtn, pickerOpen() && styles.pickerBtnOpen)}
+                  aria-expanded={pickerOpen() ? 'true' : 'false'}
+                  {...stylex.attrs(styles.modelBtn, pickerOpen() && styles.pickerBtnOpen)}
                   title="Switch agent, model, or thinking level"
                   onClick={togglePicker}
                 >
-                  <span {...stylex.props(styles.sparkIcon)}>
+                  <span {...stylex.attrs(styles.sparkIcon)}>
                     {renderAgentIcon(props.agentId, 13)}
                   </span>
-                  <span {...stylex.props(styles.modelNameText)}>{modelLabel()}</span>
-                  <span {...stylex.props(styles.footerDivider)} />
+                  <span {...stylex.attrs(styles.modelNameText)}>{modelLabel()}</span>
+                  <span {...stylex.attrs(styles.footerDivider)} />
                   <span>{effortLabel()}</span>
                   <ChevronDownIcon size={11} />
                 </button>
@@ -2322,9 +2340,9 @@ export function Composer(props: {
                   <div
                     role="dialog"
                     aria-label="Agent, Model & Thinking Level"
-                    {...stylex.props(styles.modelMenu)}
+                    {...stylex.attrs(styles.modelMenu)}
                   >
-                    <div {...stylex.props(styles.agentRail)}>
+                    <div {...stylex.attrs(styles.agentRail)}>
                       <For each={props.availableAgents}>
                         {(agent) => {
                           const isActive = () => agent.id === props.agentId;
@@ -2333,8 +2351,8 @@ export function Composer(props: {
                               type="button"
                               title={agent.name}
                               aria-label={`Switch to ${agent.name}`}
-                              aria-pressed={isActive()}
-                              {...stylex.props(
+                              aria-pressed={isActive() ? 'true' : 'false'}
+                              {...stylex.attrs(
                                 styles.agentRailBtn,
                                 isActive() && styles.agentRailBtnActive
                               )}
@@ -2352,23 +2370,23 @@ export function Composer(props: {
                       </For>
                     </div>
 
-                    <div {...stylex.props(styles.modelColumn)}>
-                      <div {...stylex.props(styles.searchBox)}>
+                    <div {...stylex.attrs(styles.modelColumn)}>
+                      <div {...stylex.attrs(styles.searchBox)}>
                         <SearchIcon size={12} />
                         <input
                           ref={searchInputRef}
                           type="text"
                           value={modelQuery()}
                           placeholder="Search models..."
-                          {...stylex.props(styles.searchInput)}
+                          {...stylex.attrs(styles.searchInput)}
                           onInput={(e) => setModelQuery(e.currentTarget.value)}
                         />
                       </div>
-                      <div {...stylex.props(styles.modelList)}>
+                      <div {...stylex.attrs(styles.modelList)}>
                         <Show
                           when={hasModels()}
                           fallback={
-                            <div {...stylex.props(styles.menuStatus)}>
+                            <div {...stylex.attrs(styles.menuStatus)}>
                               <span>
                                 {props.connectionState === 'error'
                                   ? props.connectionError ?? 'Failed to load models'
@@ -2377,7 +2395,7 @@ export function Composer(props: {
                               <Show when={props.connectionState === 'error'}>
                                 <button
                                   type="button"
-                                  {...stylex.props(styles.menuRetryBtn)}
+                                  {...stylex.attrs(styles.menuRetryBtn)}
                                   onClick={() => props.onBootstrapConfig()}
                                 >
                                   Retry
@@ -2393,8 +2411,8 @@ export function Composer(props: {
                                 <button
                                   type="button"
                                   role="menuitemradio"
-                                  aria-checked={isSelected()}
-                                  {...stylex.props(
+                                  aria-checked={isSelected() ? 'true' : 'false'}
+                                  {...stylex.attrs(
                                     styles.menuItem,
                                     isSelected() && styles.menuItemSelected
                                   )}
@@ -2403,11 +2421,11 @@ export function Composer(props: {
                                     props.onSetConfigOption(cfgId, m.value);
                                   }}
                                 >
-                                  <span {...stylex.props(styles.menuItemLeft)}>
-                                    <span {...stylex.props(styles.sparkIcon)}>
+                                  <span {...stylex.attrs(styles.menuItemLeft)}>
+                                    <span {...stylex.attrs(styles.sparkIcon)}>
                                       {renderAgentIcon(props.agentId, 12)}
                                     </span>
-                                    <span {...stylex.props(styles.menuItemText)}>{m.name}</span>
+                                    <span {...stylex.attrs(styles.menuItemText)}>{m.name}</span>
                                   </span>
                                   <Show when={isSelected()}>
                                     <CheckIcon size={12} />
@@ -2420,13 +2438,13 @@ export function Composer(props: {
                       </div>
                     </div>
 
-                    <div {...stylex.props(styles.effortColumn)}>
-                      <div {...stylex.props(styles.effortColumnHeader)}>Thinking Level</div>
-                      <div {...stylex.props(styles.effortList)}>
+                    <div {...stylex.attrs(styles.effortColumn)}>
+                      <div {...stylex.attrs(styles.effortColumnHeader)}>Thinking Level</div>
+                      <div {...stylex.attrs(styles.effortList)}>
                         <Show
                           when={hasEfforts()}
                           fallback={
-                            <div {...stylex.props(styles.menuStatus)}>
+                            <div {...stylex.attrs(styles.menuStatus)}>
                               <span>{props.connectionState === 'error' ? '—' : 'Loading…'}</span>
                             </div>
                           }
@@ -2438,8 +2456,8 @@ export function Composer(props: {
                                 <button
                                   type="button"
                                   role="menuitemradio"
-                                  aria-checked={isSelected()}
-                                  {...stylex.props(
+                                  aria-checked={isSelected() ? 'true' : 'false'}
+                                  {...stylex.attrs(
                                     styles.menuItem,
                                     styles.effortItem,
                                     isSelected() && styles.menuItemSelected
@@ -2467,7 +2485,7 @@ export function Composer(props: {
               </div>
             </div>
 
-            <div {...stylex.props(styles.footerRight)}>
+            <div {...stylex.attrs(styles.footerRight)}>
               <Show
                 when={!props.isStreaming}
                 fallback={
@@ -2476,7 +2494,7 @@ export function Composer(props: {
                       <button
                         type="button"
                         title="打断当前生成并立即发送 (Cmd+Enter)"
-                        {...stylex.props(styles.steerBtn)}
+                        {...stylex.attrs(styles.steerBtn)}
                         onClick={() => submit('interrupt')}
                       >
                         插话
@@ -2484,7 +2502,7 @@ export function Composer(props: {
                       <button
                         type="button"
                         title="加入排队，本轮结束后自动发送 (Enter)"
-                        {...stylex.props(styles.queueSendBtn)}
+                        {...stylex.attrs(styles.queueSendBtn)}
                         onClick={() => submit('default')}
                       >
                         排队
@@ -2492,7 +2510,7 @@ export function Composer(props: {
                     </Show>
                     <button
                       type="button"
-                      {...stylex.props(styles.stopBtn)}
+                      {...stylex.attrs(styles.stopBtn)}
                       onClick={() => props.onCancel()}
                     >
                       <StopSquareIcon size={11} />
@@ -2506,7 +2524,7 @@ export function Composer(props: {
                   title="Send (Enter)"
                   aria-label="Send message"
                   disabled={!canSend()}
-                  {...stylex.props(
+                  {...stylex.attrs(
                     styles.sendBtn,
                     text().trim().length === 0 &&
                       images().length === 0 &&
