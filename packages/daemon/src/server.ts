@@ -9,17 +9,19 @@ import {
   type ReadSessionResult,
 } from './httpApp.js';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
-import type {
-  DaemonBroadcastEvent,
-  DaemonClientMessage,
-  DaemonConfigPayload,
-  DaemonHealthResponse,
-  DaemonRpcMethod,
-  DaemonRpcRequestMap,
-  DaemonRpcResponseMap,
-  DaemonServerMessage,
-  PairingTokenRecord,
-  PairingTokenSummary,
+import {
+  type DaemonBroadcastEvent,
+  type DaemonClientMessage,
+  type DaemonConfigPayload,
+  type DaemonHealthResponse,
+  type DaemonRpcMethod,
+  type DaemonRpcRequestMap,
+  DaemonRpcRequestSchemas,
+  type DaemonRpcResponseMap,
+  type DaemonServerMessage,
+  DaemonWsReqMessageSchema,
+  type PairingTokenRecord,
+  type PairingTokenSummary,
 } from '@vscode-chat/shared/daemonProtocol';
 import type { AgentId, AgentMessageFrom, PersistedSession } from '@vscode-chat/shared/protocol';
 import { WebSocket, WebSocketServer } from '@effect/platform-node/NodeWS';
@@ -81,18 +83,6 @@ export interface StartedDaemonInfo {
   port: number;
   token: string;
 }
-
-const PairingSetLanParamsSchema = Schema.Struct({
-  enabled: Schema.Boolean,
-});
-
-const PairingCreateTokenParamsSchema = Schema.Struct({
-  label: Schema.optional(Schema.String),
-});
-
-const PairingRevokeTokenParamsSchema = Schema.Struct({
-  id: Schema.String.check(Schema.isMinLength(1)),
-});
 
 export class DaemonServer {
   private readonly host: string;
@@ -385,6 +375,15 @@ export class DaemonServer {
       }
     }
     return count;
+  }
+
+  private decodeRpcParams<M extends DaemonRpcMethod>(
+    method: M,
+    rawParams: unknown
+  ): DaemonRpcRequestMap[M] {
+    return Schema.decodeUnknownSync(DaemonRpcRequestSchemas[method])(
+      rawParams ?? {}
+    ) as unknown as DaemonRpcRequestMap[M];
   }
 
   private runPairing<A, E>(effect: Effect.Effect<A, E, PairingService>): Promise<A> {
@@ -1199,7 +1198,24 @@ export class DaemonServer {
         return;
       }
       if (msg.type === 'req') {
-        void this.handleRpcRequest(ws, msg.id, msg.method, msg.params, auth);
+        if (typeof msg.method !== 'string' || !(msg.method in DaemonRpcRequestSchemas)) {
+          const id = typeof msg.id === 'string' ? msg.id : '';
+          this.sendWs(ws, {
+            type: 'res',
+            id,
+            ok: false,
+            error: `Unknown RPC method: ${String(msg.method)}`,
+          });
+          return;
+        }
+        try {
+          const validated = Schema.decodeUnknownSync(DaemonWsReqMessageSchema)(msg);
+          void this.handleRpcRequest(ws, validated.id, validated.method, validated.params, auth);
+        } catch (err) {
+          const error = err instanceof Error ? err.message : String(err);
+          const id = typeof msg.id === 'string' ? msg.id : '';
+          this.sendWs(ws, { type: 'res', id, ok: false, error });
+        }
       }
     });
 
@@ -1389,7 +1405,7 @@ export class DaemonServer {
   ): Promise<unknown> {
     switch (method) {
       case 'workspace/init': {
-        const params = rawParams as DaemonRpcRequestMap['workspace/init'];
+        const params = this.decodeRpcParams(method, rawParams);
         const ws = this.workspaceManager.getOrCreate(params.cwd);
         this.rememberWorkspace(ws.cwd);
         const agentId: AgentId = params.agentId ?? this.config.defaultAgent;
@@ -1414,7 +1430,7 @@ export class DaemonServer {
       }
 
       case 'sessions/sync': {
-        const params = rawParams as DaemonRpcRequestMap['sessions/sync'];
+        const params = this.decodeRpcParams(method, rawParams);
         const ws = this.workspaceManager.getOrCreate(params.cwd);
         this.rememberWorkspace(ws.cwd);
         const sessions = await ws.syncSessions(params.agentId);
@@ -1426,7 +1442,7 @@ export class DaemonServer {
       }
 
       case 'sessions/listAll': {
-        const params = rawParams as DaemonRpcRequestMap['sessions/listAll'];
+        const params = this.decodeRpcParams(method, rawParams);
         const ws = this.workspaceManager.getOrCreate(params.cwd);
         this.rememberWorkspace(ws.cwd);
         const sessions = await ws.listAllHistorySessions();
@@ -1434,7 +1450,7 @@ export class DaemonServer {
       }
 
       case 'sessions/create': {
-        const params = rawParams as DaemonRpcRequestMap['sessions/create'];
+        const params = this.decodeRpcParams(method, rawParams);
         const ws = this.workspaceManager.getOrCreate(params.cwd);
         this.rememberWorkspace(ws.cwd);
         const session = await ws.createSession(params.agentId);
@@ -1451,7 +1467,7 @@ export class DaemonServer {
       }
 
       case 'sessions/load': {
-        const params = rawParams as DaemonRpcRequestMap['sessions/load'];
+        const params = this.decodeRpcParams(method, rawParams);
         const ws = this.workspaceManager.getOrCreate(params.cwd);
         this.rememberWorkspace(ws.cwd);
         const session = await ws.ensureSessionLoaded(params.agentId, params.sessionId);
@@ -1467,7 +1483,7 @@ export class DaemonServer {
       }
 
       case 'sessions/delete': {
-        const params = rawParams as DaemonRpcRequestMap['sessions/delete'];
+        const params = this.decodeRpcParams(method, rawParams);
         const ws = this.workspaceManager.getOrCreate(params.cwd);
         await ws.deleteSession(params.agentId, params.sessionId);
         const sessions = ws.getRuntime(params.agentId).store.getSessions();
@@ -1479,7 +1495,7 @@ export class DaemonServer {
       }
 
       case 'prompt/send': {
-        const params = rawParams as DaemonRpcRequestMap['prompt/send'];
+        const params = this.decodeRpcParams(method, rawParams);
         const ws = this.workspaceManager.getOrCreate(params.cwd);
         this.personalAgent.handleUserManualPrompt(ws.workspaceKey, params.agentId, params.sessionId);
         const timestamp = Date.now();
@@ -1535,14 +1551,14 @@ export class DaemonServer {
       }
 
       case 'prompt/cancel': {
-        const params = rawParams as DaemonRpcRequestMap['prompt/cancel'];
+        const params = this.decodeRpcParams(method, rawParams);
         const ws = this.workspaceManager.getOrCreate(params.cwd);
         await ws.cancelTurn(params.agentId, params.sessionId);
         return { ok: true } satisfies DaemonRpcResponseMap['prompt/cancel'];
       }
 
       case 'config/setOption': {
-        const params = rawParams as DaemonRpcRequestMap['config/setOption'];
+        const params = this.decodeRpcParams(method, rawParams);
         const ws = this.workspaceManager.getOrCreate(params.cwd);
         const sessionConfig = await ws.setConfigOption(
           params.agentId,
@@ -1554,13 +1570,13 @@ export class DaemonServer {
       }
 
       case 'config/update': {
-        const params = rawParams as DaemonRpcRequestMap['config/update'];
+        const params = this.decodeRpcParams(method, rawParams);
         const config = this.updateConfig(params.patch);
         return { config } satisfies DaemonRpcResponseMap['config/update'];
       }
 
       case 'keepalive/togglePause': {
-        const params = (rawParams ?? {}) as DaemonRpcRequestMap['keepalive/togglePause'];
+        const params = this.decodeRpcParams(method, rawParams);
         if (!params.cwd) {
           const paused = typeof params.paused === 'boolean' ? params.paused : !this.workspaceManager.isGlobalKeepalivePaused();
           this.workspaceManager.setGlobalKeepalivePaused(paused);
@@ -1579,7 +1595,7 @@ export class DaemonServer {
       }
 
       case 'quota/get': {
-        const params = rawParams as DaemonRpcRequestMap['quota/get'];
+        const params = this.decodeRpcParams(method, rawParams);
         const quota = await this.quotaCache.getForModel(params.modelId, {
           force: params.force,
           cwd: params.cwd,
@@ -1588,27 +1604,27 @@ export class DaemonServer {
       }
 
       case 'git/branch': {
-        const params = rawParams as DaemonRpcRequestMap['git/branch'];
+        const params = this.decodeRpcParams(method, rawParams);
         const ws = this.workspaceManager.getOrCreate(params.cwd);
         const branch = await ws.getGitBranch();
         return { branch } satisfies DaemonRpcResponseMap['git/branch'];
       }
 
       case 'slashCommands/get': {
-        const params = rawParams as DaemonRpcRequestMap['slashCommands/get'];
+        const params = this.decodeRpcParams(method, rawParams);
         const ws = this.workspaceManager.getOrCreate(params.cwd);
         const commands = await ws.getSlashCommands(params.agentId);
         return { commands } satisfies DaemonRpcResponseMap['slashCommands/get'];
       }
 
       case 'dashboard/get': {
-        const params = (rawParams ?? {}) as DaemonRpcRequestMap['dashboard/get'];
+        const params = this.decodeRpcParams(method, rawParams);
         const range = params.range ?? 'day';
         return this.buildDashboardPayload(range);
       }
 
       case 'dashboard/focus': {
-        const params = rawParams as DaemonRpcRequestMap['dashboard/focus'];
+        const params = this.decodeRpcParams(method, rawParams);
         const delivered = this.broadcastToWorkspace(
           normalizeWorkspacePath(params.workspaceKey),
           params.agentId,
@@ -1621,7 +1637,7 @@ export class DaemonServer {
       }
 
       case 'dashboard/updateConfig': {
-        const params = rawParams as DaemonRpcRequestMap['dashboard/updateConfig'];
+        const params = this.decodeRpcParams(method, rawParams);
         const updated = this.updateConfig(params);
         for (const ws of this.workspaceManager.list()) {
           this.broadcastKeepaliveStatusesForWorkspace(ws);
@@ -1637,7 +1653,7 @@ export class DaemonServer {
       }
 
       case 'keepalive/session': {
-        const params = rawParams as DaemonRpcRequestMap['keepalive/session'];
+        const params = this.decodeRpcParams(method, rawParams);
         const applied = this.workspaceManager.setSessionKeepaliveEnabled(
           params.workspaceKey,
           params.agentId,
@@ -1658,7 +1674,7 @@ export class DaemonServer {
       }
 
       case 'keepalive/bulk': {
-        const params = rawParams as DaemonRpcRequestMap['keepalive/bulk'];
+        const params = this.decodeRpcParams(method, rawParams);
         const updatedCount = this.workspaceManager.setAllSessionsKeepaliveEnabled(params.enabled);
         for (const ws of this.workspaceManager.list()) {
           this.broadcastKeepaliveStatusesForWorkspace(ws);
@@ -1682,13 +1698,13 @@ export class DaemonServer {
       }
 
       case 'workspaces/add': {
-        const params = rawParams as DaemonRpcRequestMap['workspaces/add'];
+        const params = this.decodeRpcParams(method, rawParams);
         const workspace = this.addKnownWorkspace(params.cwd);
         return { ok: true, workspace } satisfies DaemonRpcResponseMap['workspaces/add'];
       }
 
       case 'workspaces/remove': {
-        const params = rawParams as DaemonRpcRequestMap['workspaces/remove'];
+        const params = this.decodeRpcParams(method, rawParams);
         return {
           ok: true,
           removed: this.removeKnownWorkspace(params.cwd),
@@ -1709,7 +1725,9 @@ export class DaemonServer {
       case 'pairing/setLan': {
         return this.runPairing(
           Effect.gen(function* () {
-            const params = yield* Schema.decodeUnknownEffect(PairingSetLanParamsSchema)(rawParams);
+            const params = yield* Schema.decodeUnknownEffect(
+              DaemonRpcRequestSchemas['pairing/setLan']
+            )(rawParams);
             const pairing = yield* PairingService;
             const lan = yield* pairing.setLanEnabled(params.enabled, auth.isLoopback);
             return { ok: true, lan } satisfies DaemonRpcResponseMap['pairing/setLan'];
@@ -1720,9 +1738,9 @@ export class DaemonServer {
       case 'pairing/createToken': {
         return this.runPairing(
           Effect.gen(function* () {
-            const params = yield* Schema.decodeUnknownEffect(PairingCreateTokenParamsSchema)(
-              rawParams ?? {}
-            );
+            const params = yield* Schema.decodeUnknownEffect(
+              DaemonRpcRequestSchemas['pairing/createToken']
+            )(rawParams ?? {});
             const pairing = yield* PairingService;
             const created = yield* pairing.createToken(params.label, auth.isLoopback);
             const lan = yield* pairing.getLanInfo;
@@ -1749,9 +1767,9 @@ export class DaemonServer {
       case 'pairing/revokeToken': {
         return this.runPairing(
           Effect.gen(function* () {
-            const params = yield* Schema.decodeUnknownEffect(PairingRevokeTokenParamsSchema)(
-              rawParams
-            );
+            const params = yield* Schema.decodeUnknownEffect(
+              DaemonRpcRequestSchemas['pairing/revokeToken']
+            )(rawParams);
             const pairing = yield* PairingService;
             const removed = yield* pairing.revokeToken(params.id, auth.isLoopback);
             if (!removed) {
@@ -1763,18 +1781,18 @@ export class DaemonServer {
       }
 
       case 'personalAgent/get': {
-        const params = (rawParams ?? {}) as DaemonRpcRequestMap['personalAgent/get'];
+        const params = this.decodeRpcParams(method, rawParams);
         return this.personalAgent.getState(params.personalAgentId);
       }
 
       case 'personalAgent/updateProfile': {
-        const params = rawParams as DaemonRpcRequestMap['personalAgent/updateProfile'];
+        const params = this.decodeRpcParams(method, rawParams);
         const profile = this.personalAgent.updateProfile(params);
         return { profile } satisfies DaemonRpcResponseMap['personalAgent/updateProfile'];
       }
 
       case 'personalAgent/send': {
-        const params = rawParams as DaemonRpcRequestMap['personalAgent/send'];
+        const params = this.decodeRpcParams(method, rawParams);
         return this.personalAgent.sendMessage({
           personalAgentId: params.personalAgentId,
           prompt: params.prompt as string | ContentBlock[],
@@ -1783,70 +1801,70 @@ export class DaemonServer {
       }
 
       case 'personalAgent/cancel': {
-        const params = (rawParams ?? {}) as DaemonRpcRequestMap['personalAgent/cancel'];
+        const params = this.decodeRpcParams(method, rawParams);
         return this.personalAgent.cancelTurn(params.personalAgentId);
       }
 
       case 'personalAgent/configSetOption': {
-        const params = rawParams as DaemonRpcRequestMap['personalAgent/configSetOption'];
+        const params = this.decodeRpcParams(method, rawParams);
         const sessionConfig = await this.personalAgent.setConfigOption(params);
         return { sessionConfig } satisfies DaemonRpcResponseMap['personalAgent/configSetOption'];
       }
 
       case 'personalAgent/tasks/create': {
-        const params = rawParams as DaemonRpcRequestMap['personalAgent/tasks/create'];
+        const params = this.decodeRpcParams(method, rawParams);
         const task = this.personalAgent.createTask(params);
         return { task } satisfies DaemonRpcResponseMap['personalAgent/tasks/create'];
       }
 
       case 'personalAgent/tasks/update': {
-        const params = rawParams as DaemonRpcRequestMap['personalAgent/tasks/update'];
+        const params = this.decodeRpcParams(method, rawParams);
         const task = this.personalAgent.updateTask(params.id, params);
         return { task } satisfies DaemonRpcResponseMap['personalAgent/tasks/update'];
       }
 
       case 'personalAgent/tasks/delete': {
-        const params = rawParams as DaemonRpcRequestMap['personalAgent/tasks/delete'];
+        const params = this.decodeRpcParams(method, rawParams);
         this.personalAgent.deleteTask(params.id);
         return { ok: true, id: params.id } satisfies DaemonRpcResponseMap['personalAgent/tasks/delete'];
       }
 
       case 'personalAgent/tasks/control': {
-        const params = rawParams as DaemonRpcRequestMap['personalAgent/tasks/control'];
+        const params = this.decodeRpcParams(method, rawParams);
         const task = await this.personalAgent.controlTask(params.id, params.action);
         return { task } satisfies DaemonRpcResponseMap['personalAgent/tasks/control'];
       }
 
       case 'personalAgent/tasks/getReceipt': {
-        const params = rawParams as DaemonRpcRequestMap['personalAgent/tasks/getReceipt'];
+        const params = this.decodeRpcParams(method, rawParams);
         return this.personalAgent.getTaskReceipt(params.id);
       }
 
       case 'personalAgent/approvals/create': {
-        const params = rawParams as DaemonRpcRequestMap['personalAgent/approvals/create'];
+        const params = this.decodeRpcParams(method, rawParams);
         const approval = this.personalAgent.createApproval(params);
         return { approval } satisfies DaemonRpcResponseMap['personalAgent/approvals/create'];
       }
 
       case 'personalAgent/approvals/decide': {
-        const params = rawParams as DaemonRpcRequestMap['personalAgent/approvals/decide'];
+        const params = this.decodeRpcParams(method, rawParams);
         return this.personalAgent.decideApproval(params);
       }
 
       case 'personalAgent/memories/create': {
-        const params = rawParams as DaemonRpcRequestMap['personalAgent/memories/create'];
+        const params = this.decodeRpcParams(method, rawParams);
         const memory = this.personalAgent.createMemory(params);
         return { memory } satisfies DaemonRpcResponseMap['personalAgent/memories/create'];
       }
 
       case 'personalAgent/memories/delete': {
-        const params = rawParams as DaemonRpcRequestMap['personalAgent/memories/delete'];
+        const params = this.decodeRpcParams(method, rawParams);
         this.personalAgent.deleteMemory(params.id);
         return { ok: true, id: params.id } satisfies DaemonRpcResponseMap['personalAgent/memories/delete'];
       }
 
       case 'personalAgent/summaries/compact': {
-        const params = (rawParams ?? {}) as DaemonRpcRequestMap['personalAgent/summaries/compact'];
+        const params = this.decodeRpcParams(method, rawParams);
         return this.personalAgent.compactSummaries(params.personalAgentId);
       }
 
