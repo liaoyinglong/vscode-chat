@@ -1,0 +1,12 @@
+id: no-on-cleanup-in-on-settled
+language: Tsx
+severity: error
+message: "In Solid 2.0, do not call `onCleanup(...)` inside `onSettled(...)`. Return the cleanup function directly from the `onSettled` callback instead."
+files:
+  - "packages/webui/src/**/*.tsx"
+  - "apps/vscode/src/webview/**/*.tsx"
+rule:
+  pattern: onCleanup($$$ARGS)
+  inside:
+    pattern: onSettled($$$BODY)
+    stopBy: end

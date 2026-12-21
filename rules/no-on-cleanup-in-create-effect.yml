@@ -1,0 +1,12 @@
+id: no-on-cleanup-in-create-effect
+language: Tsx
+severity: error
+message: "In Solid 2.0, return a cleanup function from the `apply` callback of `createEffect(compute, apply)` instead of calling `onCleanup(...)` inside it."
+files:
+  - "packages/webui/src/**/*.tsx"
+  - "apps/vscode/src/webview/**/*.tsx"
+rule:
+  pattern: onCleanup($$$ARGS)
+  inside:
+    pattern: createEffect($$$BODY)
+    stopBy: end

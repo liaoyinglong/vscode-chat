@@ -1,0 +1,12 @@
+id: no-solid1-apis
+language: Tsx
+severity: error
+message: "Avoid removed Solid 1.x APIs (`onMount`, `createResource`, `produce`). Use `onSettled` returning cleanup, async `createMemo`, and draft-first `setState((draft) => ...)` in Solid 2.0."
+files:
+  - "packages/webui/src/**/*.{ts,tsx}"
+  - "apps/vscode/src/webview/**/*.{ts,tsx}"
+rule:
+  any:
+    - pattern: onMount($$$ARGS)
+    - pattern: createResource($$$ARGS)
+    - pattern: produce($$$ARGS)

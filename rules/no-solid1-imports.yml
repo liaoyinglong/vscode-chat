@@ -1,0 +1,13 @@
+id: no-solid1-imports
+language: Tsx
+severity: error
+message: "Use Solid 2.0 packages instead: `@solidjs/web` (not `solid-js/web`), `solid-js` (not `solid-js/store`), and `@solidjs/vite-plugin` (not `vite-plugin-solid`)."
+files:
+  - "packages/webui/**/*.{ts,tsx,mts}"
+  - "apps/vscode/src/webview/**/*.{ts,tsx}"
+  - "apps/vscode/vite.config.webview.mts"
+rule:
+  any:
+    - pattern: import $$$ from 'solid-js/web'
+    - pattern: import $$$ from 'solid-js/store'
+    - pattern: import $$$ from 'vite-plugin-solid'
