@@ -304,15 +304,47 @@ async function runForeground(input: DaemonStartInput): Promise<void> {
   });
 }
 
+const ensureDaemonEffect = (input: {
+  readonly homeDir?: string;
+  readonly host: string;
+  readonly port: number;
+}) =>
+  Effect.tryPromise(() =>
+    ensureDaemonRunning({
+      homeDir: getDaemonHomeDir(input.homeDir),
+      host: input.host,
+      port: input.port,
+    })
+  );
+
+const fetchDaemonEndpoint = (
+  state: { readonly host: string; readonly port: number; readonly token?: string },
+  pathname: string,
+  options: { readonly searchParams?: Record<string, string>; readonly init?: RequestInit } = {}
+) =>
+  Effect.tryPromise(() => {
+    const url = new URL(`http://${toClientHost(state.host)}:${state.port}${pathname}`);
+    if (options.searchParams) {
+      for (const [key, value] of Object.entries(options.searchParams)) {
+        url.searchParams.set(key, value);
+      }
+    }
+    const headers = new Headers(options.init?.headers);
+    if (state.token) {
+      headers.set('Authorization', `Bearer ${state.token}`);
+    }
+    return fetch(url, { ...options.init, headers });
+  });
+
 const DuneCliHandlersLive = Layer.succeed(DuneCliHandlers, {
   daemonStart: (input) =>
-    Effect.tryPromise(async () => {
+    Effect.gen(function* () {
       const homeDir = getDaemonHomeDir(input.homeDir);
       if (input.foreground) {
-        await runForeground(input);
+        yield* Effect.tryPromise(() => runForeground(input));
         return;
       }
-      const existing = await getRunningDaemon(homeDir);
+      const existing = yield* Effect.tryPromise(() => getRunningDaemon(homeDir));
       if (existing) {
         if (input.json) {
           console.log(
@@ -325,11 +357,7 @@ const DuneCliHandlersLive = Layer.succeed(DuneCliHandlers, {
         }
         return;
       }
-      const started = await ensureDaemonRunning({
-        homeDir,
-        host: input.host,
-        port: input.port,
-      });
+      const started = yield* ensureDaemonEffect(input);
       if (input.json) {
         console.log(JSON.stringify({ alreadyRunning: false, ...started }));
       } else {
@@ -340,14 +368,14 @@ const DuneCliHandlersLive = Layer.succeed(DuneCliHandlers, {
     }),
 
   daemonStop: (input) =>
-    Effect.tryPromise(async () => {
+    Effect.gen(function* () {
       const homeDir = getDaemonHomeDir(input.homeDir);
-      const running = await getRunningDaemon(homeDir);
+      const running = yield* Effect.tryPromise(() => getRunningDaemon(homeDir));
       if (!running) {
         console.log('Daemon is not running.');
         return;
       }
-      const stopped = await requestDaemonShutdown(running.state, homeDir);
+      const stopped = yield* Effect.tryPromise(() => requestDaemonShutdown(running.state, homeDir));
       if (stopped) {
         console.log(`Daemon stopped (pid=${running.state.pid}).`);
       } else {
@@ -357,9 +385,9 @@ const DuneCliHandlersLive = Layer.succeed(DuneCliHandlers, {
     }),
 
   daemonRestart: (input) =>
-    Effect.tryPromise(async () => {
+    Effect.gen(function* () {
       const homeDir = getDaemonHomeDir(input.homeDir);
-      const running = await getRunningDaemon(homeDir);
+      const running = yield* Effect.tryPromise(() => getRunningDaemon(homeDir));
       if (!running && input.ifRunning) {
         if (input.json) {
           console.log(JSON.stringify({ restarted: false, reason: 'not_running' }));
@@ -369,18 +397,16 @@ const DuneCliHandlersLive = Layer.succeed(DuneCliHandlers, {
         return;
       }
       if (running) {
-        const stopped = await requestDaemonShutdown(running.state, homeDir);
+        const stopped = yield* Effect.tryPromise(() =>
+          requestDaemonShutdown(running.state, homeDir)
+        );
         if (!stopped) {
           console.error(`Failed to stop daemon (pid=${running.state.pid}).`);
           process.exitCode = 1;
           return;
         }
       }
-      const started = await ensureDaemonRunning({
-        homeDir,
-        host: input.host,
-        port: input.port,
-      });
+      const started = yield* ensureDaemonEffect(input);
       if (input.json) {
         console.log(
           JSON.stringify({ restarted: true, previousPid: running?.state.pid ?? null, ...started })
@@ -395,9 +421,9 @@ const DuneCliHandlersLive = Layer.succeed(DuneCliHandlers, {
     }),
 
   daemonStatus: (input) =>
-    Effect.tryPromise(async () => {
+    Effect.gen(function* () {
       const homeDir = getDaemonHomeDir(input.homeDir);
-      const running = await getRunningDaemon(homeDir);
+      const running = yield* Effect.tryPromise(() => getRunningDaemon(homeDir));
       if (!running) {
         if (input.json) {
           console.log(JSON.stringify({ running: false }));
@@ -417,37 +443,28 @@ const DuneCliHandlersLive = Layer.succeed(DuneCliHandlers, {
     }),
 
   sessionRead: (input) =>
-    Effect.tryPromise(async () => {
-      const homeDir = getDaemonHomeDir(input.homeDir);
-      const state = await ensureDaemonRunning({
-        homeDir,
-        host: input.host,
-        port: input.port,
-      });
-      const url = new URL(
-        `http://${toClientHost(state.host)}:${state.port}/api/sessions/${encodeURIComponent(input.sessionId)}`
+    Effect.gen(function* () {
+      const state = yield* ensureDaemonEffect(input);
+      const searchParams: Record<string, string> = {};
+      if (input.full) searchParams['full'] = '1';
+      if (input.raw) searchParams['raw'] = '1';
+      const res = yield* fetchDaemonEndpoint(
+        state,
+        `/api/sessions/${encodeURIComponent(input.sessionId)}`,
+        { searchParams }
       );
-      if (input.full) {
-        url.searchParams.set('full', '1');
-      }
-      if (input.raw) {
-        url.searchParams.set('raw', '1');
-      }
-      const res = await fetch(url, {
-        headers: state.token ? { Authorization: `Bearer ${state.token}` } : undefined,
-      });
       if (res.status === 404) {
         console.error(`Session not found: ${input.sessionId}`);
         process.exitCode = 1;
         return;
       }
       if (!res.ok) {
-        const body = await res.text().catch(() => '');
+        const body = yield* Effect.tryPromise(() => res.text().catch(() => ''));
         console.error(`Failed to read session (${res.status}): ${body || res.statusText}`);
         process.exitCode = 1;
         return;
       }
-      const payload = (await res.json()) as ReadSessionResult;
+      const payload = (yield* Effect.tryPromise(() => res.json())) as ReadSessionResult;
       if (input.json || input.raw) {
         console.log(JSON.stringify(payload, null, 2));
       } else {
@@ -456,38 +473,35 @@ const DuneCliHandlersLive = Layer.succeed(DuneCliHandlers, {
     }),
 
   sessionSend: (input) =>
-    Effect.tryPromise(async () => {
-      const homeDir = getDaemonHomeDir(input.homeDir);
-      const state = await ensureDaemonRunning({
-        homeDir,
-        host: input.host,
-        port: input.port,
-      });
-      const url = new URL(
-        `http://${toClientHost(state.host)}:${state.port}/api/sessions/${encodeURIComponent(input.sessionId)}/send`
+    Effect.gen(function* () {
+      const state = yield* ensureDaemonEffect(input);
+      const res = yield* fetchDaemonEndpoint(
+        state,
+        `/api/sessions/${encodeURIComponent(input.sessionId)}/send`,
+        {
+          init: {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              message: input.message,
+              ...(input.fromSessionId ? { fromSessionId: input.fromSessionId } : {}),
+              ...(input.fromTitle ? { fromTitle: input.fromTitle } : {}),
+              ...(input.hop !== undefined ? { hop: input.hop } : {}),
+              ...(input.maxHops !== undefined ? { maxHops: input.maxHops } : {}),
+              ...(input.wait ? { wait: true } : {}),
+            }),
+          },
+        }
       );
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}),
-        },
-        body: JSON.stringify({
-          message: input.message,
-          ...(input.fromSessionId ? { fromSessionId: input.fromSessionId } : {}),
-          ...(input.fromTitle ? { fromTitle: input.fromTitle } : {}),
-          ...(input.hop !== undefined ? { hop: input.hop } : {}),
-          ...(input.maxHops !== undefined ? { maxHops: input.maxHops } : {}),
-          ...(input.wait ? { wait: true } : {}),
-        }),
-      });
       if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        const body = (yield* Effect.tryPromise(() => res.json().catch(() => null))) as {
+          error?: string;
+        } | null;
         console.error(`Failed to send message (${res.status}): ${body?.error ?? res.statusText}`);
         process.exitCode = 1;
         return;
       }
-      const payload = (await res.json()) as SendSessionResult;
+      const payload = (yield* Effect.tryPromise(() => res.json())) as SendSessionResult;
       if (input.json) {
         console.log(JSON.stringify(payload, null, 2));
       } else if (input.wait) {
