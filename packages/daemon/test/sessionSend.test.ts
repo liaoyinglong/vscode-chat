@@ -1,56 +1,41 @@
-import type * as http from 'node:http';
-import { describe, expect, it } from 'vitest';
-import { parseArgs } from '../src/cli.js';
-import { createDaemonHttpApp } from '../src/httpApp.js';
+import * as NodeServices from '@effect/platform-node/NodeServices';
+import { describe, expect, it } from '@effect/vitest';
+import { Effect, Layer } from 'effect';
+import { Command } from 'effect/cli';
+import { duneagentCommand, DuneCliHandlers, type SessionSendInput } from '../src/cli.js';
+import { DAEMON_VERSION } from '../src/server.js';
 import {
   formatAgentMessageEnvelope,
   SendSessionError,
   type SendSessionOptions,
-  type SendSessionResult,
 } from '../src/sessionMessaging.js';
+import { makeHttpTestClient } from './helpers/httpApp.js';
 
-function createSessionSendTestApp(opts: {
-  remoteAddress: string;
-  sendSession: (sessionId: string, options: SendSessionOptions) => Promise<SendSessionResult>;
-}) {
-  const app = createDaemonHttpApp({
-    isLoopbackAddress: (addr) => addr === '127.0.0.1' || addr === '::1',
-    isLanEnabled: () => false,
-    isValidToken: () => false,
-    getHealth: () => ({
-      ok: true,
-      version: '0.1.0',
-      pid: 1,
-      uptimeMs: 1000,
-      activeClients: 0,
-      activeSubscriptions: 0,
-      workspaces: [],
-    }),
-    readSession: async () => null,
-    sendSession: opts.sendSession,
-    requestShutdown: () => {},
-  });
-
-  return (reqPath: string, body: unknown) =>
-    app.request(
-      reqPath,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      },
-      {
-        incoming: { socket: { remoteAddress: opts.remoteAddress } } as unknown as http.IncomingMessage,
-      } as never
-    );
+function makeTestCliLayer(captured: SessionSendInput[]) {
+  return Layer.mergeAll(
+    NodeServices.layer,
+    Layer.succeed(DuneCliHandlers, {
+      daemonStart: () => Effect.void,
+      daemonStop: () => Effect.void,
+      daemonRestart: () => Effect.void,
+      daemonStatus: () => Effect.void,
+      sessionRead: () => Effect.void,
+      sessionSend: (input) =>
+        Effect.sync(() => {
+          captured.push(input);
+        }),
+      version: () => Effect.void,
+    })
+  );
 }
 
 describe('cli session send arg parsing', () => {
-  it('parses session send with positional id, message, and flags', () => {
-    expect(
-      parseArgs([
-        'node',
-        'cli.js',
+  it.effect('parses session send with positional id, message, and flags', () =>
+    Effect.gen(function* () {
+      const captured: SessionSendInput[] = [];
+      const run = Command.runWith(duneagentCommand, { version: DAEMON_VERSION });
+
+      yield* run([
         'session',
         'send',
         'sess-b',
@@ -65,19 +50,22 @@ describe('cli session send arg parsing', () => {
         '5',
         '--wait',
         '--json',
-      ])
-    ).toMatchObject({
-      command: 'session:send',
-      sessionId: 'sess-b',
-      message: 'hello from a',
-      fromSessionId: 'sess-a',
-      fromTitle: 'Session A',
-      hop: 2,
-      maxHops: 5,
-      wait: true,
-      json: true,
-    });
-  });
+      ]).pipe(Effect.provide(makeTestCliLayer(captured)));
+
+      expect(captured).toMatchObject([
+        {
+          sessionId: 'sess-b',
+          message: 'hello from a',
+          fromSessionId: 'sess-a',
+          fromTitle: 'Session A',
+          hop: 2,
+          maxHops: 5,
+          wait: true,
+          json: true,
+        },
+      ]);
+    })
+  );
 });
 
 describe('formatAgentMessageEnvelope', () => {
@@ -112,79 +100,89 @@ describe('formatAgentMessageEnvelope', () => {
 });
 
 describe('POST /api/sessions/:id/send', () => {
-  it('forwards valid send requests and maps SendSessionError status codes', async () => {
-    const calls: Array<{ sessionId: string; options: SendSessionOptions }> = [];
-    const post = createSessionSendTestApp({
-      remoteAddress: '127.0.0.1',
-      sendSession: async (sessionId, options) => {
-        calls.push({ sessionId, options });
-        if (options.fromSessionId === sessionId) {
-          throw new SendSessionError('Cannot send a message to the same session', 400);
-        }
-        if ((options.hop ?? 1) > (options.maxHops ?? 6)) {
-          throw new SendSessionError('Max agent message hops (6) exceeded', 429);
-        }
-        if (sessionId === 'busy') {
-          throw new SendSessionError('Target session currently has a turn in progress', 409);
-        }
-        return {
+  it.effect('forwards valid send requests and maps SendSessionError status codes', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const calls: Array<{ sessionId: string; options: SendSessionOptions }> = [];
+        const client = yield* makeHttpTestClient({
+          sendSession: async (sessionId, options) => {
+            calls.push({ sessionId, options });
+            if (options.fromSessionId === sessionId) {
+              throw new SendSessionError('Cannot send a message to the same session', 400);
+            }
+            if ((options.hop ?? 1) > (options.maxHops ?? 6)) {
+              throw new SendSessionError('Max agent message hops (6) exceeded', 429);
+            }
+            if (sessionId === 'busy') {
+              throw new SendSessionError('Target session currently has a turn in progress', 409);
+            }
+            return {
+              ok: true,
+              status: options.wait ? 'completed' : 'sent',
+              sessionId,
+              agentId: 'agy',
+              workspaceKey: '/repo/a',
+              cwd: '/repo/a',
+              title: 'Target Chat',
+              hop: options.hop ?? 1,
+              maxHops: options.maxHops ?? 6,
+              ...(options.wait ? { reply: 'Done!' } : {}),
+            };
+          },
+        });
+
+        const okRes = yield* client.postJson('/api/sessions/sess-b/send', {
+          message: 'hi there',
+          fromSessionId: 'sess-a',
+          wait: true,
+        });
+        expect(okRes.status).toBe(200);
+        expect(yield* client.readJson(okRes)).toMatchObject({
           ok: true,
-          status: options.wait ? 'completed' : 'sent',
-          sessionId,
-          agentId: 'agy',
-          workspaceKey: '/repo/a',
-          cwd: '/repo/a',
-          title: 'Target Chat',
-          hop: options.hop ?? 1,
-          maxHops: options.maxHops ?? 6,
-          ...(options.wait ? { reply: 'Done!' } : {}),
-        };
-      },
-    });
+          status: 'completed',
+          sessionId: 'sess-b',
+          reply: 'Done!',
+        });
 
-    const okRes = await post('/api/sessions/sess-b/send', {
-      message: 'hi there',
-      fromSessionId: 'sess-a',
-      wait: true,
-    });
-    expect(okRes.status).toBe(200);
-    expect(await okRes.json()).toMatchObject({
-      ok: true,
-      status: 'completed',
-      sessionId: 'sess-b',
-      reply: 'Done!',
-    });
+        const selfRes = yield* client.postJson('/api/sessions/sess-a/send', {
+          message: 'loop',
+          fromSessionId: 'sess-a',
+        });
+        expect(selfRes.status).toBe(400);
 
-    const selfRes = await post('/api/sessions/sess-a/send', {
-      message: 'loop',
-      fromSessionId: 'sess-a',
-    });
-    expect(selfRes.status).toBe(400);
+        const hopRes = yield* client.postJson('/api/sessions/sess-b/send', {
+          message: 'too deep',
+          fromSessionId: 'sess-a',
+          hop: 7,
+          maxHops: 6,
+        });
+        expect(hopRes.status).toBe(429);
 
-    const hopRes = await post('/api/sessions/sess-b/send', {
-      message: 'too deep',
-      fromSessionId: 'sess-a',
-      hop: 7,
-      maxHops: 6,
-    });
-    expect(hopRes.status).toBe(429);
+        const busyRes = yield* client.postJson('/api/sessions/busy/send', {
+          message: 'wait',
+        });
+        expect(busyRes.status).toBe(409);
 
-    const busyRes = await post('/api/sessions/busy/send', {
-      message: 'wait',
-    });
-    expect(busyRes.status).toBe(409);
+        expect(calls).toHaveLength(4);
+      })
+    )
+  );
 
-    expect(calls).toHaveLength(4);
-  });
-
-  it('rejects unauthorized non-loopback requests', async () => {
-    const post = createSessionSendTestApp({
-      remoteAddress: '192.168.1.99',
-      sendSession: async () => {
-        throw new Error('should not run');
-      },
-    });
-    const res = await post('/api/sessions/sess-b/send', { message: 'hello' });
-    expect(res.status).toBe(401);
-  });
+  it.effect('rejects unauthorized non-loopback requests', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const client = yield* makeHttpTestClient({
+          sendSession: async () => {
+            throw new Error('should not run');
+          },
+        });
+        const res = yield* client.postJson(
+          '/api/sessions/sess-b/send',
+          { message: 'hello' },
+          '192.168.1.99'
+        );
+        expect(res.status).toBe(401);
+      })
+    )
+  );
 });

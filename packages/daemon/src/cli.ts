@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 import * as fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
+import * as NodeServices from '@effect/platform-node/NodeServices';
+import { Context, Effect, Layer, Option } from 'effect';
+import { Argument, Command, Flag } from 'effect/cli';
 import { getDaemonHomeDir } from './config.js';
 import type { ReadSessionResult } from './httpApp.js';
-import type { SendSessionResult } from './sessionMessaging.js';
 import {
   ensureDaemonRunning,
   getDaemonLogPath,
@@ -11,158 +14,281 @@ import {
   requestDaemonShutdown,
   toClientHost,
 } from './lifecycle.js';
-import { DAEMON_VERSION, DEFAULT_DAEMON_PORT } from './server.js';
 import { runDaemonForegroundEffect } from './mainRuntime.js';
+import { DAEMON_VERSION, DEFAULT_DAEMON_PORT } from './server.js';
+import type { SendSessionResult } from './sessionMessaging.js';
 
-export interface ParsedArgs {
-  command: string;
-  sessionId?: string;
-  message?: string;
-  fromSessionId?: string;
-  fromTitle?: string;
-  hop?: number;
-  maxHops?: number;
-  wait: boolean;
-  full: boolean;
-  raw: boolean;
-  foreground: boolean;
-  ifRunning: boolean;
-  json: boolean;
-  host: string;
-  port: number;
-  homeDir?: string;
+export interface DaemonStartInput {
+  readonly foreground: boolean;
+  readonly host: string;
+  readonly port: number;
+  readonly homeDir?: string;
+  readonly json: boolean;
 }
 
-export function parseArgs(argv: string[]): ParsedArgs {
-  const args = argv.slice(2);
-  let cursor = 0;
-  let command = args[cursor] ?? 'help';
-  if (command === 'daemon') {
-    cursor += 1;
-    command = args[cursor] ?? 'status';
-  } else if (command === 'session') {
-    cursor += 1;
-    const sub = args[cursor] ?? 'help';
-    command = sub === 'read' || sub === 'send' ? `session:${sub}` : `session:${sub}`;
-  }
-  let sessionId: string | undefined;
-  let message: string | undefined;
-  let fromSessionId: string | undefined;
-  let fromTitle: string | undefined;
-  let hop: number | undefined;
-  let maxHops: number | undefined;
-  let wait = false;
-  let full = false;
-  let raw = false;
-  let foreground = false;
-  let ifRunning = false;
-  let json = false;
-  let host = '0.0.0.0';
-  let port = DEFAULT_DAEMON_PORT;
-  let homeDir: string | undefined;
-
-  for (let i = cursor + 1; i < args.length; i += 1) {
-    const token = args[i];
-    if (token === '--foreground' || token === '-f') {
-      foreground = true;
-    } else if (token === '--if-running') {
-      ifRunning = true;
-    } else if (token === '--json') {
-      json = true;
-    } else if (token === '--full') {
-      full = true;
-    } else if (token === '--raw') {
-      raw = true;
-    } else if (token === '--wait') {
-      wait = true;
-    } else if (token === '--from' && args[i + 1]) {
-      fromSessionId = args[++i];
-    } else if (token === '--from-title' && args[i + 1]) {
-      fromTitle = args[++i];
-    } else if (token === '--hop' && args[i + 1]) {
-      const parsedHop = Number.parseInt(args[++i], 10);
-      if (Number.isFinite(parsedHop)) {
-        hop = parsedHop;
-      }
-    } else if (token === '--max-hops' && args[i + 1]) {
-      const parsedMaxHops = Number.parseInt(args[++i], 10);
-      if (Number.isFinite(parsedMaxHops)) {
-        maxHops = parsedMaxHops;
-      }
-    } else if (token === '--host' && args[i + 1]) {
-      host = args[++i];
-    } else if (token === '--port' && args[i + 1]) {
-      port = Number.parseInt(args[++i], 10) || 0;
-    } else if (token === '--home' && args[i + 1]) {
-      homeDir = args[++i];
-    } else if (
-      (command === 'session:read' || command === 'session:send') &&
-      !token.startsWith('-')
-    ) {
-      if (!sessionId) {
-        sessionId = token;
-      } else if (command === 'session:send' && !message) {
-        message = token;
-      }
-    }
-  }
-
-  return {
-    command,
-    sessionId,
-    message,
-    fromSessionId,
-    fromTitle,
-    hop,
-    maxHops,
-    wait,
-    full,
-    raw,
-    foreground,
-    ifRunning,
-    json,
-    host,
-    port,
-    homeDir,
-  };
+export interface DaemonStopInput {
+  readonly homeDir?: string;
 }
 
-function printUsage(): void {
-  console.log(
-    [
-      'Usage: duneagent <command> [options]',
-      '',
-      'Commands:',
-      '  daemon start             Start the resident daemon (or report if already running)',
-      '  daemon stop              Stop the running daemon',
-      '  daemon restart           Restart the daemon (use --if-running to skip if stopped)',
-      '  daemon status            Show daemon status',
-      '  session read <id>        Read cleaned session history (auto-starts daemon if stopped)',
-      '  session send <id> <msg>  Send a message to another session (auto-starts daemon if stopped)',
-      '  version                  Show duneagent version',
-      '',
-      'Options:',
-      '  --foreground, -f   Run in foreground instead of detaching',
-      '  --if-running       With restart, do nothing if daemon is not running',
-      '  --full             With session read, return full cleaned history without truncation',
-      '  --raw              With session read, return raw turns JSON',
-      '  --from <id>        With session send, sender session ID for reply instructions',
-      '  --from-title <t>   With session send, optional sender session title',
-      '  --hop <n>          With session send, current hop count (default: 1)',
-      '  --max-hops <n>     With session send, maximum allowed hops (default: 6)',
-      '  --wait             With session send, wait for target turn completion and print reply',
-      '  --host <host>      Bind host (default: 0.0.0.0)',
-      '  --port <port>      Bind port (default: 53827, falls back if in use)',
-      '  --home <dir>       Override config/state directory (~/.config/duneagent)',
-      '  --json             Output as JSON',
-      '  --version, -v      Show duneagent version',
-    ].join('\n')
-  );
+export interface DaemonRestartInput {
+  readonly ifRunning: boolean;
+  readonly host: string;
+  readonly port: number;
+  readonly homeDir?: string;
+  readonly json: boolean;
 }
 
-async function runForeground(parsed: ParsedArgs): Promise<void> {
+export interface DaemonStatusInput {
+  readonly homeDir?: string;
+  readonly json: boolean;
+}
+
+export interface SessionReadInput {
+  readonly sessionId: string;
+  readonly full: boolean;
+  readonly raw: boolean;
+  readonly json: boolean;
+  readonly host: string;
+  readonly port: number;
+  readonly homeDir?: string;
+}
+
+export interface SessionSendInput {
+  readonly sessionId: string;
+  readonly message: string;
+  readonly fromSessionId?: string;
+  readonly fromTitle?: string;
+  readonly hop?: number;
+  readonly maxHops?: number;
+  readonly wait: boolean;
+  readonly json: boolean;
+  readonly host: string;
+  readonly port: number;
+  readonly homeDir?: string;
+}
+
+export interface DuneCliHandlersShape {
+  readonly daemonStart: (input: DaemonStartInput) => Effect.Effect<void, unknown>;
+  readonly daemonStop: (input: DaemonStopInput) => Effect.Effect<void, unknown>;
+  readonly daemonRestart: (input: DaemonRestartInput) => Effect.Effect<void, unknown>;
+  readonly daemonStatus: (input: DaemonStatusInput) => Effect.Effect<void, unknown>;
+  readonly sessionRead: (input: SessionReadInput) => Effect.Effect<void, unknown>;
+  readonly sessionSend: (input: SessionSendInput) => Effect.Effect<void, unknown>;
+  readonly version: (input: { readonly json: boolean }) => Effect.Effect<void, unknown>;
+}
+
+export class DuneCliHandlers extends Context.Service<DuneCliHandlers, DuneCliHandlersShape>()(
+  'dune/cli/DuneCliHandlers'
+) {}
+
+const hostFlag = Flag.String('host').pipe(
+  Flag.withDefault('0.0.0.0'),
+  Flag.withDescription('Bind host')
+);
+const portFlag = Flag.Int('port').pipe(
+  Flag.withDefault(DEFAULT_DAEMON_PORT),
+  Flag.withDescription('Bind port (falls back if in use)')
+);
+const homeFlag = Flag.String('home').pipe(
+  Flag.optional,
+  Flag.withDescription('Override config/state directory (~/.config/duneagent)')
+);
+const jsonFlag = Flag.Boolean('json').pipe(
+  Flag.withDefault(false),
+  Flag.withDescription('Output as JSON')
+);
+
+const daemonStartCommand = Command.make(
+  'start',
+  {
+    foreground: Flag.Boolean('foreground').pipe(
+      Flag.withAlias('f'),
+      Flag.withDefault(false),
+      Flag.withDescription('Run in foreground instead of detaching')
+    ),
+    host: hostFlag,
+    port: portFlag,
+    home: homeFlag,
+    json: jsonFlag,
+  },
+  (args) =>
+    Effect.flatMap(DuneCliHandlers, (handlers) =>
+      handlers.daemonStart({
+        foreground: args.foreground,
+        host: args.host,
+        port: args.port,
+        homeDir: Option.getOrUndefined(args.home),
+        json: args.json,
+      })
+    )
+).pipe(Command.withDescription('Start the resident daemon (or report if already running)'));
+
+const daemonStopCommand = Command.make(
+  'stop',
+  {
+    home: homeFlag,
+  },
+  (args) =>
+    Effect.flatMap(DuneCliHandlers, (handlers) =>
+      handlers.daemonStop({
+        homeDir: Option.getOrUndefined(args.home),
+      })
+    )
+).pipe(Command.withDescription('Stop the running daemon'));
+
+const daemonRestartCommand = Command.make(
+  'restart',
+  {
+    ifRunning: Flag.Boolean('if-running').pipe(
+      Flag.withDefault(false),
+      Flag.withDescription('Do nothing if daemon is not running')
+    ),
+    host: hostFlag,
+    port: portFlag,
+    home: homeFlag,
+    json: jsonFlag,
+  },
+  (args) =>
+    Effect.flatMap(DuneCliHandlers, (handlers) =>
+      handlers.daemonRestart({
+        ifRunning: args.ifRunning,
+        host: args.host,
+        port: args.port,
+        homeDir: Option.getOrUndefined(args.home),
+        json: args.json,
+      })
+    )
+).pipe(Command.withDescription('Restart the daemon (use --if-running to skip if stopped)'));
+
+const daemonStatusCommand = Command.make(
+  'status',
+  {
+    home: homeFlag,
+    json: jsonFlag,
+  },
+  (args) =>
+    Effect.flatMap(DuneCliHandlers, (handlers) =>
+      handlers.daemonStatus({
+        homeDir: Option.getOrUndefined(args.home),
+        json: args.json,
+      })
+    )
+).pipe(Command.withDescription('Show daemon status'));
+
+const daemonCommand = Command.make('daemon').pipe(
+  Command.withDescription('Manage the duneagent background daemon'),
+  Command.withSubcommands([
+    daemonStartCommand,
+    daemonStopCommand,
+    daemonRestartCommand,
+    daemonStatusCommand,
+  ])
+);
+
+const sessionReadCommand = Command.make(
+  'read',
+  {
+    sessionId: Argument.String('session-id').pipe(
+      Argument.withDescription('Session ID to read')
+    ),
+    full: Flag.Boolean('full').pipe(
+      Flag.withDefault(false),
+      Flag.withDescription('Return full cleaned history without truncation')
+    ),
+    raw: Flag.Boolean('raw').pipe(
+      Flag.withDefault(false),
+      Flag.withDescription('Return raw turns JSON')
+    ),
+    json: jsonFlag,
+    host: hostFlag,
+    port: portFlag,
+    home: homeFlag,
+  },
+  (args) =>
+    Effect.flatMap(DuneCliHandlers, (handlers) =>
+      handlers.sessionRead({
+        sessionId: args.sessionId,
+        full: args.full,
+        raw: args.raw,
+        json: args.json,
+        host: args.host,
+        port: args.port,
+        homeDir: Option.getOrUndefined(args.home),
+      })
+    )
+).pipe(Command.withDescription('Read cleaned session history (auto-starts daemon if stopped)'));
+
+const sessionSendCommand = Command.make(
+  'send',
+  {
+    sessionId: Argument.String('session-id').pipe(
+      Argument.withDescription('Target session ID')
+    ),
+    message: Argument.String('message').pipe(Argument.withDescription('Message to send')),
+    from: Flag.String('from').pipe(
+      Flag.optional,
+      Flag.withDescription('Sender session ID for reply instructions')
+    ),
+    fromTitle: Flag.String('from-title').pipe(
+      Flag.optional,
+      Flag.withDescription('Optional sender session title')
+    ),
+    hop: Flag.Int('hop').pipe(
+      Flag.optional,
+      Flag.withDescription('Current hop count (default: 1)')
+    ),
+    maxHops: Flag.Int('max-hops').pipe(
+      Flag.optional,
+      Flag.withDescription('Maximum allowed hops (default: 6)')
+    ),
+    wait: Flag.Boolean('wait').pipe(
+      Flag.withDefault(false),
+      Flag.withDescription('Wait for target turn completion and print reply')
+    ),
+    json: jsonFlag,
+    host: hostFlag,
+    port: portFlag,
+    home: homeFlag,
+  },
+  (args) =>
+    Effect.flatMap(DuneCliHandlers, (handlers) =>
+      handlers.sessionSend({
+        sessionId: args.sessionId,
+        message: args.message,
+        fromSessionId: Option.getOrUndefined(args.from),
+        fromTitle: Option.getOrUndefined(args.fromTitle),
+        hop: Option.getOrUndefined(args.hop),
+        maxHops: Option.getOrUndefined(args.maxHops),
+        wait: args.wait,
+        json: args.json,
+        host: args.host,
+        port: args.port,
+        homeDir: Option.getOrUndefined(args.home),
+      })
+    )
+).pipe(Command.withDescription('Send a message to another session (auto-starts daemon if stopped)'));
+
+const sessionCommand = Command.make('session').pipe(
+  Command.withDescription('Read or send messages to agent sessions'),
+  Command.withSubcommands([sessionReadCommand, sessionSendCommand])
+);
+
+const versionCommand = Command.make(
+  'version',
+  {
+    json: jsonFlag,
+  },
+  (args) => Effect.flatMap(DuneCliHandlers, (handlers) => handlers.version({ json: args.json }))
+).pipe(Command.withDescription('Show duneagent version'));
+
+export const duneagentCommand = Command.make('duneagent').pipe(
+  Command.withDescription('Manage the duneagent daemon and interact with agent sessions'),
+  Command.withSubcommands([daemonCommand, sessionCommand, versionCommand])
+);
+
+async function runForeground(input: DaemonStartInput): Promise<void> {
   process.title = 'duneagent';
-  const homeDir = getDaemonHomeDir(parsed.homeDir);
+  const homeDir = getDaemonHomeDir(input.homeDir);
   const existing = await getRunningDaemon(homeDir);
   if (existing) {
     console.log(
@@ -172,26 +298,26 @@ async function runForeground(parsed: ParsedArgs): Promise<void> {
   }
 
   await runDaemonForegroundEffect({
-    host: parsed.host,
-    port: parsed.port,
+    host: input.host,
+    port: input.port,
     homeDir,
   });
 }
 
-async function main(): Promise<void> {
-  const parsed = parseArgs(process.argv);
-  const homeDir = getDaemonHomeDir(parsed.homeDir);
-
-  switch (parsed.command) {
-    case 'start': {
-      if (parsed.foreground) {
-        await runForeground(parsed);
+const DuneCliHandlersLive = Layer.succeed(DuneCliHandlers, {
+  daemonStart: (input) =>
+    Effect.tryPromise(async () => {
+      const homeDir = getDaemonHomeDir(input.homeDir);
+      if (input.foreground) {
+        await runForeground(input);
         return;
       }
       const existing = await getRunningDaemon(homeDir);
       if (existing) {
-        if (parsed.json) {
-          console.log(JSON.stringify({ alreadyRunning: true, ...existing.state, health: existing.health }));
+        if (input.json) {
+          console.log(
+            JSON.stringify({ alreadyRunning: true, ...existing.state, health: existing.health })
+          );
         } else {
           console.log(
             `Daemon already running (pid=${existing.state.pid}, url=http://${existing.state.host}:${existing.state.port})`
@@ -201,20 +327,21 @@ async function main(): Promise<void> {
       }
       const started = await ensureDaemonRunning({
         homeDir,
-        host: parsed.host,
-        port: parsed.port,
+        host: input.host,
+        port: input.port,
       });
-      if (parsed.json) {
+      if (input.json) {
         console.log(JSON.stringify({ alreadyRunning: false, ...started }));
       } else {
         console.log(
           `Daemon started (pid=${started.pid}, url=http://${started.host}:${started.port}, log=${getDaemonLogPath(homeDir)})`
         );
       }
-      return;
-    }
+    }),
 
-    case 'stop': {
+  daemonStop: (input) =>
+    Effect.tryPromise(async () => {
+      const homeDir = getDaemonHomeDir(input.homeDir);
       const running = await getRunningDaemon(homeDir);
       if (!running) {
         console.log('Daemon is not running.');
@@ -227,13 +354,14 @@ async function main(): Promise<void> {
         console.error(`Failed to stop daemon (pid=${running.state.pid}).`);
         process.exitCode = 1;
       }
-      return;
-    }
+    }),
 
-    case 'restart': {
+  daemonRestart: (input) =>
+    Effect.tryPromise(async () => {
+      const homeDir = getDaemonHomeDir(input.homeDir);
       const running = await getRunningDaemon(homeDir);
-      if (!running && parsed.ifRunning) {
-        if (parsed.json) {
+      if (!running && input.ifRunning) {
+        if (input.json) {
           console.log(JSON.stringify({ restarted: false, reason: 'not_running' }));
         } else {
           console.log('Daemon is not running; skipping restart.');
@@ -250,11 +378,13 @@ async function main(): Promise<void> {
       }
       const started = await ensureDaemonRunning({
         homeDir,
-        host: parsed.host,
-        port: parsed.port,
+        host: input.host,
+        port: input.port,
       });
-      if (parsed.json) {
-        console.log(JSON.stringify({ restarted: true, previousPid: running?.state.pid ?? null, ...started }));
+      if (input.json) {
+        console.log(
+          JSON.stringify({ restarted: true, previousPid: running?.state.pid ?? null, ...started })
+        );
       } else {
         console.log(
           running
@@ -262,13 +392,14 @@ async function main(): Promise<void> {
             : `Daemon started (pid=${started.pid}, url=http://${started.host}:${started.port}, log=${getDaemonLogPath(homeDir)})`
         );
       }
-      return;
-    }
+    }),
 
-    case 'status': {
+  daemonStatus: (input) =>
+    Effect.tryPromise(async () => {
+      const homeDir = getDaemonHomeDir(input.homeDir);
       const running = await getRunningDaemon(homeDir);
       if (!running) {
-        if (parsed.json) {
+        if (input.json) {
           console.log(JSON.stringify({ running: false }));
         } else {
           console.log('Daemon is stopped.');
@@ -276,41 +407,37 @@ async function main(): Promise<void> {
         process.exitCode = 1;
         return;
       }
-      if (parsed.json) {
+      if (input.json) {
         console.log(JSON.stringify({ running: true, ...running.state, health: running.health }));
       } else {
         console.log(
           `Daemon is running (pid=${running.state.pid}, url=http://${running.state.host}:${running.state.port}, clients=${running.health.activeClients}, subs=${running.health.activeSubscriptions})`
         );
       }
-      return;
-    }
+    }),
 
-    case 'session:read': {
-      if (!parsed.sessionId) {
-        console.error('Usage: duneagent session read <session-id> [--full] [--raw] [--json]');
-        process.exitCode = 1;
-        return;
-      }
+  sessionRead: (input) =>
+    Effect.tryPromise(async () => {
+      const homeDir = getDaemonHomeDir(input.homeDir);
       const state = await ensureDaemonRunning({
         homeDir,
-        host: parsed.host,
-        port: parsed.port,
+        host: input.host,
+        port: input.port,
       });
       const url = new URL(
-        `http://${toClientHost(state.host)}:${state.port}/api/sessions/${encodeURIComponent(parsed.sessionId)}`
+        `http://${toClientHost(state.host)}:${state.port}/api/sessions/${encodeURIComponent(input.sessionId)}`
       );
-      if (parsed.full) {
+      if (input.full) {
         url.searchParams.set('full', '1');
       }
-      if (parsed.raw) {
+      if (input.raw) {
         url.searchParams.set('raw', '1');
       }
       const res = await fetch(url, {
         headers: state.token ? { Authorization: `Bearer ${state.token}` } : undefined,
       });
       if (res.status === 404) {
-        console.error(`Session not found: ${parsed.sessionId}`);
+        console.error(`Session not found: ${input.sessionId}`);
         process.exitCode = 1;
         return;
       }
@@ -321,29 +448,23 @@ async function main(): Promise<void> {
         return;
       }
       const payload = (await res.json()) as ReadSessionResult;
-      if (parsed.json || parsed.raw) {
+      if (input.json || input.raw) {
         console.log(JSON.stringify(payload, null, 2));
       } else {
         console.log(payload.formattedText ?? '');
       }
-      return;
-    }
+    }),
 
-    case 'session:send': {
-      if (!parsed.sessionId || !parsed.message) {
-        console.error(
-          'Usage: duneagent session send <session-id> <message> [--from <id>] [--wait] [--max-hops <n>] [--json]'
-        );
-        process.exitCode = 1;
-        return;
-      }
+  sessionSend: (input) =>
+    Effect.tryPromise(async () => {
+      const homeDir = getDaemonHomeDir(input.homeDir);
       const state = await ensureDaemonRunning({
         homeDir,
-        host: parsed.host,
-        port: parsed.port,
+        host: input.host,
+        port: input.port,
       });
       const url = new URL(
-        `http://${toClientHost(state.host)}:${state.port}/api/sessions/${encodeURIComponent(parsed.sessionId)}/send`
+        `http://${toClientHost(state.host)}:${state.port}/api/sessions/${encodeURIComponent(input.sessionId)}/send`
       );
       const res = await fetch(url, {
         method: 'POST',
@@ -352,53 +473,37 @@ async function main(): Promise<void> {
           ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}),
         },
         body: JSON.stringify({
-          message: parsed.message,
-          ...(parsed.fromSessionId ? { fromSessionId: parsed.fromSessionId } : {}),
-          ...(parsed.fromTitle ? { fromTitle: parsed.fromTitle } : {}),
-          ...(parsed.hop !== undefined ? { hop: parsed.hop } : {}),
-          ...(parsed.maxHops !== undefined ? { maxHops: parsed.maxHops } : {}),
-          ...(parsed.wait ? { wait: true } : {}),
+          message: input.message,
+          ...(input.fromSessionId ? { fromSessionId: input.fromSessionId } : {}),
+          ...(input.fromTitle ? { fromTitle: input.fromTitle } : {}),
+          ...(input.hop !== undefined ? { hop: input.hop } : {}),
+          ...(input.maxHops !== undefined ? { maxHops: input.maxHops } : {}),
+          ...(input.wait ? { wait: true } : {}),
         }),
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: string } | null;
-        console.error(
-          `Failed to send message (${res.status}): ${body?.error ?? res.statusText}`
-        );
+        console.error(`Failed to send message (${res.status}): ${body?.error ?? res.statusText}`);
         process.exitCode = 1;
         return;
       }
       const payload = (await res.json()) as SendSessionResult;
-      if (parsed.json) {
+      if (input.json) {
         console.log(JSON.stringify(payload, null, 2));
-      } else if (parsed.wait) {
+      } else if (input.wait) {
         console.log(payload.reply ?? '');
       } else {
         console.log(
           `Sent message to session ${payload.sessionId} (${payload.agentId}, hop ${payload.hop}/${payload.maxHops}).`
         );
       }
-      return;
-    }
+    }),
 
-    case '--version':
-    case '-v':
-    case 'version':
-      console.log(parsed.json ? JSON.stringify({ version: DAEMON_VERSION }) : DAEMON_VERSION);
-      return;
-
-    case '--help':
-    case '-h':
-    case 'help':
-      printUsage();
-      return;
-
-    default:
-      console.error(`Unknown command: ${parsed.command}`);
-      printUsage();
-      process.exitCode = 1;
-  }
-}
+  version: (input) =>
+    Effect.sync(() => {
+      console.log(input.json ? JSON.stringify({ version: DAEMON_VERSION }) : DAEMON_VERSION);
+    }),
+});
 
 function isCliEntrypoint(): boolean {
   const entry = process.argv[1];
@@ -413,8 +518,8 @@ function isCliEntrypoint(): boolean {
 }
 
 if (isCliEntrypoint()) {
-  void main().catch((err) => {
-    console.error(err instanceof Error ? err.message : String(err));
-    process.exitCode = 1;
-  });
+  const program = Command.run(duneagentCommand, { version: DAEMON_VERSION }).pipe(
+    Effect.provide(Layer.mergeAll(DuneCliHandlersLive, NodeServices.layer))
+  );
+  NodeRuntime.runMain(program);
 }

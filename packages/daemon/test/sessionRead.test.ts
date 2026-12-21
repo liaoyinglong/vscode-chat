@@ -1,72 +1,38 @@
-import * as fs from 'node:fs';
-import * as os from 'node:os';
-import * as path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { parseArgs } from '../src/cli.js';
-import { loadDaemonConfig } from '../src/config.js';
+import * as NodeServices from '@effect/platform-node/NodeServices';
+import { describe, expect, it } from '@effect/vitest';
+import { Effect, Layer } from 'effect';
+import { Command } from 'effect/cli';
+import { duneagentCommand, DuneCliHandlers, type SessionReadInput } from '../src/cli.js';
 import { formatHistoryRefsContext } from '../src/historyContext.js';
-import { createDaemonHttpApp, type ReadSessionResult } from '../src/httpApp.js';
+import { DAEMON_VERSION } from '../src/server.js';
+import { makeHttpTestClient } from './helpers/httpApp.js';
 
-const tempDirs: string[] = [];
-
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop()!;
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-function createSessionReadTestApp(opts: {
-  remoteAddress: string;
-  readSession: (
-    sessionId: string,
-    options: { full: boolean; raw: boolean }
-  ) => Promise<ReadSessionResult | null>;
-}) {
-  const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'duneagent-session-read-'));
-  tempDirs.push(homeDir);
-  const config = loadDaemonConfig(homeDir);
-
-  const app = createDaemonHttpApp({
-    isLoopbackAddress: (addr) => addr === '127.0.0.1' || addr === '::1',
-    isLanEnabled: () => config.lanEnabled,
-    isValidToken: () => false,
-    getHealth: () => ({
-      ok: true,
-      pid: 1,
-      version: '0.1.0',
-      uptimeMs: 100,
-      workspaces: [],
-      activeClients: 0,
-      activeSubscriptions: 0,
-    }),
-    readSession: opts.readSession,
-    sendSession: async () => {
-      throw new Error('not implemented');
-    },
-    requestShutdown: () => {},
-  });
-
-  return (reqPath: string) =>
-    app.request(reqPath, {}, {
-      incoming: { socket: { remoteAddress: opts.remoteAddress } },
-    } as never);
+function makeTestCliLayer(captured: SessionReadInput[]) {
+  return Layer.mergeAll(
+    NodeServices.layer,
+    Layer.succeed(DuneCliHandlers, {
+      daemonStart: () => Effect.void,
+      daemonStop: () => Effect.void,
+      daemonRestart: () => Effect.void,
+      daemonStatus: () => Effect.void,
+      sessionRead: (input) =>
+        Effect.sync(() => {
+          captured.push(input);
+        }),
+      sessionSend: () => Effect.void,
+      version: () => Effect.void,
+    })
+  );
 }
 
 describe('cli session read arg parsing', () => {
-  it('parses session read with positional id and flags in any order', () => {
-    expect(parseArgs(['node', 'cli.js', 'session', 'read', 'sess-123'])).toMatchObject({
-      command: 'session:read',
-      sessionId: 'sess-123',
-      full: false,
-      raw: false,
-      json: false,
-    });
+  it.effect('parses session read with positional id and flags in any order', () =>
+    Effect.gen(function* () {
+      const captured: SessionReadInput[] = [];
+      const run = Command.runWith(duneagentCommand, { version: DAEMON_VERSION });
 
-    expect(
-      parseArgs([
-        'node',
-        'cli.js',
+      yield* run(['session', 'read', 'sess-123']).pipe(Effect.provide(makeTestCliLayer(captured)));
+      yield* run([
         'session',
         'read',
         '--raw',
@@ -75,73 +41,96 @@ describe('cli session read arg parsing', () => {
         '--json',
         '--home',
         '/tmp/custom-home',
-      ])
-    ).toMatchObject({
-      command: 'session:read',
-      sessionId: 'sess-456',
-      full: true,
-      raw: true,
-      json: true,
-      homeDir: '/tmp/custom-home',
-    });
-  });
+      ]).pipe(Effect.provide(makeTestCliLayer(captured)));
+
+      expect(captured).toMatchObject([
+        {
+          sessionId: 'sess-123',
+          full: false,
+          raw: false,
+          json: false,
+        },
+        {
+          sessionId: 'sess-456',
+          full: true,
+          raw: true,
+          json: true,
+          homeDir: '/tmp/custom-home',
+        },
+      ]);
+    })
+  );
 });
 
 describe('GET /api/sessions/:id', () => {
-  it('allows loopback requests and forwards full/raw flags', async () => {
-    const calls: Array<{ sessionId: string; full: boolean; raw: boolean }> = [];
-    const req = createSessionReadTestApp({
-      remoteAddress: '127.0.0.1',
-      readSession: async (sessionId, options) => {
-        calls.push({ sessionId, ...options });
-        if (sessionId === 'missing') return null;
-        return {
-          sessionId,
-          agentId: 'pi',
-          workspaceKey: '/repo/a',
-          cwd: '/repo/a',
-          title: 'Cross-project chat',
-          createdAt: 1000,
-          updatedAt: 2000,
-          ...(options.raw
-            ? { turns: [{ id: 'u1', role: 'user' as const, text: 'hello', createdAt: 1000 }] }
-            : { formattedText: '<referenced_sessions>...</referenced_sessions>' }),
-        };
-      },
-    });
+  it.effect('allows loopback requests and forwards full/raw flags', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const calls: Array<{ sessionId: string; full: boolean; raw: boolean }> = [];
+        const client = yield* makeHttpTestClient({
+          readSession: async (sessionId, options) => {
+            calls.push({ sessionId, ...options });
+            if (sessionId === 'missing') return null;
+            return {
+              sessionId,
+              agentId: 'pi',
+              workspaceKey: '/repo/a',
+              cwd: '/repo/a',
+              title: 'Cross-project chat',
+              createdAt: 1000,
+              updatedAt: 2000,
+              ...(options.raw
+                ? { turns: [{ id: 'u1', role: 'user' as const, text: 'hello', createdAt: 1000 }] }
+                : { formattedText: '<referenced_sessions>...</referenced_sessions>' }),
+            };
+          },
+        });
 
-    const missingRes = await req('/api/sessions/missing');
-    expect(missingRes.status).toBe(404);
+        const missingRes = yield* client.request('/api/sessions/missing');
+        expect(missingRes.status).toBe(404);
 
-    const fullRes = await req('/api/sessions/sess-1?full=1');
-    expect(fullRes.status).toBe(200);
-    expect(await fullRes.json()).toMatchObject({
-      sessionId: 'sess-1',
-      formattedText: '<referenced_sessions>...</referenced_sessions>',
-    });
+        const fullRes = yield* client.request('/api/sessions/sess-1?full=1');
+        expect(fullRes.status).toBe(200);
+        expect(yield* client.readJson(fullRes)).toMatchObject({
+          sessionId: 'sess-1',
+          formattedText: '<referenced_sessions>...</referenced_sessions>',
+        });
 
-    const rawRes = await req('/api/sessions/sess-2?raw=true');
-    expect(rawRes.status).toBe(200);
-    expect(await rawRes.json()).toMatchObject({
-      sessionId: 'sess-2',
-      turns: [{ role: 'user', text: 'hello' }],
-    });
+        const rawRes = yield* client.request('/api/sessions/sess-2?raw=true');
+        expect(rawRes.status).toBe(200);
+        expect(yield* client.readJson(rawRes)).toMatchObject({
+          sessionId: 'sess-2',
+          turns: [{ role: 'user', text: 'hello' }],
+        });
 
-    expect(calls).toEqual([
-      { sessionId: 'missing', full: false, raw: false },
-      { sessionId: 'sess-1', full: true, raw: false },
-      { sessionId: 'sess-2', full: false, raw: true },
-    ]);
-  });
+        expect(calls).toEqual([
+          { sessionId: 'missing', full: false, raw: false },
+          { sessionId: 'sess-1', full: true, raw: false },
+          { sessionId: 'sess-2', full: false, raw: true },
+        ]);
+      })
+    )
+  );
 
-  it('rejects non-loopback unauthorized requests', async () => {
-    const req = createSessionReadTestApp({
-      remoteAddress: '192.168.1.50',
-      readSession: async () => null,
-    });
-    const res = await req('/api/sessions/sess-1');
-    expect(res.status).toBe(401);
-  });
+  it.effect('does not crash on malformed URL encoding in session ID', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const client = yield* makeHttpTestClient();
+        const res = yield* client.request('/api/sessions/%E0%A4%A');
+        expect(res.status).toBe(404);
+      })
+    )
+  );
+
+  it.effect('rejects non-loopback unauthorized requests', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const client = yield* makeHttpTestClient();
+        const res = yield* client.request('/api/sessions/sess-1', undefined, '192.168.1.50');
+        expect(res.status).toBe(401);
+      })
+    )
+  );
 
   it('formats full history without truncation when given unlimited budget', () => {
     const longTurns = Array.from({ length: 40 }, (_, i) => ({
