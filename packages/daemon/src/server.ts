@@ -2,7 +2,7 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as path from 'node:path';
-import { toNodeRequestListener } from './httpApp.js';
+import { createDaemonHttpListener, type ReadSessionResult } from './httpApp.js';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 import type {
   DaemonBroadcastEvent,
@@ -29,7 +29,6 @@ import {
   saveDaemonConfig,
 } from './config.js';
 import { formatHistoryRefsContext } from './historyContext.js';
-import { createDaemonHttpApp, type ReadSessionResult } from './httpApp.js';
 import { PersonalAgentService } from './personalAgentService.js';
 import {
   DEFAULT_AGENT_MESSAGE_MAX_HOPS,
@@ -96,6 +95,7 @@ export class DaemonServer {
   private readonly workspaceManager: WorkspaceRuntimeManager;
   private readonly personalAgent: PersonalAgentService;
   private readonly httpServer: http.Server;
+  private readonly disposeHttpListener: () => Promise<void>;
   private readonly wss: WebSocketServer;
   private readonly clientSubs = new Map<WebSocket, Map<string, PanelSubscription>>();
   private keepaliveTimer: NodeJS.Timeout | null = null;
@@ -192,7 +192,7 @@ export class DaemonServer {
       log: this.log,
     });
 
-    const httpApp = createDaemonHttpApp({
+    const httpListener = createDaemonHttpListener({
       isLoopbackAddress: (remoteAddress) => this.isLoopbackAddress(remoteAddress),
       isLanEnabled: () => this.config.lanEnabled,
       isValidToken: (token) => this.isValidToken(token),
@@ -221,8 +221,8 @@ export class DaemonServer {
         });
       },
     });
-    const listener = toNodeRequestListener(httpApp.fetch);
-    this.httpServer = http.createServer(listener);
+    this.disposeHttpListener = httpListener.dispose;
+    this.httpServer = http.createServer(httpListener.listener);
 
     this.wss = new WebSocketServer({ noServer: true });
     this.httpServer.on('upgrade', (req, socket, head) => {
@@ -330,6 +330,7 @@ export class DaemonServer {
         this.httpServer.close(() => resolve());
       });
     });
+    await this.disposeHttpListener();
   }
 
   public getActiveSubscriberCount(workspaceKey: string, agentId: AgentId, sessionId: string): number {
