@@ -13,8 +13,10 @@ describe('WsGatewayService', () => {
         clientId: 'c1',
         panelId: 'p1',
         workspaceKey: '/repo',
+        cwd: '/repo',
         agentId: 'agy',
         sessionId: 'sess-1',
+        unreadCount: 2,
       });
 
       expect(yield* gateway.getClientAuth('c1')).toEqual({ isLoopback: true, token: null });
@@ -22,6 +24,22 @@ describe('WsGatewayService', () => {
         isLoopback: false,
         token: 'tok-remote',
       });
+      expect(yield* gateway.getAllClientIds).toEqual(['c1', 'c2']);
+      expect(yield* gateway.getClientIdsForWorkspace('/repo')).toEqual(['c1']);
+      expect(yield* gateway.getClientIdsForWorkspace('/other')).toEqual([]);
+      expect(yield* gateway.getAllSubscriptions).toEqual([
+        {
+          clientId: 'c1',
+          panelId: 'p1',
+          workspaceKey: '/repo',
+          cwd: '/repo',
+          agentId: 'agy',
+          sessionId: 'sess-1',
+          unreadCount: 2,
+        },
+      ]);
+      expect(yield* gateway.getWorkspaceSubscriptions('/repo')).toHaveLength(1);
+      expect(yield* gateway.getWorkspaceSubscriptions('/other')).toEqual([]);
       expect(yield* gateway.getActiveSubscriberCount('/repo', 'agy', 'sess-1')).toBe(1);
       expect(yield* gateway.getStats).toEqual({
         activeClients: 2,

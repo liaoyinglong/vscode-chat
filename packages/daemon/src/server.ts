@@ -25,7 +25,7 @@ import {
 } from '@vscode-chat/shared/daemonProtocol';
 import type { AgentId, AgentMessageFrom, PersistedSession } from '@vscode-chat/shared/protocol';
 import { WebSocket, WebSocketServer } from '@effect/platform-node/NodeWS';
-import { Effect, Exit, type Layer, Schema, Scope } from 'effect';
+import { Deferred, Effect, Exit, Fiber, type Layer, Schedule, Schema, Scope } from 'effect';
 import {
   type DaemonConfig,
   generatePairingTokenRecord,
@@ -50,18 +50,14 @@ import { makePairingServiceLayer, PairingService } from './pairingService.js';
 import { type DashboardUsageRange, resolveUsageRange } from './sqliteStore.js';
 import { DaemonQuotaCache } from './usageService.js';
 import { type WorkspaceRuntime, WorkspaceRuntimeManager } from './workspaceRuntime.js';
-import type { WsGatewayServiceApi } from './wsGateway.js';
+import { makeWsGatewayService, type WsGatewayServiceApi } from './wsGateway.js';
 
 export const DAEMON_VERSION = '0.1.0';
 export const DEFAULT_DAEMON_PORT = 53827;
 const KEEPALIVE_TICK_MS = 10_000;
-interface PanelSubscription {
-  clientPanelId: string;
-  workspaceKey: string;
-  cwd: string;
-  agentId: AgentId;
-  sessionId: string | null;
-  unreadCount: number;
+
+function turnWaiterKey(workspaceKey: string, agentId: AgentId, sessionId: string): string {
+  return `${workspaceKey}:${agentId}:${sessionId}`;
 }
 
 export interface DaemonServerOptions {
@@ -98,14 +94,15 @@ export class DaemonServer {
   private readonly quotaCache: DaemonQuotaCache;
   private readonly modelPricing: ModelPricingService;
   private readonly pairingLayer: Layer.Layer<PairingService>;
-  private readonly wsGateway?: WsGatewayServiceApi;
+  private readonly wsGateway: WsGatewayServiceApi;
+  private readonly wsSockets = new Map<string, WebSocket>();
+  private readonly turnWaiters = new Map<string, Set<Deferred.Deferred<void>>>();
   private readonly workspaceManager: WorkspaceRuntimeManager;
   private readonly personalAgent: PersonalAgentService;
   private httpServer: http.Server | null = null;
   private httpListenerScope: Scope.Closeable | null = null;
   private readonly wss: WebSocketServer;
-  private readonly clientSubs = new Map<WebSocket, Map<string, PanelSubscription>>();
-  private keepaliveTimer: NodeJS.Timeout | null = null;
+  private keepaliveFiber: Fiber.Fiber<void, never> | null = null;
   private actualPort = 0;
   private closed = false;
 
@@ -117,7 +114,7 @@ export class DaemonServer {
     this.log = options.log ?? (() => {});
     this.onShutdownRequested = options.onShutdownRequested;
     this.externalKeepaliveScheduler = Boolean(options.externalKeepaliveScheduler);
-    this.wsGateway = options.wsGateway;
+    this.wsGateway = options.wsGateway ?? Effect.runSync(makeWsGatewayService());
     this.config = loadDaemonConfig(this.homeDir);
     this.modelPricing =
       options.modelPricing ??
@@ -176,6 +173,7 @@ export class DaemonServer {
             agentId,
             event.payload.sessionId
           );
+          this.resolveTurnWaiters(workspaceKey, agentId, event.payload.sessionId);
         } else if (event.type === 'acp/error' && event.payload.sessionId) {
           this.personalAgent.handleWorkspaceTurnError(
             workspaceKey,
@@ -183,6 +181,7 @@ export class DaemonServer {
             event.payload.sessionId,
             event.payload.message
           );
+          this.resolveTurnWaiters(workspaceKey, agentId, event.payload.sessionId);
         }
       },
     });
@@ -213,18 +212,15 @@ export class DaemonServer {
         isLanEnabled: () => this.config.lanEnabled,
         isValidToken: (token) => this.isValidToken(token),
         getHealth: () => {
-          let totalSubs = 0;
-          for (const panels of this.clientSubs.values()) {
-            totalSubs += panels.size;
-          }
+          const stats = Effect.runSync(this.wsGateway.getStats);
           return {
             ok: true,
             version: DAEMON_VERSION,
             pid: process.pid,
             port: this.actualPort,
             uptimeMs: Date.now() - this.startedAt,
-            activeClients: this.clientSubs.size,
-            activeSubscriptions: totalSubs,
+            activeClients: stats.activeClients,
+            activeSubscriptions: stats.activeSubscriptions,
             workspaces: this.workspaceManager.list().map((w) => w.workspaceKey),
           };
         },
@@ -293,11 +289,23 @@ export class DaemonServer {
       }
     }
 
-    if (!this.externalKeepaliveScheduler) {
-      this.keepaliveTimer = setInterval(() => {
-        void this.runKeepaliveTick();
-      }, KEEPALIVE_TICK_MS);
-      this.keepaliveTimer.unref?.();
+    if (!this.externalKeepaliveScheduler && this.httpListenerScope) {
+      this.keepaliveFiber = await Effect.runPromise(
+        Effect.sleep(`${KEEPALIVE_TICK_MS} millis`).pipe(
+          Effect.andThen(
+            Effect.repeat(
+              Effect.promise(() => this.runKeepaliveTick()).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.sync(() => this.log(`keepalive tick failed: ${String(cause)}`))
+                )
+              ),
+              Schedule.spaced(`${KEEPALIVE_TICK_MS} millis`)
+            )
+          ),
+          Effect.asVoid,
+          Effect.forkIn(this.httpListenerScope)
+        )
+      );
     }
 
     this.log(`Daemon listening on http://${this.host}:${this.actualPort}`);
@@ -330,18 +338,26 @@ export class DaemonServer {
       return;
     }
     this.closed = true;
-    if (this.keepaliveTimer) {
-      clearInterval(this.keepaliveTimer);
-      this.keepaliveTimer = null;
+    const keepaliveFiber = this.keepaliveFiber;
+    this.keepaliveFiber = null;
+    if (keepaliveFiber) {
+      await Effect.runPromise(Fiber.interrupt(keepaliveFiber));
     }
-    for (const ws of this.clientSubs.keys()) {
+    for (const waiters of this.turnWaiters.values()) {
+      for (const deferred of waiters) {
+        Effect.runSync(Deferred.succeed(deferred, undefined));
+      }
+    }
+    this.turnWaiters.clear();
+    for (const [clientId, ws] of this.wsSockets.entries()) {
       try {
         ws.close(1001, 'Daemon shutting down');
       } catch {
         // ignore
       }
+      Effect.runSync(this.wsGateway.unregisterClient(clientId));
     }
-    this.clientSubs.clear();
+    this.wsSockets.clear();
     this.workspaceManager.disposeAll();
     const httpServer = this.httpServer;
     this.httpServer = null;
@@ -362,19 +378,9 @@ export class DaemonServer {
   }
 
   public getActiveSubscriberCount(workspaceKey: string, agentId: AgentId, sessionId: string): number {
-    let count = 0;
-    for (const panels of this.clientSubs.values()) {
-      for (const sub of panels.values()) {
-        if (
-          sub.workspaceKey === workspaceKey &&
-          sub.agentId === agentId &&
-          sub.sessionId === sessionId
-        ) {
-          count += 1;
-        }
-      }
-    }
-    return count;
+    return Effect.runSync(
+      this.wsGateway.getActiveSubscriberCount(workspaceKey, agentId, sessionId)
+    );
   }
 
   private decodeRpcParams<M extends DaemonRpcMethod>(
@@ -671,6 +677,18 @@ export class DaemonServer {
     };
   }
 
+  private resolveTurnWaiters(workspaceKey: string, agentId: AgentId, sessionId: string): void {
+    const key = turnWaiterKey(workspaceKey, agentId, sessionId);
+    const waiters = this.turnWaiters.get(key);
+    if (!waiters) {
+      return;
+    }
+    this.turnWaiters.delete(key);
+    for (const deferred of waiters) {
+      Effect.runSync(Deferred.succeed(deferred, undefined));
+    }
+  }
+
   private async waitForTurnCompletion(
     ws: WorkspaceRuntime,
     agentId: AgentId,
@@ -678,9 +696,41 @@ export class DaemonServer {
     timeoutMs = 120_000
   ): Promise<string> {
     const store = ws.getRuntime(agentId).store;
-    const deadline = Date.now() + timeoutMs;
-    while (store.isSessionStreaming(sessionId) && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 150));
+    if (store.isSessionStreaming(sessionId)) {
+      const key = turnWaiterKey(ws.workspaceKey, agentId, sessionId);
+      const turnWaitersMap = this.turnWaiters;
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const deferred = yield* Deferred.make<void>();
+          let waiters = turnWaitersMap.get(key);
+          if (!waiters) {
+            waiters = new Set();
+            turnWaitersMap.set(key, waiters);
+          }
+          waiters.add(deferred);
+          if (!store.isSessionStreaming(sessionId)) {
+            waiters.delete(deferred);
+            if (waiters.size === 0) {
+              turnWaitersMap.delete(key);
+            }
+            return;
+          }
+          yield* Deferred.await(deferred).pipe(
+            Effect.timeoutOption(`${timeoutMs} millis`),
+            Effect.ensuring(
+              Effect.sync(() => {
+                const current = turnWaitersMap.get(key);
+                if (current) {
+                  current.delete(deferred);
+                  if (current.size === 0) {
+                    turnWaitersMap.delete(key);
+                  }
+                }
+              })
+            )
+          );
+        })
+      );
     }
     const loaded = store.getSessions().find((s) => s.id === sessionId);
     const lastTurn = loaded?.turns[loaded.turns.length - 1];
@@ -885,27 +935,26 @@ export class DaemonServer {
       string,
       Map<string, { agentId: AgentId; sessionId: string; unreadCount: number }>
     >();
-    for (const panels of this.clientSubs.values()) {
-      for (const sub of panels.values()) {
-        if (!sub.sessionId) {
-          continue;
-        }
-        let wsOpen = openByWorkspace.get(sub.workspaceKey);
-        if (!wsOpen) {
-          wsOpen = new Map();
-          openByWorkspace.set(sub.workspaceKey, wsOpen);
-        }
-        const key = `${sub.agentId}:${sub.sessionId}`;
-        const existingOpen = wsOpen.get(key);
-        if (existingOpen) {
-          existingOpen.unreadCount = Math.max(existingOpen.unreadCount, sub.unreadCount);
-        } else {
-          wsOpen.set(key, {
-            agentId: sub.agentId,
-            sessionId: sub.sessionId,
-            unreadCount: sub.unreadCount,
-          });
-        }
+    for (const sub of Effect.runSync(this.wsGateway.getAllSubscriptions)) {
+      if (!sub.sessionId) {
+        continue;
+      }
+      let wsOpen = openByWorkspace.get(sub.workspaceKey);
+      if (!wsOpen) {
+        wsOpen = new Map();
+        openByWorkspace.set(sub.workspaceKey, wsOpen);
+      }
+      const key = `${sub.agentId}:${sub.sessionId}`;
+      const existingOpen = wsOpen.get(key);
+      const unreadCount = sub.unreadCount ?? 0;
+      if (existingOpen) {
+        existingOpen.unreadCount = Math.max(existingOpen.unreadCount, unreadCount);
+      } else {
+        wsOpen.set(key, {
+          agentId: sub.agentId,
+          sessionId: sub.sessionId,
+          unreadCount,
+        });
       }
     }
 
@@ -1084,7 +1133,7 @@ export class DaemonServer {
         host: this.host,
         port: this.actualPort,
         uptimeMs: Date.now() - this.startedAt,
-        activeClients: this.clientSubs.size,
+        activeClients: Effect.runSync(this.wsGateway.getStats).activeClients,
         workspaceCount: workspaces.length,
         globalKeepalivePaused: this.workspaceManager.isGlobalKeepalivePaused(),
       },
@@ -1108,17 +1157,16 @@ export class DaemonServer {
   }
 
   private broadcastKeepaliveStatusesForWorkspace(ws: WorkspaceRuntime): void {
+    const subs = Effect.runSync(this.wsGateway.getWorkspaceSubscriptions(ws.workspaceKey));
     for (const agentId of ['agy', 'pi'] as const) {
-      for (const panels of this.clientSubs.values()) {
-        for (const sub of panels.values()) {
-          if (sub.workspaceKey === ws.workspaceKey && sub.agentId === agentId && sub.sessionId) {
-            const status = ws.getKeepaliveStatus(agentId, sub.sessionId);
-            if (status) {
-              this.broadcastToWorkspace(ws.workspaceKey, agentId, {
-                type: 'daemon/keepaliveStatus',
-                payload: { sessionId: sub.sessionId, status },
-              });
-            }
+      for (const sub of subs) {
+        if (sub.agentId === agentId && sub.sessionId) {
+          const status = ws.getKeepaliveStatus(agentId, sub.sessionId);
+          if (status) {
+            this.broadcastToWorkspace(ws.workspaceKey, agentId, {
+              type: 'daemon/keepaliveStatus',
+              payload: { sessionId: sub.sessionId, status },
+            });
           }
         }
       }
@@ -1141,12 +1189,10 @@ export class DaemonServer {
     ws: WebSocket,
     auth: { isLoopback: boolean; token: string | null } = { isLoopback: false, token: null }
   ): void {
-    const panels = new Map<string, PanelSubscription>();
     const clientId = crypto.randomUUID();
-    this.clientSubs.set(ws, panels);
-    if (this.wsGateway) {
-      Effect.runFork(this.wsGateway.registerClient(clientId, auth));
-    }
+    this.wsSockets.set(clientId, ws);
+    Effect.runSync(this.wsGateway.registerClient(clientId, auth));
+    const panelWorkspaces = new Map<string, string>();
 
     ws.on('message', (raw) => {
       let msg: DaemonClientMessage;
@@ -1157,43 +1203,34 @@ export class DaemonServer {
       }
       if (msg.type === 'subscribe') {
         const workspaceKey = normalizeWorkspacePath(msg.cwd);
-        const prev = panels.get(msg.clientPanelId);
-        panels.set(msg.clientPanelId, {
-          clientPanelId: msg.clientPanelId,
-          workspaceKey,
-          cwd: msg.cwd,
-          agentId: msg.agentId,
-          sessionId: msg.sessionId,
-          unreadCount:
-            typeof msg.unreadCount === 'number' && Number.isFinite(msg.unreadCount) && msg.unreadCount > 0
-              ? Math.floor(msg.unreadCount)
-              : 0,
-        });
-        if (this.wsGateway) {
-          Effect.runFork(
-            this.wsGateway.setSubscription({
-              clientId,
-              panelId: msg.clientPanelId,
-              workspaceKey,
-              agentId: msg.agentId,
-              sessionId: msg.sessionId,
-            })
-          );
-        }
+        const prevWorkspaceKey = panelWorkspaces.get(msg.clientPanelId);
+        panelWorkspaces.set(msg.clientPanelId, workspaceKey);
+        Effect.runSync(
+          this.wsGateway.setSubscription({
+            clientId,
+            panelId: msg.clientPanelId,
+            workspaceKey,
+            cwd: msg.cwd,
+            agentId: msg.agentId,
+            sessionId: msg.sessionId,
+            unreadCount:
+              typeof msg.unreadCount === 'number' && Number.isFinite(msg.unreadCount) && msg.unreadCount > 0
+                ? Math.floor(msg.unreadCount)
+                : 0,
+          })
+        );
         this.syncKeepaliveForWorkspace(workspaceKey);
-        if (prev && prev.workspaceKey !== workspaceKey) {
-          this.syncKeepaliveForWorkspace(prev.workspaceKey);
+        if (prevWorkspaceKey && prevWorkspaceKey !== workspaceKey) {
+          this.syncKeepaliveForWorkspace(prevWorkspaceKey);
         }
         return;
       }
       if (msg.type === 'unsubscribe') {
-        const prev = panels.get(msg.clientPanelId);
-        panels.delete(msg.clientPanelId);
-        if (this.wsGateway) {
-          Effect.runFork(this.wsGateway.removeSubscription(clientId, msg.clientPanelId));
-        }
-        if (prev) {
-          this.syncKeepaliveForWorkspace(prev.workspaceKey);
+        const prevWorkspaceKey = panelWorkspaces.get(msg.clientPanelId);
+        panelWorkspaces.delete(msg.clientPanelId);
+        Effect.runSync(this.wsGateway.removeSubscription(clientId, msg.clientPanelId));
+        if (prevWorkspaceKey) {
+          this.syncKeepaliveForWorkspace(prevWorkspaceKey);
         }
         return;
       }
@@ -1220,14 +1257,10 @@ export class DaemonServer {
     });
 
     ws.on('close', () => {
-      const affectedWorkspaces = new Set<string>();
-      for (const sub of panels.values()) {
-        affectedWorkspaces.add(sub.workspaceKey);
-      }
-      this.clientSubs.delete(ws);
-      if (this.wsGateway) {
-        Effect.runFork(this.wsGateway.unregisterClient(clientId));
-      }
+      const affectedWorkspaces = new Set(panelWorkspaces.values());
+      panelWorkspaces.clear();
+      this.wsSockets.delete(clientId);
+      Effect.runSync(this.wsGateway.unregisterClient(clientId));
       for (const workspaceKey of affectedWorkspaces) {
         this.syncKeepaliveForWorkspace(workspaceKey);
       }
@@ -1248,8 +1281,9 @@ export class DaemonServer {
       event,
     };
     const serialized = JSON.stringify(envelope);
-    for (const ws of this.clientSubs.keys()) {
-      if (ws.readyState === WebSocket.OPEN) {
+    for (const clientId of Effect.runSync(this.wsGateway.getAllClientIds)) {
+      const ws = this.wsSockets.get(clientId);
+      if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(serialized);
       }
     }
@@ -1268,18 +1302,9 @@ export class DaemonServer {
     };
     const serialized = JSON.stringify(envelope);
     let delivered = 0;
-    for (const [ws, panels] of this.clientSubs.entries()) {
-      if (ws.readyState !== WebSocket.OPEN) {
-        continue;
-      }
-      let subscribed = false;
-      for (const sub of panels.values()) {
-        if (sub.workspaceKey === workspaceKey) {
-          subscribed = true;
-          break;
-        }
-      }
-      if (subscribed) {
+    for (const clientId of Effect.runSync(this.wsGateway.getClientIdsForWorkspace(workspaceKey))) {
+      const ws = this.wsSockets.get(clientId);
+      if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(serialized);
         delivered += 1;
       }
@@ -1297,24 +1322,22 @@ export class DaemonServer {
       return;
     }
     const openMap = new Map<string, OpenSessionDescriptor>();
-    for (const panels of this.clientSubs.values()) {
-      for (const sub of panels.values()) {
-        if (sub.workspaceKey !== workspaceKey || !sub.sessionId) {
-          continue;
-        }
-        const key = `${sub.agentId}:${sub.sessionId}`;
-        if (openMap.has(key)) {
-          continue;
-        }
-        const rt = ws.getRuntime(sub.agentId);
-        const session = rt.store.getSessions().find((s) => s.id === sub.sessionId);
-        openMap.set(key, {
-          agentId: sub.agentId,
-          sessionId: sub.sessionId,
-          title: session?.title ?? 'Thread',
-          isStreaming: rt.store.isSessionStreaming(sub.sessionId),
-        });
+    for (const sub of Effect.runSync(this.wsGateway.getWorkspaceSubscriptions(workspaceKey))) {
+      if (!sub.sessionId) {
+        continue;
       }
+      const key = `${sub.agentId}:${sub.sessionId}`;
+      if (openMap.has(key)) {
+        continue;
+      }
+      const rt = ws.getRuntime(sub.agentId);
+      const session = rt.store.getSessions().find((s) => s.id === sub.sessionId);
+      openMap.set(key, {
+        agentId: sub.agentId,
+        sessionId: sub.sessionId,
+        title: session?.title ?? 'Thread',
+        isStreaming: rt.store.isSessionStreaming(sub.sessionId),
+      });
     }
     ws.syncKeepaliveOpenSessions(Array.from(openMap.values()));
   }
