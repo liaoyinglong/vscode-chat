@@ -3,9 +3,9 @@ import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as path from 'node:path';
 import {
-  createDaemonHttpListener,
   extractBearerToken,
   extractCookieToken,
+  makeDaemonHttpListener,
   type ReadSessionResult,
 } from './httpApp.js';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
@@ -23,7 +23,7 @@ import type {
 } from '@vscode-chat/shared/daemonProtocol';
 import type { AgentId, AgentMessageFrom, PersistedSession } from '@vscode-chat/shared/protocol';
 import { WebSocket, WebSocketServer } from '@effect/platform-node/NodeWS';
-import { Effect, type Layer, Schema } from 'effect';
+import { Effect, Exit, type Layer, Schema, Scope } from 'effect';
 import {
   type DaemonConfig,
   generatePairingTokenRecord,
@@ -111,8 +111,8 @@ export class DaemonServer {
   private readonly wsGateway?: WsGatewayServiceApi;
   private readonly workspaceManager: WorkspaceRuntimeManager;
   private readonly personalAgent: PersonalAgentService;
-  private readonly httpServer: http.Server;
-  private readonly disposeHttpListener: () => Promise<void>;
+  private httpServer: http.Server | null = null;
+  private httpListenerScope: Scope.Closeable | null = null;
   private readonly wss: WebSocketServer;
   private readonly clientSubs = new Map<WebSocket, Map<string, PanelSubscription>>();
   private keepaliveTimer: NodeJS.Timeout | null = null;
@@ -209,40 +209,47 @@ export class DaemonServer {
       log: this.log,
     });
 
-    const httpListener = createDaemonHttpListener({
-      isLoopbackAddress: (remoteAddress) => this.isLoopbackAddress(remoteAddress),
-      isLanEnabled: () => this.config.lanEnabled,
-      isValidToken: (token) => this.isValidToken(token),
-      getHealth: () => {
-        let totalSubs = 0;
-        for (const panels of this.clientSubs.values()) {
-          totalSubs += panels.size;
-        }
-        return {
-          ok: true,
-          version: DAEMON_VERSION,
-          pid: process.pid,
-          port: this.actualPort,
-          uptimeMs: Date.now() - this.startedAt,
-          activeClients: this.clientSubs.size,
-          activeSubscriptions: totalSubs,
-          workspaces: this.workspaceManager.list().map((w) => w.workspaceKey),
-        };
-      },
-      readSession: (sessionId, options) => this.readSessionById(sessionId, options),
-      sendSession: (sessionId, options) => this.sendSessionById(sessionId, options),
-      requestShutdown: () => {
-        setImmediate(() => {
-          this.onShutdownRequested?.();
-          void this.close();
-        });
-      },
-    });
-    this.disposeHttpListener = httpListener.dispose;
-    this.httpServer = http.createServer(httpListener.listener);
-
     this.wss = new WebSocketServer({ noServer: true });
-    this.httpServer.on('upgrade', (req, socket, head) => {
+  }
+
+  private async ensureHttpServer(): Promise<http.Server> {
+    if (this.httpServer) {
+      return this.httpServer;
+    }
+    const scope = await Effect.runPromise(Scope.make());
+    const listener = await Effect.runPromise(
+      makeDaemonHttpListener({
+        isLoopbackAddress: (remoteAddress) => this.isLoopbackAddress(remoteAddress),
+        isLanEnabled: () => this.config.lanEnabled,
+        isValidToken: (token) => this.isValidToken(token),
+        getHealth: () => {
+          let totalSubs = 0;
+          for (const panels of this.clientSubs.values()) {
+            totalSubs += panels.size;
+          }
+          return {
+            ok: true,
+            version: DAEMON_VERSION,
+            pid: process.pid,
+            port: this.actualPort,
+            uptimeMs: Date.now() - this.startedAt,
+            activeClients: this.clientSubs.size,
+            activeSubscriptions: totalSubs,
+            workspaces: this.workspaceManager.list().map((w) => w.workspaceKey),
+          };
+        },
+        readSession: (sessionId, options) => this.readSessionById(sessionId, options),
+        sendSession: (sessionId, options) => this.sendSessionById(sessionId, options),
+        requestShutdown: () => {
+          setImmediate(() => {
+            this.onShutdownRequested?.();
+            void this.close();
+          });
+        },
+      }).pipe(Effect.provideService(Scope.Scope, scope))
+    );
+    const server = http.createServer(listener);
+    server.on('upgrade', (req, socket, head) => {
       const url = new URL(req.url ?? '/', `http://${this.host}`);
       if (url.pathname !== '/ws') {
         socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
@@ -268,6 +275,9 @@ export class DaemonServer {
         this.handleWsConnection(ws, { isLoopback: isLoopbackWs, token });
       });
     });
+    this.httpListenerScope = scope;
+    this.httpServer = server;
+    return server;
   }
 
   public get address(): StartedDaemonInfo {
@@ -305,22 +315,23 @@ export class DaemonServer {
   }
 
   private async listenOnPort(port: number): Promise<void> {
+    const httpServer = await this.ensureHttpServer();
     await new Promise<void>((resolve, reject) => {
       const onError = (err: Error) => {
-        this.httpServer.off('listening', onListening);
+        httpServer.off('listening', onListening);
         reject(err);
       };
       const onListening = () => {
-        this.httpServer.off('error', onError);
-        const addr = this.httpServer.address();
+        httpServer.off('error', onError);
+        const addr = httpServer.address();
         if (addr && typeof addr === 'object') {
           this.actualPort = addr.port;
         }
         resolve();
       };
-      this.httpServer.once('error', onError);
-      this.httpServer.once('listening', onListening);
-      this.httpServer.listen(port, this.host);
+      httpServer.once('error', onError);
+      httpServer.once('listening', onListening);
+      httpServer.listen(port, this.host);
     });
   }
 
@@ -342,12 +353,22 @@ export class DaemonServer {
     }
     this.clientSubs.clear();
     this.workspaceManager.disposeAll();
+    const httpServer = this.httpServer;
+    this.httpServer = null;
     await new Promise<void>((resolve) => {
       this.wss.close(() => {
-        this.httpServer.close(() => resolve());
+        if (httpServer) {
+          httpServer.close(() => resolve());
+        } else {
+          resolve();
+        }
       });
     });
-    await this.disposeHttpListener();
+    const scope = this.httpListenerScope;
+    this.httpListenerScope = null;
+    if (scope) {
+      await Effect.runPromise(Scope.close(scope, Exit.void));
+    }
   }
 
   public getActiveSubscriberCount(workspaceKey: string, agentId: AgentId, sessionId: string): number {

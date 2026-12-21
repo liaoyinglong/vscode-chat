@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import * as NodeHttpServer from '@effect/platform-node/NodeHttpServer';
 import type { DaemonHealthResponse } from '@vscode-chat/shared/daemonProtocol';
 import type { AgentId, PersistedTurn } from '@vscode-chat/shared/protocol';
-import { Context, Data, Effect, Exit, Layer, Option, Schema, Scope } from 'effect';
+import { Context, Data, Effect, Layer, Option, Schema, Scope } from 'effect';
 import {
   HttpPlatform,
   HttpRouter,
@@ -487,27 +487,23 @@ export function createDaemonHttpRouterLayer(
 }
 
 /**
- * Creates a streaming Node `http.RequestListener` backed directly by
- * `@effect/platform-node`'s `NodeHttpServer.makeHandler`.
+ * Builds a streaming Node `http.RequestListener` backed directly by
+ * `@effect/platform-node`'s `NodeHttpServer.makeHandler`, scoped to the
+ * caller's `Scope`.
  */
-export function createDaemonHttpListener(deps: DaemonHttpDeps): {
-  listener: http.RequestListener;
-  dispose: () => Promise<void>;
-} {
-  const scope = Effect.runSync(Scope.make());
-  const appLayer = createDaemonHttpRouterLayer(deps).pipe(
-    Layer.provide(HttpRouter.layer),
-    Layer.provide(NodeHttpServer.layerHttpServices)
-  );
-  const httpEffect = Effect.runSync(
-    HttpRouter.toHttpEffect(appLayer).pipe(Effect.provideService(Scope.Scope, scope))
-  );
-  const listener = Effect.runSync(
-    NodeHttpServer.makeHandler(httpEffect, { scope })
-  ) as http.RequestListener;
-
-  return {
-    listener,
-    dispose: () => Effect.runPromise(Scope.close(scope, Exit.void)),
-  };
+export function makeDaemonHttpListener(
+  deps: DaemonHttpDeps
+): Effect.Effect<http.RequestListener, never, Scope.Scope> {
+  return Effect.gen(function* () {
+    const scope = yield* Scope.Scope;
+    const appLayer = createDaemonHttpRouterLayer(deps).pipe(
+      Layer.provide(HttpRouter.layer),
+      Layer.provide(NodeHttpServer.layerHttpServices)
+    );
+    const httpEffect = yield* HttpRouter.toHttpEffect(appLayer);
+    const handler = yield* NodeHttpServer.makeHandler(httpEffect, { scope });
+    return (req, res) => {
+      handler(req, res);
+    };
+  });
 }
