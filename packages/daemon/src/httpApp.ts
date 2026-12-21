@@ -8,7 +8,6 @@ import type { AgentId, PersistedTurn } from '@vscode-chat/shared/protocol';
 import { Context, Data, Effect, Exit, Layer, Option, Schema, Scope } from 'effect';
 import {
   HttpRouter,
-  HttpServer,
   HttpServerRequest,
   HttpServerResponse,
 } from 'effect/http';
@@ -48,26 +47,6 @@ function resolveDashboardDir(): string {
     }
   }
   return candidates[0];
-}
-
-export interface DaemonHttpEnv {
-  incoming?: http.IncomingMessage;
-}
-
-export interface LanInfoPayload {
-  lanEnabled: boolean;
-  bindHost: string;
-  port: number;
-  addresses: string[];
-  urls: string[];
-}
-
-export interface KnownWorkspacePayload {
-  cwd: string;
-  workspaceKey: string;
-  name: string;
-  isActive: boolean;
-  sessionCount: number;
 }
 
 export interface ReadSessionResult {
@@ -481,50 +460,6 @@ export function createDaemonHttpRouterLayer(
   );
 }
 
-export interface DaemonHttpApp {
-  fetch: (request: Request, env?: DaemonHttpEnv) => Promise<Response>;
-  request: (
-    input: string | URL | Request,
-    init?: RequestInit,
-    env?: DaemonHttpEnv
-  ) => Promise<Response>;
-  dispose: () => Promise<void>;
-}
-
-export function createDaemonHttpApp(deps: DaemonHttpDeps): DaemonHttpApp {
-  const appLayer = createDaemonHttpRouterLayer(deps).pipe(
-    Layer.provide(HttpServer.layerServices)
-  );
-  const web = HttpRouter.toWebHandler(appLayer, { disableLogger: true });
-
-  const fetchImpl = (request: Request, env: DaemonHttpEnv = {}): Promise<Response> => {
-    const remoteAddress = env.incoming?.socket?.remoteAddress;
-    if (remoteAddress !== undefined) {
-      return web.handler(request, Context.make(RemoteAddressOverride, remoteAddress));
-    }
-    return web.handler(request);
-  };
-
-  return {
-    fetch: fetchImpl,
-    request: (input, init, env) => {
-      const req =
-        input instanceof Request
-          ? input
-          : new Request(
-              input instanceof URL
-                ? input.toString()
-                : input.startsWith('http://') || input.startsWith('https://')
-                  ? input
-                  : `http://localhost${input.startsWith('/') ? '' : '/'}${input}`,
-              init
-            );
-      return fetchImpl(req, env);
-    },
-    dispose: () => web.dispose(),
-  };
-}
-
 /**
  * Creates a streaming Node `http.RequestListener` backed directly by
  * `@effect/platform-node`'s `NodeHttpServer.makeHandler`.
@@ -550,5 +485,3 @@ export function createDaemonHttpListener(deps: DaemonHttpDeps): {
     dispose: () => Effect.runPromise(Scope.close(scope, Exit.void)),
   };
 }
-
-export type DaemonAppType = ReturnType<typeof createDaemonHttpApp>;

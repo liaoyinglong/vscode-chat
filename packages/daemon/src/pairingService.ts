@@ -1,14 +1,17 @@
 import { Context, Effect, Layer } from 'effect';
-import type { PairingTokenRecord, PairingTokenSummary } from '@vscode-chat/shared/daemonProtocol';
+import type {
+  DaemonLanInfoPayload,
+  PairingTokenRecord,
+  PairingTokenSummary,
+} from '@vscode-chat/shared/daemonProtocol';
 import { DaemonAuthError } from './errors.js';
-import type { LanInfoPayload } from './httpApp.js';
 
 export interface PairingServiceApi {
-  readonly getLanInfo: Effect.Effect<LanInfoPayload>;
+  readonly getLanInfo: Effect.Effect<DaemonLanInfoPayload>;
   readonly setLanEnabled: (
     enabled: boolean,
     isLoopback: boolean
-  ) => Effect.Effect<LanInfoPayload, DaemonAuthError>;
+  ) => Effect.Effect<DaemonLanInfoPayload, DaemonAuthError>;
   readonly listTokens: (
     isLoopback: boolean
   ) => Effect.Effect<PairingTokenSummary[], DaemonAuthError>;
@@ -42,7 +45,7 @@ function requireLoopback(isLoopback: boolean): Effect.Effect<void, DaemonAuthErr
  * connection-level `isLoopback` invariant required by both HTTP and WS RPC.
  */
 export function makePairingServiceLayer(deps: {
-  readonly getLanInfo: () => LanInfoPayload;
+  readonly getLanInfo: () => DaemonLanInfoPayload;
   readonly setLanEnabled: (enabled: boolean) => void;
   readonly listTokens: () => PairingTokenSummary[];
   readonly createToken: (label?: string) => PairingTokenRecord;
