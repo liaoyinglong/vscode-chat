@@ -478,6 +478,9 @@ function renderInlineTokens(
     <For each={tokens}>
       {(token) => (
         <Switch fallback={<>{'raw' in token ? token.raw : ''}</>}>
+          <Match when={token.type === 'html' && isHtmlCommentToken(token)}>
+            {null}
+          </Match>
           <Match when={token.type === 'text'}>
             {'tokens' in token && token.tokens
               ? renderInlineTokens(token.tokens, ctx)
@@ -580,10 +583,20 @@ function renderInlineTokens(
   );
 }
 
+const HTML_COMMENT_ONLY_RE = /^(?:\s*<!--[\s\S]*?-->\s*)+$/;
+
+function isHtmlCommentToken(token: Token): boolean {
+  return token.type === 'html' && HTML_COMMENT_ONLY_RE.test(token.raw);
+}
+
 function renderBlockToken(token: Token, ctx?: InlineRenderContext): JSX.Element {
   switch (token.type) {
     case 'space':
       return null;
+    case 'html':
+      return isHtmlCommentToken(token)
+        ? null
+        : <p {...stylex.props(styles.paragraph)}>{token.raw}</p>;
     case 'heading': {
       const h = token as Tokens.Heading;
       const sizeStyle =
