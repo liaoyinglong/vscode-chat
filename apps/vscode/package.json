@@ -219,24 +219,24 @@
     "test": "vitest run test"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "^2.14.0",
-    "@solidjs/web": "^2.0.6",
-    "@stylexjs/stylex": "^0.19.2",
+    "@agentclientprotocol/sdk": "catalog:",
+    "@solidjs/web": "catalog:",
+    "@stylexjs/stylex": "catalog:",
     "@vscode-chat/daemon": "workspace:*",
     "@vscode-chat/shared": "workspace:*",
     "@vscode-chat/webui": "workspace:*",
-    "beautiful-mermaid": "^1.1.3",
-    "marked": "^18.4.1",
-    "solid-js": "^2.0.6",
+    "beautiful-mermaid": "catalog:",
+    "marked": "catalog:",
+    "solid-js": "catalog:",
     "ws": "^8.23.2"
   },
   "devDependencies": {
-    "@solidjs/vite-plugin": "^3.0.1",
-    "@stylexjs/unplugin": "^0.19.2",
-    "@types/node": "^26.6.12",
+    "@solidjs/vite-plugin": "catalog:",
+    "@stylexjs/unplugin": "catalog:",
+    "@types/node": "catalog:",
     "@types/vscode": "^1.146.0",
     "@types/ws": "^8.18.2",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.2"
+    "typescript": "catalog:",
+    "vite": "catalog:"
   }
 }

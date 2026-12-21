@@ -24,12 +24,12 @@
     "test": "vitest run test"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "^2.14.0",
-    "@effect/platform-node": "4.2.1",
+    "@agentclientprotocol/sdk": "catalog:",
+    "@effect/platform-node": "catalog:",
     "@vscode-chat/shared": "workspace:*",
-    "effect": "4.2.1"
+    "effect": "catalog:"
   },
   "devDependencies": {
-    "@effect/vitest": "4.2.1"
+    "@effect/vitest": "catalog:"
   }
 }

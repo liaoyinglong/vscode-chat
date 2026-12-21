@@ -26,10 +26,10 @@
   },
   "devDependencies": {
     "@ast-grep/cli": "^0.51.4",
-    "@types/node": "^26.6.12",
+    "@types/node": "catalog:",
     "lefthook": "^2.3.2",
     "turbo": "^2.11.14",
-    "typescript": "^7.0.2",
+    "typescript": "catalog:",
     "vitest": "^5.1.2"
   }
 }
