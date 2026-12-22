@@ -1422,16 +1422,16 @@ export function Composer(props: {
     });
   };
 
-  const updateTriggers = () => {
+  const updateTriggers = (currentText?: string) => {
     if (!textareaRef) {
       setMentionMatch(null);
       setSlashMatch(null);
       return;
     }
-    const currentText = text();
-    const cursor = textareaRef.selectionStart ?? currentText.length;
+    const value = currentText ?? textareaRef.value;
+    const cursor = textareaRef.selectionStart ?? value.length;
 
-    const sMatch = detectSlashTrigger(currentText, cursor);
+    const sMatch = detectSlashTrigger(value, cursor);
     setSlashMatch(sMatch);
     if (sMatch) {
       setSlashSelectedIndex(0);
@@ -1439,7 +1439,7 @@ export function Composer(props: {
       return;
     }
 
-    const match = findMentionAtCursor(currentText, cursor);
+    const match = findMentionAtCursor(value, cursor);
     setMentionMatch(match);
     if (match) {
       setSelectedIndex(0);
@@ -2223,9 +2223,10 @@ export function Composer(props: {
                 }
               }}
               onInput={(e) => {
-                setText(e.currentTarget.value);
+                const nextValue = e.currentTarget.value;
+                setText(nextValue);
                 resize();
-                updateTriggers();
+                updateTriggers(nextValue);
               }}
               onClick={() => updateTriggers()}
               onKeyDown={(e) => {
