@@ -1,7 +1,8 @@
 import type { ContentBlock } from '@agentclientprotocol/sdk';
-import type {
-  AgentId,
-  AgentMessageFrom,
+import {
+  isSameCacheDrop,
+  type AgentId,
+  type AgentMessageFrom,
   CacheDropInfo,
   ContextUsageState,
   HistorySessionRef,
@@ -610,14 +611,7 @@ export class WorkspaceRuntime {
       return;
     }
     const prev = this.lastPersistedCacheDrop.get(key);
-    if (
-      prev &&
-      prev.prevHitPercent === drop.prevHitPercent &&
-      prev.hitPercent === drop.hitPercent &&
-      prev.missedTokens === drop.missedTokens &&
-      prev.promptTokens === drop.promptTokens &&
-      prev.severity === drop.severity
-    ) {
+    if (isSameCacheDrop(prev, drop)) {
       return;
     }
     this.lastPersistedCacheDrop.set(key, drop);

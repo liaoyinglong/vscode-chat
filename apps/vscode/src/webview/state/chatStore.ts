@@ -1,10 +1,12 @@
 import { createStore } from 'solid-js';
-import type {
-  AgentId,
-  ExtensionToWebviewMessage,
-  HistorySessionRef,
-  ImageAttachment,
-  PersistedSession,
+import {
+  isSameCacheDrop,
+  type AgentId,
+  type CacheDropInfo,
+  type ExtensionToWebviewMessage,
+  type HistorySessionRef,
+  type ImageAttachment,
+  type PersistedSession,
 } from '@vscode-chat/shared/protocol';
 import type {
   ChatRootState,
@@ -274,6 +276,8 @@ function findMatchingToolCall(
   return undefined;
 }
 
+const lastAttachedCacheDrop = new Map<string, CacheDropInfo>();
+
 export function handleExtensionMessage(message: ExtensionToWebviewMessage): void {
   let finishedSessionIdToFlush: string | null = null;
   setState((draft) => {
@@ -292,6 +296,13 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
           draft.quota = message.payload.quota ?? null;
           draft.sessionConfig = message.payload.sessionConfig ?? null;
           draft.contextUsage = message.payload.contextUsage ?? null;
+          lastAttachedCacheDrop.clear();
+          if (message.payload.activeSessionId && message.payload.contextUsage?.lastCacheDrop) {
+            lastAttachedCacheDrop.set(
+              `${draft.agentId}:${message.payload.activeSessionId}`,
+              message.payload.contextUsage.lastCacheDrop
+            );
+          }
           draft.keepaliveStatus = message.payload.keepaliveStatus ?? null;
           draft.slashItems = message.payload.slashItems ?? [];
           draft.historySessions = message.payload.historySessions ?? [];
@@ -356,6 +367,14 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
             draft.sessionConfig = config;
           }
           draft.contextUsage = usage ?? null;
+          if (sessionId && usage !== undefined) {
+            const key = `${draft.agentId}:${sessionId}`;
+            if (usage?.lastCacheDrop) {
+              lastAttachedCacheDrop.set(key, usage.lastCacheDrop);
+            } else {
+              lastAttachedCacheDrop.delete(key);
+            }
+          }
           draft.keepaliveStatus = keepaliveStatus ?? null;
           if (slashItems !== undefined) {
             draft.slashItems = slashItems;
@@ -406,8 +425,12 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
         case 'acp/usageUpdate': {
           if (draft.activeSessionId === message.payload.sessionId) {
             draft.contextUsage = message.payload.usage;
-            const drop = message.payload.usage.lastCacheDrop;
-            if (drop) {
+            const key = `${draft.agentId}:${message.payload.sessionId}`;
+            const drop = message.payload.usage.lastCacheDrop ?? null;
+            if (!drop) {
+              lastAttachedCacheDrop.delete(key);
+            } else if (!isSameCacheDrop(lastAttachedCacheDrop.get(key), drop)) {
+              lastAttachedCacheDrop.set(key, drop);
               const session = draft.sessions[message.payload.sessionId];
               if (session) {
                 for (let i = session.turns.length - 1; i >= 0; i -= 1) {

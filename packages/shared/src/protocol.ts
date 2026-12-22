@@ -223,6 +223,20 @@ export function detectCacheDrop(params: {
   };
 }
 
+export function isSameCacheDrop(
+  a: CacheDropInfo | null | undefined,
+  b: CacheDropInfo | null | undefined
+): boolean {
+  if (!a || !b) return false;
+  return (
+    a.prevHitPercent === b.prevHitPercent &&
+    a.hitPercent === b.hitPercent &&
+    a.missedTokens === b.missedTokens &&
+    a.promptTokens === b.promptTokens &&
+    a.severity === b.severity
+  );
+}
+
 export interface ContextUsageState {
   usedTokens: number;
   contextWindow: number;
