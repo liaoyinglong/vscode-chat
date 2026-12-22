@@ -1,92 +1,17 @@
 import * as path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-const mocks = vi.hoisted(() => {
-  class MockPosition {
-    constructor(
-      public readonly line: number,
-      public readonly character: number
-    ) {}
-  }
-
-  class MockRange {
-    constructor(
-      public readonly start: MockPosition,
-      public readonly end: MockPosition
-    ) {}
-  }
-
-  class MockSelection extends MockRange {}
-
-  return {
-    MockPosition,
-    MockRange,
-    MockSelection,
-    mockExecuteCommand: vi.fn(),
-    mockShowWarningMessage: vi.fn(),
-    mockShowQuickPick: vi.fn(),
-    mockShowTextDocument: vi.fn(),
-    mockOpenTextDocument: vi.fn(),
-    mockStat: vi.fn(),
-    mockGetWorkspaceFolder: vi.fn(),
-    mockRegisterProvider: vi.fn(() => ({ dispose: vi.fn() })),
-  };
-});
-
-const {
+import {
   MockPosition,
   mockExecuteCommand,
-  mockShowWarningMessage,
-  mockShowTextDocument,
-  mockOpenTextDocument,
-  mockStat,
   mockGetWorkspaceFolder,
-} = mocks;
+  mockOpenTextDocument,
+  mockShowTextDocument,
+  mockShowWarningMessage,
+  mockStat,
+  resetVscodeMock,
+} from './helpers/mockVscode.js';
 
-vi.mock('vscode', () => ({
-  Uri: {
-    from: (parts: { scheme: string; path: string; query?: string }) => ({
-      ...parts,
-      fsPath: parts.path,
-      toString: () => `${parts.scheme}:${parts.path}`,
-    }),
-    file: (fsPath: string) => ({
-      scheme: 'file',
-      path: fsPath,
-      fsPath,
-      query: '',
-      toString: () => `file://${fsPath}`,
-    }),
-  },
-  Position: mocks.MockPosition,
-  Range: mocks.MockRange,
-  Selection: mocks.MockSelection,
-  FileType: {
-    Unknown: 0,
-    File: 1,
-    Directory: 2,
-    SymbolicLink: 64,
-  },
-  TextEditorRevealType: {
-    InCenter: 2,
-  },
-  commands: {
-    executeCommand: mocks.mockExecuteCommand,
-  },
-  workspace: {
-    registerTextDocumentContentProvider: mocks.mockRegisterProvider,
-    openTextDocument: mocks.mockOpenTextDocument,
-    getWorkspaceFolder: mocks.mockGetWorkspaceFolder,
-    fs: {
-      stat: mocks.mockStat,
-    },
-  },
-  window: {
-    showTextDocument: mocks.mockShowTextDocument,
-    showWarningMessage: mocks.mockShowWarningMessage,
-    showQuickPick: mocks.mockShowQuickPick,
-  },
-}));
+vi.mock('vscode', async () => (await import('./helpers/mockVscode.js')).vscodeMock);
 
 import {
   openNativeDiff,
@@ -96,7 +21,7 @@ import {
 
 describe('diffProvider', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    resetVscodeMock();
   });
 
   it('stores, serves, and clears virtual diff content', () => {

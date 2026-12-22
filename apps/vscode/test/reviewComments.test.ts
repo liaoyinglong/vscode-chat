@@ -1,82 +1,14 @@
 import * as path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  mockControllerDispose,
+  mockOpenTextDocument,
+  MockRange,
+  registeredCommands,
+  resetVscodeMock,
+} from './helpers/mockVscode.js';
 
-const mocks = vi.hoisted(() => {
-  class MockRange {
-    public readonly start: { line: number; character: number };
-    public readonly end: { line: number; character: number };
-    constructor(
-      a: number | { line: number; character: number },
-      b: number | { line: number; character: number },
-      c?: number,
-      d?: number
-    ) {
-      if (typeof a === 'number') {
-        this.start = { line: a, character: b as number };
-        this.end = { line: c ?? a, character: d ?? (b as number) };
-      } else {
-        this.start = a;
-        this.end = b as { line: number; character: number };
-      }
-    }
-  }
-
-  class MockSelection extends MockRange {}
-
-  return {
-    MockRange,
-    MockSelection,
-    registeredCommands: new Map<string, (...args: unknown[]) => unknown>(),
-    mockOpenTextDocument: vi.fn(),
-    mockShowTextDocument: vi.fn(),
-    mockControllerDispose: vi.fn(),
-  };
-});
-
-const { MockRange, registeredCommands, mockOpenTextDocument, mockControllerDispose } = mocks;
-
-vi.mock('vscode', () => ({
-  Range: mocks.MockRange,
-  Selection: mocks.MockSelection,
-  CommentMode: {
-    Editing: 0,
-    Preview: 1,
-  },
-  CommentThreadCollapsibleState: {
-    Collapsed: 0,
-    Expanded: 1,
-  },
-  TextEditorRevealType: {
-    InCenter: 2,
-  },
-  comments: {
-    createCommentController: () => ({
-      options: undefined,
-      commentingRangeProvider: undefined,
-      dispose: mocks.mockControllerDispose,
-    }),
-  },
-  commands: {
-    registerCommand: (id: string, handler: (...args: unknown[]) => unknown) => {
-      mocks.registeredCommands.set(id, handler);
-      return { dispose: vi.fn() };
-    },
-    executeCommand: vi.fn(),
-  },
-  workspace: {
-    openTextDocument: mocks.mockOpenTextDocument,
-    getWorkspaceFolder: vi.fn(),
-    fs: { stat: vi.fn() },
-  },
-  window: {
-    showTextDocument: mocks.mockShowTextDocument,
-    showWarningMessage: vi.fn(),
-    showQuickPick: vi.fn(),
-  },
-  Uri: {
-    file: (fsPath: string) => ({ scheme: 'file', path: fsPath, fsPath, query: '' }),
-  },
-}));
+vi.mock('vscode', async () => (await import('./helpers/mockVscode.js')).vscodeMock);
 
 import { ReviewCommentManager } from '../src/extension/reviewComments.js';
 
@@ -96,8 +28,7 @@ describe('ReviewCommentManager', () => {
   const cwd = path.resolve('workspace-root');
 
   beforeEach(() => {
-    vi.clearAllMocks();
-    registeredCommands.clear();
+    resetVscodeMock();
   });
 
   it('adds, edits, saves, cancels, and deletes pending review comments', async () => {

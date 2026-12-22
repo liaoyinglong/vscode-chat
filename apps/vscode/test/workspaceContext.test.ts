@@ -1,47 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { mockWindow, resetVscodeMock } from './helpers/mockVscode.js';
 
-const mockWindow: {
-  activeTextEditor?: { document: { uri: { scheme: string; fsPath: string } } };
-  tabGroups: {
-    all: Array<{
-      tabs: Array<{
-        input?: {
-          uri?: { scheme: string; fsPath: string };
-          modified?: { scheme: string; fsPath: string };
-          original?: { scheme: string; fsPath: string };
-        };
-      }>;
-    }>;
-  };
-} = {
-  activeTextEditor: undefined,
-  tabGroups: { all: [] },
-};
-
-vi.mock('vscode', () => ({
-  window: mockWindow,
-  workspace: {
-    findFiles: vi.fn(async () => [
-      { fsPath: '/repo/src/b.ts' },
-      { fsPath: '/repo/src/a.ts' },
-      { fsPath: '/repo/README.md' },
-    ]),
-  },
-  Uri: {
-    parse: vi.fn((raw: string) => {
-      if (raw.includes('bad-uri')) {
-        throw new Error('bad uri');
-      }
-      const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.exec(raw);
-      const scheme = schemeMatch ? schemeMatch[1].toLowerCase() : 'file';
-      const withoutScheme = raw.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, '');
-      const queryIdx = withoutScheme.indexOf('?');
-      const pathPart = queryIdx >= 0 ? withoutScheme.slice(0, queryIdx) : withoutScheme;
-      const query = queryIdx >= 0 ? decodeURIComponent(withoutScheme.slice(queryIdx + 1)) : '';
-      return { scheme, fsPath: pathPart, query };
-    }),
-  },
-}));
+vi.mock('vscode', async () => (await import('./helpers/mockVscode.js')).vscodeMock);
 
 const {
   buildPromptWithContext,
@@ -52,6 +12,9 @@ const {
 } = await import('../src/extension/workspaceContext');
 
 describe('workspaceContext', () => {
+  beforeEach(() => {
+    resetVscodeMock();
+  });
   it('searches and sorts workspace files filtered by query and prioritizes open editors', async () => {
     mockWindow.activeTextEditor = undefined;
     mockWindow.tabGroups.all = [];
