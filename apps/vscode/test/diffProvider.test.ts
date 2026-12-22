@@ -147,6 +147,19 @@ describe('diffProvider', () => {
     );
   });
 
+  it('opens files without a line range via vscode.open so binary/image files work', async () => {
+    const cwd = path.resolve('repo-root');
+    mockStat.mockResolvedValueOnce({ type: 1 });
+
+    await openWorkspaceFile('scratch/add-page-before-submit.png', cwd);
+    expect(mockExecuteCommand).toHaveBeenCalledWith(
+      'vscode.open',
+      expect.objectContaining({ fsPath: path.resolve(cwd, 'scratch/add-page-before-submit.png') }),
+      { preview: true }
+    );
+    expect(mockOpenTextDocument).not.toHaveBeenCalled();
+  });
+
   it('warns when the requested file does not exist', async () => {
     mockStat.mockRejectedValueOnce(new Error('ENOENT'));
     await openWorkspaceFile('missing.ts', path.resolve('repo-root'));

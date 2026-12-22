@@ -88,23 +88,26 @@ async function openFileUriAtRange(
   startLine: number | null,
   stopLine: number | null
 ): Promise<void> {
+  if (typeof startLine !== 'number' || startLine <= 0) {
+    await vscode.commands.executeCommand('vscode.open', uri, { preview: true });
+    return;
+  }
+
   const doc = await vscode.workspace.openTextDocument(uri);
   const editor = await vscode.window.showTextDocument(doc, { preview: true });
-  if (typeof startLine === 'number' && startLine > 0) {
-    const startZero = Math.max(0, Math.min(startLine - 1, doc.lineCount - 1));
-    const startPos = new vscode.Position(startZero, 0);
-    if (typeof stopLine === 'number' && stopLine >= startLine) {
-      const endZero = Math.max(startZero, Math.min(stopLine - 1, doc.lineCount - 1));
-      const endPos = doc.lineAt(endZero).range.end;
-      editor.selection = new vscode.Selection(startPos, endPos);
-      editor.revealRange(new vscode.Range(startPos, endPos), vscode.TextEditorRevealType.InCenter);
-    } else {
-      editor.selection = new vscode.Selection(startPos, startPos);
-      editor.revealRange(
-        new vscode.Range(startPos, startPos),
-        vscode.TextEditorRevealType.InCenter
-      );
-    }
+  const startZero = Math.max(0, Math.min(startLine - 1, doc.lineCount - 1));
+  const startPos = new vscode.Position(startZero, 0);
+  if (typeof stopLine === 'number' && stopLine >= startLine) {
+    const endZero = Math.max(startZero, Math.min(stopLine - 1, doc.lineCount - 1));
+    const endPos = doc.lineAt(endZero).range.end;
+    editor.selection = new vscode.Selection(startPos, endPos);
+    editor.revealRange(new vscode.Range(startPos, endPos), vscode.TextEditorRevealType.InCenter);
+  } else {
+    editor.selection = new vscode.Selection(startPos, startPos);
+    editor.revealRange(
+      new vscode.Range(startPos, startPos),
+      vscode.TextEditorRevealType.InCenter
+    );
   }
 }
 
