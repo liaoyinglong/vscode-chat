@@ -350,6 +350,7 @@ export function App() {
 
   const vscodeHost: ChatHostBridge = {
     workspaceName: () => chatState.workspaceName,
+    githubRepo: () => chatState.githubRepo,
     openFile: (payload) => {
       postToExtension({
         type: 'webview/openFile',

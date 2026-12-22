@@ -39,6 +39,7 @@ export interface WebviewHostOptions {
     sessions: PersistedSession[];
     reviewComments: ReviewCommentItem[];
     gitBranch?: string | null;
+    githubRepo?: string | null;
     quota?: UsageQuotaState | null;
     sessionConfig?: SessionConfigState | null;
     contextUsage?: ContextUsageState | null;
@@ -181,6 +182,7 @@ export function attachWebviewBridge(
           sessions: initState.sessions,
           reviewComments: initState.reviewComments,
           gitBranch: initState.gitBranch ?? null,
+          githubRepo: initState.githubRepo ?? null,
           quota: initState.quota ?? null,
           sessionConfig: initState.sessionConfig ?? null,
           contextUsage: initState.contextUsage ?? null,

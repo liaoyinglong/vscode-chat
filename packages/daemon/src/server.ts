@@ -1433,9 +1433,10 @@ export class DaemonServer {
         this.rememberWorkspace(ws.cwd);
         const agentId: AgentId = params.agentId ?? this.config.defaultAgent;
         const rt = ws.getRuntime(agentId);
-        const [slashCommands, gitBranch] = await Promise.all([
+        const [slashCommands, gitBranch, githubRepo] = await Promise.all([
           ws.getSlashCommands(agentId),
           ws.getGitBranch(),
+          ws.getGitHubRepo(),
         ]);
         const result: DaemonRpcResponseMap['workspace/init'] = {
           workspaceKey: ws.workspaceKey,
@@ -1447,6 +1448,7 @@ export class DaemonServer {
           sessionConfig: ws.getInitialSessionConfig(agentId),
           slashCommands,
           gitBranch,
+          githubRepo,
           keepalivePaused: ws.keepalive.isPaused(),
         };
         return result;

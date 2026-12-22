@@ -139,3 +139,57 @@ export function rewriteFileLinksToRelative(
     }
   );
 }
+
+/**
+ * Parses a GitHub `owner/repo` slug from an HTTPS or SSH git remote URL.
+ */
+export function parseGitHubRepoSlug(remoteUrl: string): string | null {
+  const trimmed = remoteUrl.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const match =
+    /^(?:https?:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(
+      trimmed
+    );
+  return match ? match[1] : null;
+}
+
+export type GitHubRefSegment =
+  | { type: 'text'; value: string }
+  | { type: 'ref'; raw: string; number: string };
+
+const GITHUB_REF_PATTERN = /(^|[^A-Za-z0-9_#&/])#(\d{1,7})(?![A-Za-z0-9_])/g;
+
+/**
+ * Splits plain text into literal chunks and standalone GitHub `#<number>` references.
+ */
+export function splitGitHubRefSegments(text: string): GitHubRefSegment[] {
+  if (!text || !text.includes('#')) {
+    return [{ type: 'text', value: text }];
+  }
+  const segments: GitHubRefSegment[] = [];
+  let lastIndex = 0;
+  for (const match of text.matchAll(GITHUB_REF_PATTERN)) {
+    const matchStart = match.index ?? 0;
+    const prefix = match[1] ?? '';
+    const num = match[2];
+    if (!num || num === '0') {
+      continue;
+    }
+    const refStart = matchStart + prefix.length;
+    if (refStart > lastIndex) {
+      segments.push({ type: 'text', value: text.slice(lastIndex, refStart) });
+    }
+    const raw = `#${num}`;
+    segments.push({ type: 'ref', raw, number: num });
+    lastIndex = refStart + raw.length;
+  }
+  if (segments.length === 0) {
+    return [{ type: 'text', value: text }];
+  }
+  if (lastIndex < text.length) {
+    segments.push({ type: 'text', value: text.slice(lastIndex) });
+  }
+  return segments;
+}

@@ -441,6 +441,7 @@ export interface DaemonRpcResponseMap {
     sessionConfig: SessionConfigState | null;
     slashCommands: SlashCommandItem[];
     gitBranch: string | null;
+    githubRepo?: string | null;
     keepalivePaused: boolean;
   };
   'sessions/sync': { sessions: PersistedSession[] };

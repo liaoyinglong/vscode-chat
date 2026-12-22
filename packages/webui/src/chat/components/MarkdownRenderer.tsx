@@ -3,7 +3,7 @@ import { renderMermaidSVG } from 'beautiful-mermaid';
 import { marked, type Token, type Tokens } from 'marked';
 import { createMemo, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js';
 import { Portal, type JSX } from '@solidjs/web';
-import { parseFileReference } from '@vscode-chat/shared/fileLink';
+import { parseFileReference, splitGitHubRefSegments } from '@vscode-chat/shared/fileLink';
 import type { SlashCommandItem } from '@vscode-chat/shared/protocol';
 import { matchSlashCodeToken } from '../utils/slashTrigger';
 import { useChatHost } from '../hostContext';
@@ -236,6 +236,36 @@ const styles = stylex.create({
     color: 'var(--vscode-textLink-foreground, #60a5fa)',
     textDecoration: 'underline',
   },
+  githubRefPill: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    fontFamily: 'var(--vscode-editor-font-family, monospace)',
+    fontSize: '0.88em',
+    fontVariantNumeric: 'tabular-nums',
+    lineHeight: 1.35,
+    padding: '0 5px',
+    borderRadius: '4px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'var(--vscode-panel-border, rgba(128,128,128,0.3))',
+    backgroundColor: 'var(--vscode-textCodeBlock-background, rgba(128,128,128,0.12))',
+    color: 'var(--vscode-foreground, inherit)',
+    whiteSpace: 'nowrap',
+    verticalAlign: 'baseline',
+  },
+  githubRefLink: {
+    color: 'var(--vscode-textLink-foreground, #60a5fa)',
+    textDecoration: {
+      default: 'none',
+      ':hover': 'underline',
+    },
+    cursor: 'pointer',
+    transition: 'background-color 120ms ease',
+    backgroundColor: {
+      default: 'var(--vscode-textCodeBlock-background, rgba(128,128,128,0.12))',
+      ':hover': 'rgba(128,128,128,0.2)',
+    },
+  },
   tableWrap: {
     overflowX: 'auto',
   },
@@ -252,12 +282,21 @@ const styles = stylex.create({
     borderColor: 'var(--vscode-panel-border, #27272a)',
     backgroundColor: 'rgba(128, 128, 128, 0.1)',
     fontWeight: 600,
+    wordBreak: 'normal',
+    whiteSpace: 'nowrap',
+    verticalAlign: 'bottom',
   },
   td: {
     padding: '5px 8px',
     borderWidth: '1px',
     borderStyle: 'solid',
     borderColor: 'var(--vscode-panel-border, #27272a)',
+    wordBreak: 'normal',
+    verticalAlign: 'top',
+  },
+  tdCompact: {
+    whiteSpace: 'nowrap',
+    fontVariantNumeric: 'tabular-nums',
   },
 });
 
@@ -462,9 +501,54 @@ function CodeBlock(props: { lang?: string; text: string }) {
 }
 
 interface InlineRenderContext {
+  githubRepo?: string | null;
   slashItems?: SlashCommandItem[];
   onInsertSlash?: (insertText: string) => void;
   onOpenFile?: (payload: OpenFilePayload) => void;
+}
+
+const COMPACT_TABLE_CELL_RE =
+  /^(?:#\d{1,7}|open|closed|merged|draft|pending|passed|failed|done|todo|\d+(?:\.\d+)?%|\d{4}-\d{2}-\d{2})$/i;
+
+function isCompactTableCell(cell: Tokens.TableCell): boolean {
+  return COMPACT_TABLE_CELL_RE.test(cell.text.trim());
+}
+
+function renderTextWithGitHubRefs(text: string, githubRepo?: string | null): JSX.Element {
+  const segments = splitGitHubRefSegments(text);
+  if (segments.length === 1 && segments[0].type === 'text') {
+    return text;
+  }
+  return (
+    <For each={segments}>
+      {(seg) => {
+        if (seg.type === 'text') {
+          return <>{seg.value}</>;
+        }
+        if (githubRepo) {
+          return (
+            <a
+              href={`https://github.com/${githubRepo}/issues/${seg.number}`}
+              target="_blank"
+              rel="noreferrer"
+              title={`Open ${githubRepo}${seg.raw} on GitHub`}
+              {...stylex.attrs(styles.githubRefPill, styles.githubRefLink)}
+            >
+              {seg.raw}
+            </a>
+          );
+        }
+        return (
+          <span
+            {...stylex.attrs(styles.githubRefPill)}
+            title={`GitHub issue / PR ${seg.raw}`}
+          >
+            {seg.raw}
+          </span>
+        );
+      }}
+    </For>
+  );
 }
 
 function renderInlineTokens(
@@ -484,7 +568,7 @@ function renderInlineTokens(
           <Match when={token.type === 'text'}>
             {'tokens' in token && token.tokens
               ? renderInlineTokens(token.tokens, ctx)
-              : (token as Tokens.Text).text}
+              : renderTextWithGitHubRefs((token as Tokens.Text).text, ctx?.githubRepo)}
           </Match>
           <Match when={token.type === 'strong'}>
             <strong>{renderInlineTokens((token as Tokens.Strong).tokens, ctx)}</strong>
@@ -677,7 +761,12 @@ function renderBlockToken(token: Token, ctx?: InlineRenderContext): JSX.Element 
                   <tr>
                     <For each={row}>
                       {(cell) => (
-                        <td {...stylex.attrs(styles.td)}>
+                        <td
+                          {...stylex.attrs(
+                            styles.td,
+                            isCompactTableCell(cell) && styles.tdCompact
+                          )}
+                        >
                           {renderInlineTokens(cell.tokens, ctx)}
                         </td>
                       )}
@@ -710,6 +799,7 @@ export function MarkdownRenderer(props: {
       <For each={tokens()}>
         {(token) =>
           renderBlockToken(token, {
+            githubRepo: host.githubRepo?.() ?? null,
             slashItems: props.slashItems,
             onInsertSlash: props.onInsertSlash,
             onOpenFile: host.openFile,

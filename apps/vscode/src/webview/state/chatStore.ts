@@ -38,6 +38,7 @@ const [state, setState] = createStore<ChatRootState>({
   historySessions: [],
   slashItems: [],
   gitBranch: null,
+  githubRepo: null,
   quota: null,
   sessionConfig: null,
   contextUsage: null,
@@ -293,6 +294,7 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
           draft.connectionState = message.payload.connectionState;
           draft.reviewComments = message.payload.reviewComments ?? [];
           draft.gitBranch = message.payload.gitBranch ?? null;
+          draft.githubRepo = message.payload.githubRepo ?? null;
           draft.quota = message.payload.quota ?? null;
           draft.sessionConfig = message.payload.sessionConfig ?? null;
           draft.contextUsage = message.payload.contextUsage ?? null;
@@ -392,6 +394,9 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
         case 'host/telemetry': {
           if (message.payload.gitBranch !== undefined) {
             draft.gitBranch = message.payload.gitBranch;
+          }
+          if (message.payload.githubRepo !== undefined) {
+            draft.githubRepo = message.payload.githubRepo;
           }
           if (message.payload.quota !== undefined) {
             draft.quota = message.payload.quota;

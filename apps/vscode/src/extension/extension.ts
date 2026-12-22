@@ -167,6 +167,7 @@ export function activate(context: vscode.ExtensionContext): void {
   let uiSettings = readUiSettings();
   let daemonConfig: DaemonConfigPayload = { ...DEFAULT_DAEMON_CONFIG };
   let latestGitBranch: string | null = null;
+  let latestGitHubRepo: string | null = null;
   let latestQuota: UsageQuotaState | null = null;
   let latestHistorySessions: HistorySessionSummary[] = [];
 
@@ -598,6 +599,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const res = await daemon.request('workspace/init', { cwd: workspaceCwd, agentId });
       daemonConfig = res.config;
       latestGitBranch = res.gitBranch;
+      latestGitHubRepo = res.githubRepo ?? null;
       const mirror = mirrors[agentId];
       mirror.connectionState = res.connectionState;
       mirror.connectionError = res.connectionError;
@@ -635,7 +637,7 @@ export function activate(context: vscode.ExtensionContext): void {
       });
       broadcastAll({
         type: 'host/telemetry',
-        payload: { gitBranch: latestGitBranch },
+        payload: { gitBranch: latestGitBranch, githubRepo: latestGitHubRepo },
       });
       syncAttentionIndicators();
     } catch (err) {
@@ -1221,6 +1223,7 @@ export function activate(context: vscode.ExtensionContext): void {
         reviewComments:
           resolveReviewTargetWebview() === post ? reviewComments.getComments() : [],
         gitBranch: latestGitBranch,
+        githubRepo: latestGitHubRepo,
         quota: latestQuota,
         sessionConfig:
           (activeId ? mirror.sessionConfigById.get(activeId) : null) ?? mirror.sessionConfig,

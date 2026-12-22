@@ -307,6 +307,7 @@ export interface HostInitPayload {
   sessions: PersistedSession[];
   reviewComments: ReviewCommentItem[];
   gitBranch?: string | null;
+  githubRepo?: string | null;
   quota?: UsageQuotaState | null;
   sessionConfig?: SessionConfigState | null;
   contextUsage?: ContextUsageState | null;
@@ -338,7 +339,14 @@ export type ExtensionToWebviewMessage =
   | { type: 'host/reviewCommentsUpdated'; payload: { comments: ReviewCommentItem[] } }
   | { type: 'host/workspaceFiles'; payload: { query: string; files: WorkspaceFileItem[] } }
   | { type: 'host/droppedFilesResolved'; payload: { files: string[]; error?: string } }
-  | { type: 'host/telemetry'; payload: { gitBranch?: string | null; quota?: UsageQuotaState | null } }
+  | {
+      type: 'host/telemetry';
+      payload: {
+        gitBranch?: string | null;
+        githubRepo?: string | null;
+        quota?: UsageQuotaState | null;
+      };
+    }
   | { type: 'host/keepaliveStatus'; payload: { status: KeepaliveSessionStatus | null } }
   | { type: 'host/slashItemsUpdated'; payload: { agentId?: AgentId; items: SlashCommandItem[] } }
   | { type: 'host/settingsUpdated'; payload: { settings: ChatUiSettings } }

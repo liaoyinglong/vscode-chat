@@ -244,6 +244,8 @@ export class DaemonQuotaCache {
   }
 }
 
+import { parseGitHubRepoSlug } from '@vscode-chat/shared/fileLink';
+
 export async function readGitBranch(cwd: string): Promise<string | null> {
   try {
     const { stdout } = await execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
@@ -252,6 +254,18 @@ export async function readGitBranch(cwd: string): Promise<string | null> {
     });
     const branch = stdout.trim();
     return branch || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function readGitHubRepo(cwd: string): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync('git', ['remote', 'get-url', 'origin'], {
+      cwd,
+      timeout: 2000,
+    });
+    return parseGitHubRepoSlug(stdout);
   } catch {
     return null;
   }

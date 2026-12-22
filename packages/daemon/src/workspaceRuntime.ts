@@ -46,7 +46,7 @@ import {
   type SessionRangeUsageRow,
   type UsageRangeTotals,
 } from './sqliteStore.js';
-import { readGitBranch } from './usageService.js';
+import { readGitBranch, readGitHubRepo } from './usageService.js';
 
 const LOCAL_SKILLS_CACHE_TTL_MS = 60_000;
 
@@ -571,6 +571,10 @@ export class WorkspaceRuntime {
 
   public async getGitBranch(): Promise<string | null> {
     return readGitBranch(this.cwd);
+  }
+
+  public async getGitHubRepo(): Promise<string | null> {
+    return readGitHubRepo(this.cwd);
   }
 
   public syncKeepaliveOpenSessions(openSessions: OpenSessionDescriptor[]): void {
