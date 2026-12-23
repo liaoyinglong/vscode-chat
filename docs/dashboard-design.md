@@ -27,7 +27,7 @@ Everything else (sessions, keepalive, settings, closed sessions) is secondary. I
 
 | Level | Content | Treatment |
 |---|---|---|
-| L0 — browser tab | Today's tokens + tightest quota | `document.title` = `1.24M · 64% left — Dune`. Readable from the tab strip without opening the tab. |
+| L0 — browser tab | Active session count (when > 0) + today's tokens + tightest quota | `document.title` = `3 active · 1.24M · 64% left — Dune` (or `1.24M · 64% left — Dune` when no session is active). Readable from the tab strip without opening the tab. |
 | L1 — hero | Today tokens, Quota remaining | Above the fold, largest type on the page. |
 | L2 — sessions | Active sessions with keepalive toggle | Compact list below the hero. |
 | L3 — on demand | Keepalive settings, session detail, closed-today sessions, daemon meta (PID, port, clients) | Popover / drawer / folded row / tooltip. Hidden by default. |
@@ -79,7 +79,7 @@ Below 720px the two hero halves stack: Today first, then Quota.
 - One sub line: `82% cached · 214K in · 18K out`. No stacked bar, no legend grid.
 - Sparkline: 14-day bars for `Today`, 7 Mon–Sun bars for `Week`, daily month bars for `Month`; today's bar in accent, future days muted. Hover shows `Dec 12 · 980K`.
 - Delta: `+12% vs 7-day avg` (`Today`), `vs last week` (`Week`), or `vs last month` (`Month`), muted. No green/red; it is information, not judgement.
-- Active session token counts/sorting, drawer token section, and closed sessions list all follow the selected period. Browser tab title (`document.title`) always keeps today's tokens + tightest quota.
+- Active session token counts/sorting, drawer token section, and closed sessions list all follow the selected period. Browser tab title (`document.title`) always keeps today's tokens + tightest quota, prefixed with `<N> active · ` when at least one session is open.
 
 ### 4.3 Hero — Quota
 

@@ -588,14 +588,16 @@ function AppShell() {
           if (tightestLeft === null || left < tightestLeft) tightestLeft = left;
         }
       }
+      const sessionCount = d.sessions.length;
+      const sessionPart = sessionCount > 0 ? `${sessionCount} active · ` : '';
       const attentionCount = d.sessions.filter(isNeedsAttention).length;
       const hasResponding = d.sessions.some(
         (s) => s.replyState === 'responding' || s.replyState === 'running_tool'
       );
       const prefix = attentionCount > 0 ? `✦${attentionCount} ` : hasResponding ? '● ' : '';
       const tokPart = fmtCompact(totalAll);
-      document.title =
-        prefix + (tightestLeft !== null ? `${tokPart} · ${tightestLeft}% left — Dune` : `${tokPart} — Dune`);
+      const metricsPart = tightestLeft !== null ? `${tokPart} · ${tightestLeft}% left` : tokPart;
+      document.title = `${prefix}${sessionPart}${metricsPart} — Dune`;
     }
   );
 
