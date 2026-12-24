@@ -201,13 +201,13 @@ export class DaemonServer {
     this.wss = new WebSocketServer({ noServer: true });
   }
 
-  private async ensureHttpServer(): Promise<http.Server> {
-    if (this.httpServer) {
-      return this.httpServer;
-    }
-    const scope = await Effect.runPromise(Scope.make());
-    const listener = await Effect.runPromise(
-      makeDaemonHttpListener({
+  private ensureHttpServerEffect(): Effect.Effect<http.Server> {
+    return Effect.gen({ self: this }, function* () {
+      if (this.httpServer) {
+        return this.httpServer;
+      }
+      const scope = yield* Scope.make();
+      const listener = yield* makeDaemonHttpListener({
         isLoopbackAddress: (remoteAddress) => this.isLoopbackAddress(remoteAddress),
         isLanEnabled: () => this.config.lanEnabled,
         isValidToken: (token) => this.isValidToken(token),
@@ -232,38 +232,38 @@ export class DaemonServer {
             void this.close();
           });
         },
-      }).pipe(Effect.provideService(Scope.Scope, scope))
-    );
-    const server = http.createServer(listener);
-    server.on('upgrade', (req, socket, head) => {
-      const url = new URL(req.url ?? '/', `http://${this.host}`);
-      if (url.pathname !== '/ws') {
-        socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
-        socket.destroy();
-        return;
-      }
-      const token =
-        url.searchParams.get('token') ??
-        extractBearerToken(req.headers.authorization) ??
-        extractCookieToken(req.headers.cookie);
-      const isLoopbackWs = this.isLoopbackAddress(req.socket?.remoteAddress);
-      if (!isLoopbackWs && !this.config.lanEnabled) {
-        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
-        socket.destroy();
-        return;
-      }
-      if ((!isLoopbackWs || token !== null) && !this.isValidToken(token)) {
-        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-        socket.destroy();
-        return;
-      }
-      this.wss.handleUpgrade(req, socket, head, (ws) => {
-        this.handleWsConnection(ws, { isLoopback: isLoopbackWs, token });
+      }).pipe(Effect.provideService(Scope.Scope, scope));
+      const server = http.createServer(listener);
+      server.on('upgrade', (req, socket, head) => {
+        const url = new URL(req.url ?? '/', `http://${this.host}`);
+        if (url.pathname !== '/ws') {
+          socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+        const token =
+          url.searchParams.get('token') ??
+          extractBearerToken(req.headers.authorization) ??
+          extractCookieToken(req.headers.cookie);
+        const isLoopbackWs = this.isLoopbackAddress(req.socket?.remoteAddress);
+        if (!isLoopbackWs && !this.config.lanEnabled) {
+          socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+        if ((!isLoopbackWs || token !== null) && !this.isValidToken(token)) {
+          socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+        this.wss.handleUpgrade(req, socket, head, (ws) => {
+          this.handleWsConnection(ws, { isLoopback: isLoopbackWs, token });
+        });
       });
+      this.httpListenerScope = scope;
+      this.httpServer = server;
+      return server;
     });
-    this.httpListenerScope = scope;
-    this.httpServer = server;
-    return server;
   }
 
   public get address(): StartedDaemonInfo {
@@ -274,24 +274,23 @@ export class DaemonServer {
     };
   }
 
-  public async start(): Promise<StartedDaemonInfo> {
-    try {
-      await this.listenOnPort(this.requestedPort);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (this.requestedPort > 0 && code === 'EADDRINUSE') {
-        this.log(
-          `Port ${this.requestedPort} is already in use; falling back to an ephemeral port`
-        );
-        await this.listenOnPort(0);
-      } else {
-        throw err;
-      }
-    }
+  public startEffect(): Effect.Effect<StartedDaemonInfo, Error> {
+    return Effect.gen({ self: this }, function* () {
+      yield* this.listenOnPortEffect(this.requestedPort).pipe(
+        Effect.catch((err) => {
+          const code = (err as NodeJS.ErrnoException).code;
+          if (this.requestedPort > 0 && code === 'EADDRINUSE') {
+            this.log(
+              `Port ${this.requestedPort} is already in use; falling back to an ephemeral port`
+            );
+            return this.listenOnPortEffect(0);
+          }
+          return Effect.fail(err);
+        })
+      );
 
-    if (!this.externalKeepaliveScheduler && this.httpListenerScope) {
-      this.keepaliveFiber = await Effect.runPromise(
-        Effect.sleep(`${KEEPALIVE_TICK_MS} millis`).pipe(
+      if (!this.externalKeepaliveScheduler && this.httpListenerScope) {
+        this.keepaliveFiber = yield* Effect.sleep(`${KEEPALIVE_TICK_MS} millis`).pipe(
           Effect.andThen(
             Effect.repeat(
               Effect.promise(() => this.runKeepaliveTick()).pipe(
@@ -304,77 +303,96 @@ export class DaemonServer {
           ),
           Effect.asVoid,
           Effect.forkIn(this.httpListenerScope)
-        )
-      );
-    }
+        );
+      }
 
-    this.log(`Daemon listening on http://${this.host}:${this.actualPort}`);
-    return this.address;
-  }
-
-  private async listenOnPort(port: number): Promise<void> {
-    const httpServer = await this.ensureHttpServer();
-    await new Promise<void>((resolve, reject) => {
-      const onError = (err: Error) => {
-        httpServer.off('listening', onListening);
-        reject(err);
-      };
-      const onListening = () => {
-        httpServer.off('error', onError);
-        const addr = httpServer.address();
-        if (addr && typeof addr === 'object') {
-          this.actualPort = addr.port;
-        }
-        resolve();
-      };
-      httpServer.once('error', onError);
-      httpServer.once('listening', onListening);
-      httpServer.listen(port, this.host);
+      this.log(`Daemon listening on http://${this.host}:${this.actualPort}`);
+      return this.address;
     });
   }
 
-  public async close(): Promise<void> {
-    if (this.closed) {
-      return;
-    }
-    this.closed = true;
-    const keepaliveFiber = this.keepaliveFiber;
-    this.keepaliveFiber = null;
-    if (keepaliveFiber) {
-      await Effect.runPromise(Fiber.interrupt(keepaliveFiber));
-    }
-    for (const waiters of this.turnWaiters.values()) {
-      for (const deferred of waiters) {
-        Effect.runSync(Deferred.succeed(deferred, undefined));
-      }
-    }
-    this.turnWaiters.clear();
-    for (const [clientId, ws] of this.wsSockets.entries()) {
-      try {
-        ws.close(1001, 'Daemon shutting down');
-      } catch {
-        // ignore
-      }
-      Effect.runSync(this.wsGateway.unregisterClient(clientId));
-    }
-    this.wsSockets.clear();
-    this.workspaceManager.disposeAll();
-    const httpServer = this.httpServer;
-    this.httpServer = null;
-    await new Promise<void>((resolve) => {
-      this.wss.close(() => {
-        if (httpServer) {
-          httpServer.close(() => resolve());
-        } else {
-          resolve();
-        }
+  public start(): Promise<StartedDaemonInfo> {
+    return Effect.runPromise(this.startEffect());
+  }
+
+  private listenOnPortEffect(port: number): Effect.Effect<void, Error> {
+    return Effect.gen({ self: this }, function* () {
+      const httpServer = yield* this.ensureHttpServerEffect();
+      yield* Effect.tryPromise({
+        try: () =>
+          new Promise<void>((resolve, reject) => {
+            const onError = (err: Error) => {
+              httpServer.off('listening', onListening);
+              reject(err);
+            };
+            const onListening = () => {
+              httpServer.off('error', onError);
+              const addr = httpServer.address();
+              if (addr && typeof addr === 'object') {
+                this.actualPort = addr.port;
+              }
+              resolve();
+            };
+            httpServer.once('error', onError);
+            httpServer.once('listening', onListening);
+            httpServer.listen(port, this.host);
+          }),
+        catch: (err) => (err instanceof Error ? err : new Error(String(err))),
       });
     });
-    const scope = this.httpListenerScope;
-    this.httpListenerScope = null;
-    if (scope) {
-      await Effect.runPromise(Scope.close(scope, Exit.void));
-    }
+  }
+
+  public closeEffect(): Effect.Effect<void> {
+    return Effect.gen({ self: this }, function* () {
+      if (this.closed) {
+        return;
+      }
+      this.closed = true;
+      const keepaliveFiber = this.keepaliveFiber;
+      this.keepaliveFiber = null;
+      if (keepaliveFiber) {
+        yield* Fiber.interrupt(keepaliveFiber);
+      }
+      for (const waiters of this.turnWaiters.values()) {
+        for (const deferred of waiters) {
+          yield* Deferred.succeed(deferred, undefined);
+        }
+      }
+      this.turnWaiters.clear();
+      for (const [clientId, ws] of this.wsSockets.entries()) {
+        try {
+          ws.close(1001, 'Daemon shutting down');
+        } catch {
+          // ignore
+        }
+        yield* this.wsGateway.unregisterClient(clientId);
+      }
+      this.wsSockets.clear();
+      this.workspaceManager.disposeAll();
+      const httpServer = this.httpServer;
+      this.httpServer = null;
+      yield* Effect.promise(
+        () =>
+          new Promise<void>((resolve) => {
+            this.wss.close(() => {
+              if (httpServer) {
+                httpServer.close(() => resolve());
+              } else {
+                resolve();
+              }
+            });
+          })
+      );
+      const scope = this.httpListenerScope;
+      this.httpListenerScope = null;
+      if (scope) {
+        yield* Scope.close(scope, Exit.void);
+      }
+    });
+  }
+
+  public close(): Promise<void> {
+    return Effect.runPromise(this.closeEffect());
   }
 
   public getActiveSubscriberCount(workspaceKey: string, agentId: AgentId, sessionId: string): number {

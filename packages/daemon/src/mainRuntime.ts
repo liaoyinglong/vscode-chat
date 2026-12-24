@@ -126,14 +126,11 @@ export function runDaemonWithSignal(
         if (options.writeStateFile !== false) {
           yield* Effect.sync(() => removeDaemonState(homeDir, process.pid));
         }
-        yield* Effect.promise(() => server.close());
+        yield* server.closeEffect();
       })
     );
 
-    const info = yield* Effect.tryPromise({
-      try: () => server.start(),
-      catch: (err) => (err instanceof Error ? err : new Error(String(err))),
-    });
+    const info = yield* server.startEffect();
 
     if (options.writeStateFile !== false) {
       yield* Effect.sync(() =>
