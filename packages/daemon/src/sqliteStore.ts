@@ -2,7 +2,7 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { Context, Effect, Layer, Schedule } from 'effect';
+import { Context, Effect, Fiber, Layer, Schedule } from 'effect';
 import type { AgentId, CacheDropInfo, PersistedTurnImage } from '@vscode-chat/shared/protocol';
 import { getDaemonHomeDir } from './config.js';
 
@@ -174,7 +174,7 @@ export class DuneSqliteStore {
   private readonly maxAgeMs: number;
   private readonly maxTotalBytes: number;
   private readonly log: (msg: string) => void;
-  private gcTimer: NodeJS.Timeout | null = null;
+  private gcFiber: Fiber.Fiber<void> | null = null;
   private closed = false;
 
   constructor(options: DuneSqliteStoreOptions = {}) {
@@ -193,14 +193,9 @@ export class DuneSqliteStore {
 
     const intervalMs = options.gcIntervalMs ?? DEFAULT_GC_INTERVAL_MS;
     if (intervalMs > 0) {
-      this.gcTimer = setInterval(() => {
-        try {
-          this.runGarbageCollection();
-        } catch (err) {
-          this.log(`sqlite gc failed: ${err instanceof Error ? err.message : String(err)}`);
-        }
-      }, intervalMs);
-      this.gcTimer.unref?.();
+      this.gcFiber = Effect.runFork(
+        makePeriodicGcEffect(this, intervalMs, (msg) => Effect.sync(() => this.log(msg)))
+      );
     }
 
     try {
@@ -1329,12 +1324,31 @@ export class DuneSqliteStore {
       return;
     }
     this.closed = true;
-    if (this.gcTimer) {
-      clearInterval(this.gcTimer);
-      this.gcTimer = null;
+    const gcFiber = this.gcFiber;
+    this.gcFiber = null;
+    if (gcFiber) {
+      Effect.runFork(Fiber.interrupt(gcFiber));
     }
     this.db.close();
   }
+}
+
+function makePeriodicGcEffect(
+  store: DuneSqliteStore,
+  intervalMs: number,
+  onError: (msg: string) => Effect.Effect<void>
+): Effect.Effect<void> {
+  return Effect.repeat(
+    Effect.try({
+      try: () => store.runGarbageCollection(),
+      catch: (err) => err,
+    }).pipe(
+      Effect.catch((err) =>
+        onError(`sqlite gc failed: ${err instanceof Error ? err.message : String(err)}`)
+      )
+    ),
+    Schedule.spaced(`${intervalMs} millis`)
+  ).pipe(Effect.asVoid);
 }
 
 export class SqliteStoreService extends Context.Service<SqliteStoreService, DuneSqliteStore>()(
@@ -1358,19 +1372,9 @@ export function makeSqliteStoreLayer(
         (s) => Effect.sync(() => s.close())
       );
       if (intervalMs > 0) {
-        yield* Effect.repeat(
-          Effect.try({
-            try: () => store.runGarbageCollection(),
-            catch: (err) => err,
-          }).pipe(
-            Effect.catch((err) =>
-              Effect.logWarning(
-                `sqlite gc failed: ${err instanceof Error ? err.message : String(err)}`
-              )
-            )
-          ),
-          Schedule.spaced(`${intervalMs} millis`)
-        ).pipe(Effect.forkScoped);
+        yield* makePeriodicGcEffect(store, intervalMs, (msg) => Effect.logWarning(msg)).pipe(
+          Effect.forkScoped
+        );
       }
       return store;
     })
