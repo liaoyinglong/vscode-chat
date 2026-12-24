@@ -15,11 +15,8 @@ import {
   HttpServerResponse,
 } from 'effect/http';
 import type { Socket } from 'effect/socket';
-import {
-  SendSessionError,
-  type SendSessionOptions,
-  type SendSessionResult,
-} from './sessionMessaging.js';
+import { DaemonSessionMessagingError } from './errors.js';
+import type { SendSessionOptions, SendSessionResult } from './sessionMessaging.js';
 
 const DASHBOARD_MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -340,7 +337,7 @@ export function createDaemonHttpRouterLayer(
     });
 
   const mapSessionError = (err: unknown) =>
-    err instanceof SendSessionError
+    err instanceof DaemonSessionMessagingError
       ? new HttpErrorResponse({ response: jsonResponse({ error: err.message }, err.statusCode) })
       : new HttpErrorResponse({
           response: jsonResponse({ error: err instanceof Error ? err.message : String(err) }, 500),

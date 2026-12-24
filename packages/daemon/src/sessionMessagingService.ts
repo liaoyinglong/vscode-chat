@@ -1,9 +1,8 @@
 import { Context, Effect, Layer } from 'effect';
-import { DaemonSessionMessagingError, fromSendSessionError } from './errors.js';
+import { DaemonSessionMessagingError } from './errors.js';
 import {
   DEFAULT_AGENT_MESSAGE_MAX_HOPS,
   formatAgentMessageEnvelope,
-  SendSessionError,
   type AgentMessageEnvelopeOptions,
   type SendSessionOptions,
   type SendSessionResult,
@@ -33,8 +32,8 @@ export const SessionMessagingLive: Layer.Layer<SessionMessagingService> = Layer.
       Effect.tryPromise({
         try: () => dispatch(sessionId, options),
         catch: (err) => {
-          if (err instanceof SendSessionError) {
-            return fromSendSessionError(err, sessionId);
+          if (err instanceof DaemonSessionMessagingError) {
+            return err;
           }
           return new DaemonSessionMessagingError({
             message: err instanceof Error ? err.message : String(err),

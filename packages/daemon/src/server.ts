@@ -37,10 +37,10 @@ import {
 } from './config.js';
 import { formatHistoryRefsContext } from './historyContext.js';
 import { PersonalAgentService } from './personalAgentService.js';
+import { DaemonSessionMessagingError } from './errors.js';
 import {
   DEFAULT_AGENT_MESSAGE_MAX_HOPS,
   formatAgentMessageEnvelope,
-  SendSessionError,
   type SendSessionOptions,
   type SendSessionResult,
 } from './sessionMessaging.js';
@@ -732,15 +732,26 @@ export class DaemonServer {
   ): Promise<SendSessionResult> {
     const targetId = targetSessionId.trim();
     if (!targetId) {
-      throw new SendSessionError('Session ID is required', 400);
+      throw new DaemonSessionMessagingError({
+        message: 'Session ID is required',
+        statusCode: 400,
+      });
     }
     const message = options.message.trim();
     if (!message) {
-      throw new SendSessionError('Message is required', 400);
+      throw new DaemonSessionMessagingError({
+        message: 'Message is required',
+        statusCode: 400,
+        sessionId: targetId,
+      });
     }
     const fromSessionId = options.fromSessionId?.trim() || undefined;
     if (fromSessionId && fromSessionId === targetId) {
-      throw new SendSessionError('Cannot send a message to the same session', 400);
+      throw new DaemonSessionMessagingError({
+        message: 'Cannot send a message to the same session',
+        statusCode: 400,
+        sessionId: targetId,
+      });
     }
     const hop = options.hop !== undefined && Number.isFinite(options.hop) ? Math.max(1, Math.floor(options.hop)) : 1;
     const maxHops =
@@ -748,18 +759,30 @@ export class DaemonServer {
         ? Math.max(0, Math.floor(options.maxHops))
         : DEFAULT_AGENT_MESSAGE_MAX_HOPS;
     if (hop > maxHops) {
-      throw new SendSessionError(`Max agent message hops (${maxHops}) exceeded`, 429);
+      throw new DaemonSessionMessagingError({
+        message: `Max agent message hops (${maxHops}) exceeded`,
+        statusCode: 429,
+        sessionId: targetId,
+      });
     }
 
     const found = await this.resolveSessionLocation(targetId);
     if (!found) {
-      throw new SendSessionError('Session not found', 404);
+      throw new DaemonSessionMessagingError({
+        message: 'Session not found',
+        statusCode: 404,
+        sessionId: targetId,
+      });
     }
     const { ws, agentId, session } = found;
 
     const replyState = ws.getSessionReplyState(agentId, targetId);
     if (replyState.state === 'responding' || replyState.state === 'running_tool') {
-      throw new SendSessionError('Target session currently has a turn in progress', 409);
+      throw new DaemonSessionMessagingError({
+        message: 'Target session currently has a turn in progress',
+        statusCode: 409,
+        sessionId: targetId,
+      });
     }
 
     const fromTitle =

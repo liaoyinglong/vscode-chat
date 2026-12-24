@@ -1,15 +1,5 @@
 export const DEFAULT_AGENT_MESSAGE_MAX_HOPS = 6;
 
-export class SendSessionError extends Error {
-  public readonly statusCode: 400 | 404 | 409 | 429;
-
-  constructor(message: string, statusCode: 400 | 404 | 409 | 429) {
-    super(message);
-    this.name = 'SendSessionError';
-    this.statusCode = statusCode;
-  }
-}
-
 export interface SendSessionOptions {
   message: string;
   fromSessionId?: string;

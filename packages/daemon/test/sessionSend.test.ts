@@ -3,10 +3,10 @@ import { describe, expect, it } from '@effect/vitest';
 import { Effect, Layer } from 'effect';
 import { Command } from 'effect/cli';
 import { duneagentCommand, DuneCliHandlers, type SessionSendInput } from '../src/cli.js';
+import { DaemonSessionMessagingError } from '../src/errors.js';
 import { DAEMON_VERSION } from '../src/server.js';
 import {
   formatAgentMessageEnvelope,
-  SendSessionError,
   type SendSessionOptions,
 } from '../src/sessionMessaging.js';
 import { makeHttpTestClient } from './helpers/httpApp.js';
@@ -100,7 +100,7 @@ describe('formatAgentMessageEnvelope', () => {
 });
 
 describe('POST /api/sessions/:id/send', () => {
-  it.effect('forwards valid send requests and maps SendSessionError status codes', () =>
+  it.effect('forwards valid send requests and maps DaemonSessionMessagingError status codes', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const calls: Array<{ sessionId: string; options: SendSessionOptions }> = [];
@@ -108,13 +108,25 @@ describe('POST /api/sessions/:id/send', () => {
           sendSession: async (sessionId, options) => {
             calls.push({ sessionId, options });
             if (options.fromSessionId === sessionId) {
-              throw new SendSessionError('Cannot send a message to the same session', 400);
+              throw new DaemonSessionMessagingError({
+                message: 'Cannot send a message to the same session',
+                statusCode: 400,
+                sessionId,
+              });
             }
             if ((options.hop ?? 1) > (options.maxHops ?? 6)) {
-              throw new SendSessionError('Max agent message hops (6) exceeded', 429);
+              throw new DaemonSessionMessagingError({
+                message: 'Max agent message hops (6) exceeded',
+                statusCode: 429,
+                sessionId,
+              });
             }
             if (sessionId === 'busy') {
-              throw new SendSessionError('Target session currently has a turn in progress', 409);
+              throw new DaemonSessionMessagingError({
+                message: 'Target session currently has a turn in progress',
+                statusCode: 409,
+                sessionId,
+              });
             }
             return {
               ok: true,
