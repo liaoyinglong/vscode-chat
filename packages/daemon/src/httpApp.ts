@@ -1,8 +1,10 @@
 import * as fs from 'node:fs';
 import type * as http from 'node:http';
 import * as path from 'node:path';
+import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import * as NodeHttpServer from '@effect/platform-node/NodeHttpServer';
+import { WebSocketServer } from '@effect/platform-node/NodeWS';
 import type { DaemonHealthResponse } from '@vscode-chat/shared/daemonProtocol';
 import type { AgentId, PersistedTurn } from '@vscode-chat/shared/protocol';
 import { Context, Data, Effect, Layer, Option, Schema, Scope } from 'effect';
@@ -12,6 +14,7 @@ import {
   HttpServerRequest,
   HttpServerResponse,
 } from 'effect/http';
+import type { Socket } from 'effect/socket';
 import {
   SendSessionError,
   type SendSessionOptions,
@@ -62,6 +65,11 @@ export interface ReadSessionResult {
   turns?: PersistedTurn[];
 }
 
+export interface WsAuthContext {
+  isLoopback: boolean;
+  token: string | null;
+}
+
 export interface DaemonHttpDeps {
   isLoopbackAddress: (remoteAddress?: string) => boolean;
   isLanEnabled: () => boolean;
@@ -73,6 +81,7 @@ export interface DaemonHttpDeps {
   ) => Promise<ReadSessionResult | null>;
   sendSession: (sessionId: string, options: SendSessionOptions) => Promise<SendSessionResult>;
   requestShutdown: () => void;
+  handleWsSocket?: (socket: Socket.Socket, auth: WsAuthContext) => Effect.Effect<void>;
 }
 
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1));
@@ -482,18 +491,53 @@ export function createDaemonHttpRouterLayer(
           })
         )
       );
+
+      yield* router.add('GET', '/ws', (req) =>
+        runRoute(
+          Effect.gen(function* () {
+            const remoteAddress = yield* getRemoteAddress(req);
+            const isLoopbackWs = deps.isLoopbackAddress(remoteAddress);
+            const searchParams = yield* HttpServerRequest.ParsedSearchParams;
+            const token =
+              decodeQueryToken(searchParams) ??
+              extractBearerToken(req.headers['authorization']) ??
+              getCookieToken(req);
+            if (!isLoopbackWs && !deps.isLanEnabled()) {
+              return yield* failJson({ error: 'Forbidden' }, 403);
+            }
+            if ((!isLoopbackWs || token !== null) && !deps.isValidToken(token)) {
+              return yield* failJson({ error: 'Unauthorized' }, 401);
+            }
+            if (!deps.handleWsSocket) {
+              return yield* failJson({ error: 'WebSocket handler unavailable' }, 503);
+            }
+            const socket = yield* req.upgrade.pipe(
+              Effect.mapError(
+                () => new HttpErrorResponse({ response: jsonResponse({ error: 'Upgrade failed' }, 400) })
+              )
+            );
+            yield* deps.handleWsSocket(socket, { isLoopback: isLoopbackWs, token });
+            return HttpServerResponse.empty();
+          })
+        )
+      );
     })
   );
 }
 
+export interface DaemonHttpHandlers {
+  requestListener: http.RequestListener;
+  upgradeListener: (req: http.IncomingMessage, socket: Duplex, head: Buffer) => void;
+}
+
 /**
- * Builds a streaming Node `http.RequestListener` backed directly by
- * `@effect/platform-node`'s `NodeHttpServer.makeHandler`, scoped to the
- * caller's `Scope`.
+ * Builds Node `request` and `upgrade` listeners backed directly by
+ * `@effect/platform-node`'s `NodeHttpServer.makeHandler` and
+ * `NodeHttpServer.makeUpgradeHandler`, scoped to the caller's `Scope`.
  */
-export function makeDaemonHttpListener(
+export function makeDaemonHttpHandlers(
   deps: DaemonHttpDeps
-): Effect.Effect<http.RequestListener, never, Scope.Scope> {
+): Effect.Effect<DaemonHttpHandlers, never, Scope.Scope> {
   return Effect.gen(function* () {
     const scope = yield* Scope.Scope;
     const appLayer = createDaemonHttpRouterLayer(deps).pipe(
@@ -501,9 +545,19 @@ export function makeDaemonHttpListener(
       Layer.provide(NodeHttpServer.layerHttpServices)
     );
     const httpEffect = yield* HttpRouter.toHttpEffect(appLayer);
-    const handler = yield* NodeHttpServer.makeHandler(httpEffect, { scope });
-    return (req, res) => {
-      handler(req, res);
+    const requestHandler = yield* NodeHttpServer.makeHandler(httpEffect, { scope });
+    const upgradeHandler = yield* NodeHttpServer.makeUpgradeHandler(
+      Effect.sync(() => new WebSocketServer({ noServer: true })),
+      Effect.interruptible(httpEffect),
+      { scope }
+    );
+    return {
+      requestListener: (req, res) => {
+        requestHandler(req, res);
+      },
+      upgradeListener: (req, socket, head) => {
+        upgradeHandler(req, socket, head);
+      },
     };
   });
 }

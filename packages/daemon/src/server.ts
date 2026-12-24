@@ -4,9 +4,9 @@ import * as http from 'node:http';
 import * as path from 'node:path';
 import {
   extractBearerToken,
-  extractCookieToken,
-  makeDaemonHttpListener,
+  makeDaemonHttpHandlers,
   type ReadSessionResult,
+  type WsAuthContext,
 } from './httpApp.js';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 import {
@@ -24,8 +24,8 @@ import {
   type PairingTokenSummary,
 } from '@vscode-chat/shared/daemonProtocol';
 import type { AgentId, AgentMessageFrom, PersistedSession } from '@vscode-chat/shared/protocol';
-import { WebSocket, WebSocketServer } from '@effect/platform-node/NodeWS';
 import { Deferred, Effect, Exit, Fiber, type Layer, Schedule, Schema, Scope } from 'effect';
+import { Socket } from 'effect/socket';
 import {
   type DaemonConfig,
   generatePairingTokenRecord,
@@ -95,13 +95,12 @@ export class DaemonServer {
   private readonly modelPricing: ModelPricingService;
   private readonly pairingLayer: Layer.Layer<PairingService>;
   private readonly wsGateway: WsGatewayServiceApi;
-  private readonly wsSockets = new Map<string, WebSocket>();
+  private readonly wsWriters = new Map<string, Socket.Writer>();
   private readonly turnWaiters = new Map<string, Set<Deferred.Deferred<void>>>();
   private readonly workspaceManager: WorkspaceRuntimeManager;
   private readonly personalAgent: PersonalAgentService;
   private httpServer: http.Server | null = null;
   private httpListenerScope: Scope.Closeable | null = null;
-  private readonly wss: WebSocketServer;
   private keepaliveFiber: Fiber.Fiber<void, never> | null = null;
   private actualPort = 0;
   private closed = false;
@@ -197,8 +196,6 @@ export class DaemonServer {
         this.broadcastToWorkspace(workspaceKey, agentId, event),
       log: this.log,
     });
-
-    this.wss = new WebSocketServer({ noServer: true });
   }
 
   private ensureHttpServerEffect(): Effect.Effect<http.Server> {
@@ -207,7 +204,7 @@ export class DaemonServer {
         return this.httpServer;
       }
       const scope = yield* Scope.make();
-      const listener = yield* makeDaemonHttpListener({
+      const { requestListener, upgradeListener } = yield* makeDaemonHttpHandlers({
         isLoopbackAddress: (remoteAddress) => this.isLoopbackAddress(remoteAddress),
         isLanEnabled: () => this.config.lanEnabled,
         isValidToken: (token) => this.isValidToken(token),
@@ -232,34 +229,10 @@ export class DaemonServer {
             void this.close();
           });
         },
+        handleWsSocket: (socket, auth) => this.handleWsSocketEffect(socket, auth),
       }).pipe(Effect.provideService(Scope.Scope, scope));
-      const server = http.createServer(listener);
-      server.on('upgrade', (req, socket, head) => {
-        const url = new URL(req.url ?? '/', `http://${this.host}`);
-        if (url.pathname !== '/ws') {
-          socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
-          socket.destroy();
-          return;
-        }
-        const token =
-          url.searchParams.get('token') ??
-          extractBearerToken(req.headers.authorization) ??
-          extractCookieToken(req.headers.cookie);
-        const isLoopbackWs = this.isLoopbackAddress(req.socket?.remoteAddress);
-        if (!isLoopbackWs && !this.config.lanEnabled) {
-          socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
-          socket.destroy();
-          return;
-        }
-        if ((!isLoopbackWs || token !== null) && !this.isValidToken(token)) {
-          socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-          socket.destroy();
-          return;
-        }
-        this.wss.handleUpgrade(req, socket, head, (ws) => {
-          this.handleWsConnection(ws, { isLoopback: isLoopbackWs, token });
-        });
-      });
+      const server = http.createServer(requestListener);
+      server.on('upgrade', upgradeListener);
       this.httpListenerScope = scope;
       this.httpServer = server;
       return server;
@@ -359,30 +332,22 @@ export class DaemonServer {
         }
       }
       this.turnWaiters.clear();
-      for (const [clientId, ws] of this.wsSockets.entries()) {
-        try {
-          ws.close(1001, 'Daemon shutting down');
-        } catch {
-          // ignore
-        }
+      for (const [clientId, writer] of this.wsWriters.entries()) {
+        yield* writer.write(new Socket.CloseEvent(1001, 'Daemon shutting down')).pipe(Effect.ignore);
         yield* this.wsGateway.unregisterClient(clientId);
       }
-      this.wsSockets.clear();
+      this.wsWriters.clear();
       this.workspaceManager.disposeAll();
       const httpServer = this.httpServer;
       this.httpServer = null;
-      yield* Effect.promise(
-        () =>
-          new Promise<void>((resolve) => {
-            this.wss.close(() => {
-              if (httpServer) {
-                httpServer.close(() => resolve());
-              } else {
-                resolve();
-              }
-            });
-          })
-      );
+      if (httpServer) {
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              httpServer.close(() => resolve());
+            })
+        );
+      }
       const scope = this.httpListenerScope;
       this.httpListenerScope = null;
       if (scope) {
@@ -1203,92 +1168,116 @@ export class DaemonServer {
     return this.config;
   }
 
-  private handleWsConnection(
-    ws: WebSocket,
-    auth: { isLoopback: boolean; token: string | null } = { isLoopback: false, token: null }
-  ): void {
-    const clientId = crypto.randomUUID();
-    this.wsSockets.set(clientId, ws);
-    Effect.runSync(this.wsGateway.registerClient(clientId, auth));
-    const panelWorkspaces = new Map<string, string>();
+  private handleWsSocketEffect(
+    socket: Socket.Socket,
+    auth: WsAuthContext = { isLoopback: false, token: null }
+  ): Effect.Effect<void> {
+    return Effect.scoped(
+      Effect.gen({ self: this }, function* () {
+        const clientId = crypto.randomUUID();
+        const writer = yield* socket.writer;
+        this.wsWriters.set(clientId, writer);
+        yield* this.wsGateway.registerClient(clientId, auth);
+        const panelWorkspaces = new Map<string, string>();
 
-    ws.on('message', (raw) => {
-      let msg: DaemonClientMessage;
-      try {
-        msg = JSON.parse(String(raw)) as DaemonClientMessage;
-      } catch {
-        return;
-      }
-      if (msg.type === 'subscribe') {
-        const workspaceKey = normalizeWorkspacePath(msg.cwd);
-        const prevWorkspaceKey = panelWorkspaces.get(msg.clientPanelId);
-        panelWorkspaces.set(msg.clientPanelId, workspaceKey);
-        Effect.runSync(
-          this.wsGateway.setSubscription({
-            clientId,
-            panelId: msg.clientPanelId,
-            workspaceKey,
-            cwd: msg.cwd,
-            agentId: msg.agentId,
-            sessionId: msg.sessionId,
-            unreadCount:
-              typeof msg.unreadCount === 'number' && Number.isFinite(msg.unreadCount) && msg.unreadCount > 0
-                ? Math.floor(msg.unreadCount)
-                : 0,
-          })
+        const handleMessage = (raw: string) => {
+          let msg: DaemonClientMessage;
+          try {
+            msg = JSON.parse(raw) as DaemonClientMessage;
+          } catch {
+            return;
+          }
+          if (msg.type === 'subscribe') {
+            const workspaceKey = normalizeWorkspacePath(msg.cwd);
+            const prevWorkspaceKey = panelWorkspaces.get(msg.clientPanelId);
+            panelWorkspaces.set(msg.clientPanelId, workspaceKey);
+            Effect.runSync(
+              this.wsGateway.setSubscription({
+                clientId,
+                panelId: msg.clientPanelId,
+                workspaceKey,
+                cwd: msg.cwd,
+                agentId: msg.agentId,
+                sessionId: msg.sessionId,
+                unreadCount:
+                  typeof msg.unreadCount === 'number' &&
+                  Number.isFinite(msg.unreadCount) &&
+                  msg.unreadCount > 0
+                    ? Math.floor(msg.unreadCount)
+                    : 0,
+              })
+            );
+            this.syncKeepaliveForWorkspace(workspaceKey);
+            if (prevWorkspaceKey && prevWorkspaceKey !== workspaceKey) {
+              this.syncKeepaliveForWorkspace(prevWorkspaceKey);
+            }
+            return;
+          }
+          if (msg.type === 'unsubscribe') {
+            const prevWorkspaceKey = panelWorkspaces.get(msg.clientPanelId);
+            panelWorkspaces.delete(msg.clientPanelId);
+            Effect.runSync(this.wsGateway.removeSubscription(clientId, msg.clientPanelId));
+            if (prevWorkspaceKey) {
+              this.syncKeepaliveForWorkspace(prevWorkspaceKey);
+            }
+            return;
+          }
+          if (msg.type === 'req') {
+            if (typeof msg.method !== 'string' || !(msg.method in DaemonRpcRequestSchemas)) {
+              const id = typeof msg.id === 'string' ? msg.id : '';
+              this.sendWs(writer, {
+                type: 'res',
+                id,
+                ok: false,
+                error: `Unknown RPC method: ${String(msg.method)}`,
+              });
+              return;
+            }
+            try {
+              const validated = Schema.decodeUnknownSync(DaemonWsReqMessageSchema)(msg);
+              void this.handleRpcRequest(
+                writer,
+                validated.id,
+                validated.method,
+                validated.params,
+                auth
+              );
+            } catch (err) {
+              const error = err instanceof Error ? err.message : String(err);
+              const id = typeof msg.id === 'string' ? msg.id : '';
+              this.sendWs(writer, { type: 'res', id, ok: false, error });
+            }
+          }
+        };
+
+        yield* Effect.gen(function* () {
+          const pull = yield* Socket.readerString(socket);
+          while (true) {
+            const chunks = yield* pull;
+            for (const raw of chunks) {
+              handleMessage(raw);
+            }
+          }
+        }).pipe(
+          Effect.catch(() => Effect.void),
+          Effect.ensuring(
+            Effect.gen({ self: this }, function* () {
+              const affectedWorkspaces = new Set(panelWorkspaces.values());
+              panelWorkspaces.clear();
+              this.wsWriters.delete(clientId);
+              yield* this.wsGateway.unregisterClient(clientId);
+              for (const workspaceKey of affectedWorkspaces) {
+                this.syncKeepaliveForWorkspace(workspaceKey);
+              }
+            })
+          )
         );
-        this.syncKeepaliveForWorkspace(workspaceKey);
-        if (prevWorkspaceKey && prevWorkspaceKey !== workspaceKey) {
-          this.syncKeepaliveForWorkspace(prevWorkspaceKey);
-        }
-        return;
-      }
-      if (msg.type === 'unsubscribe') {
-        const prevWorkspaceKey = panelWorkspaces.get(msg.clientPanelId);
-        panelWorkspaces.delete(msg.clientPanelId);
-        Effect.runSync(this.wsGateway.removeSubscription(clientId, msg.clientPanelId));
-        if (prevWorkspaceKey) {
-          this.syncKeepaliveForWorkspace(prevWorkspaceKey);
-        }
-        return;
-      }
-      if (msg.type === 'req') {
-        if (typeof msg.method !== 'string' || !(msg.method in DaemonRpcRequestSchemas)) {
-          const id = typeof msg.id === 'string' ? msg.id : '';
-          this.sendWs(ws, {
-            type: 'res',
-            id,
-            ok: false,
-            error: `Unknown RPC method: ${String(msg.method)}`,
-          });
-          return;
-        }
-        try {
-          const validated = Schema.decodeUnknownSync(DaemonWsReqMessageSchema)(msg);
-          void this.handleRpcRequest(ws, validated.id, validated.method, validated.params, auth);
-        } catch (err) {
-          const error = err instanceof Error ? err.message : String(err);
-          const id = typeof msg.id === 'string' ? msg.id : '';
-          this.sendWs(ws, { type: 'res', id, ok: false, error });
-        }
-      }
-    });
-
-    ws.on('close', () => {
-      const affectedWorkspaces = new Set(panelWorkspaces.values());
-      panelWorkspaces.clear();
-      this.wsSockets.delete(clientId);
-      Effect.runSync(this.wsGateway.unregisterClient(clientId));
-      for (const workspaceKey of affectedWorkspaces) {
-        this.syncKeepaliveForWorkspace(workspaceKey);
-      }
-    });
+      })
+    );
   }
 
-  private sendWs(ws: WebSocket, msg: DaemonServerMessage): void {
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(msg));
-    }
+  private sendWs(writer: Socket.Writer, msg: DaemonServerMessage): void {
+    Effect.runFork(writer.write(JSON.stringify(msg)).pipe(Effect.ignore));
   }
 
   private broadcastToAllClients(agentId: AgentId, event: DaemonBroadcastEvent): void {
@@ -1300,9 +1289,9 @@ export class DaemonServer {
     };
     const serialized = JSON.stringify(envelope);
     for (const clientId of Effect.runSync(this.wsGateway.getAllClientIds)) {
-      const ws = this.wsSockets.get(clientId);
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(serialized);
+      const writer = this.wsWriters.get(clientId);
+      if (writer) {
+        Effect.runFork(writer.write(serialized).pipe(Effect.ignore));
       }
     }
   }
@@ -1321,9 +1310,9 @@ export class DaemonServer {
     const serialized = JSON.stringify(envelope);
     let delivered = 0;
     for (const clientId of Effect.runSync(this.wsGateway.getClientIdsForWorkspace(workspaceKey))) {
-      const ws = this.wsSockets.get(clientId);
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(serialized);
+      const writer = this.wsWriters.get(clientId);
+      if (writer) {
+        Effect.runFork(writer.write(serialized).pipe(Effect.ignore));
         delivered += 1;
       }
     }
@@ -1424,18 +1413,18 @@ export class DaemonServer {
   }
 
   private async handleRpcRequest(
-    ws: WebSocket,
+    writer: Socket.Writer,
     id: string,
     method: DaemonRpcMethod,
     rawParams: unknown,
-    auth: { isLoopback: boolean; token: string | null } = { isLoopback: false, token: null }
+    auth: WsAuthContext = { isLoopback: false, token: null }
   ): Promise<void> {
     try {
       const data = await this.dispatchRpc(method, rawParams, auth);
-      this.sendWs(ws, { type: 'res', id, ok: true, data });
+      this.sendWs(writer, { type: 'res', id, ok: true, data });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      this.sendWs(ws, { type: 'res', id, ok: false, error: message });
+      this.sendWs(writer, { type: 'res', id, ok: false, error: message });
     }
   }
 
