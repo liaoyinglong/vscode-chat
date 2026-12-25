@@ -11,6 +11,7 @@ import type {
 } from '@vscode-chat/shared/daemonProtocol';
 import { makeDaemonMainLayer, runDaemonWithSignal } from '../src/mainRuntime.js';
 import {
+  buildApprovedReplyDraftExecutionPrompt,
   buildPersonalAgentContextPreamble,
   extractPersonalAgentActions,
   resolveDispatchModel,
@@ -228,6 +229,24 @@ describe('PersonalAgentStore & helpers', () => {
     expect(preamble).toContain('/repo/app');
     expect(preamble).toContain('Ship Phase 1');
     expect(preamble).toContain('Reply to Alice');
+    expect(preamble).toContain('atlassian-mcp');
+    expect(preamble).toContain('"kind":"reply_draft"');
+  });
+
+  it('builds approved reply_draft execution prompt targeting Atlassian MCP without rewriting draft', () => {
+    const prompt = buildApprovedReplyDraftExecutionPrompt({
+      target: 'jira_comment',
+      issueKey: 'ENG-42',
+      url: 'https://example.atlassian.net/browse/ENG-42',
+      draftText: 'Merged into main. Ready for QA.',
+      title: 'Reply to ENG-42',
+    });
+
+    expect(prompt).toContain('[Approved External Action — Execute Now]');
+    expect(prompt).toContain('Jira issue ENG-42');
+    expect(prompt).toContain('atlassian-mcp');
+    expect(prompt).toContain('Merged into main. Ready for QA.');
+    expect(prompt).toContain('Do NOT emit another `personal-agent-action`');
   });
 
   it('summarizes milestone turns and rolling conversation windows concisely', () => {
@@ -590,6 +609,75 @@ describe('Personal Agent Daemon WS integration', () => {
             expect(afterAuto.tasks.some((t) => t.title === '自动巡检项目' && t.status === 'in_progress')).toBe(
               true
             );
+
+            // 13. Executable reply_draft (jira_comment) dispatches edited draftText back to Personal Agent session
+            const createdJiraApproval = await sendRpc<{ approval: PersonalApprovalItem }>(
+              ws,
+              'r20',
+              'personalAgent/approvals/create',
+              {
+                kind: 'reply_draft',
+                title: '回复 Jira ENG-42',
+                summary: '同步已合并状态',
+                payload: {
+                  target: 'jira_comment',
+                  issueKey: 'ENG-42',
+                  url: 'https://example.atlassian.net/browse/ENG-42',
+                  draftText: 'Original draft',
+                },
+              }
+            );
+            const paPromptCountBefore = paBackend!.sendPrompt.mock.calls.length;
+            const decidedJira = await sendRpc<{ approval: PersonalApprovalItem }>(
+              ws,
+              'r21',
+              'personalAgent/approvals/decide',
+              {
+                id: createdJiraApproval.approval.id,
+                decision: 'approve',
+                editedPayload: { draftText: 'Fixed and merged. Please verify.' },
+              }
+            );
+            expect(decidedJira.approval.status).toBe('executed');
+            expect(decidedJira.approval.payload.draftText).toBe('Fixed and merged. Please verify.');
+            expect(decidedJira.approval.result).toMatchObject({
+              target: 'jira_comment',
+              issueKey: 'ENG-42',
+              executedVia: 'personal_agent_session',
+            });
+            await waitUntil(() => paBackend!.sendPrompt.mock.calls.length > paPromptCountBefore);
+            const dispatchedJiraPrompt = String(
+              paBackend!.sendPrompt.mock.calls[paBackend!.sendPrompt.mock.calls.length - 1]?.[1] ??
+                ''
+            );
+            expect(dispatchedJiraPrompt).toContain('[Approved External Action — Execute Now]');
+            expect(dispatchedJiraPrompt).toContain('Fixed and merged. Please verify.');
+            expect(dispatchedJiraPrompt).not.toContain('Original draft');
+
+            // 14. Executable reply_draft missing issueKey fails fast
+            const badJiraApproval = await sendRpc<{ approval: PersonalApprovalItem }>(
+              ws,
+              'r22',
+              'personalAgent/approvals/create',
+              {
+                kind: 'reply_draft',
+                title: '缺少 issueKey 的 Jira 回复',
+                payload: {
+                  target: 'jira_comment',
+                  draftText: 'Hello',
+                },
+              }
+            );
+            const failedJira = await sendRpc<{ approval: PersonalApprovalItem }>(
+              ws,
+              'r23',
+              'personalAgent/approvals/decide',
+              {
+                id: badJiraApproval.approval.id,
+                decision: 'approve',
+              }
+            );
+            expect(failedJira.approval.status).toBe('failed');
           } finally {
             ws.close();
           }

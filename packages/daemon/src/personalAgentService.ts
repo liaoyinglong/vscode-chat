@@ -63,6 +63,51 @@ const VALID_MEMORY_CATEGORIES = new Set<PersonalMemoryCategory>([
   'summary',
 ]);
 
+const EXECUTABLE_REPLY_TARGETS = new Set([
+  'jira_comment',
+  'jira_transition',
+  'confluence_update',
+  'confluence_comment',
+]);
+
+export function buildApprovedReplyDraftExecutionPrompt(input: {
+  target: string;
+  issueKey?: string;
+  pageId?: string;
+  url?: string;
+  transitionName?: string;
+  draftText: string;
+  title: string;
+}): string {
+  const targetRef = input.issueKey
+    ? `Jira issue ${input.issueKey}`
+    : input.pageId
+      ? `Confluence page ${input.pageId}`
+      : input.target;
+  const lines = [
+    '[Approved External Action — Execute Now]',
+    `The user explicitly approved the following "${input.target}" action from the Approval Inbox: ${input.title}.`,
+    `Target: ${targetRef}`,
+  ];
+  if (input.url) {
+    lines.push(`URL: ${input.url}`);
+  }
+  if (input.transitionName) {
+    lines.push(`Transition: ${input.transitionName}`);
+  }
+  lines.push(
+    'Instructions:',
+    '- Follow the `atlassian-mcp` skill workflow and use the mounted Atlassian MCP tools to execute this action now.',
+    '- Use the exact approved content below without rewriting or adding extra fluff.',
+    '- Do NOT emit another `personal-agent-action` / `propose_approval` block for this action.',
+    '- When finished, reply briefly with the execution status and link.'
+  );
+  if (input.draftText) {
+    lines.push('\n[Approved Content]', input.draftText, '[End Approved Content]');
+  }
+  return lines.join('\n');
+}
+
 /**
  * Extracts structured `personal-agent-action` JSON blocks emitted by the Personal Agent.
  * Malformed or unrecognized blocks are safely ignored.
@@ -325,6 +370,13 @@ export function buildPersonalAgentContextPreamble(input: {
     '```personal-agent-action',
     '{"type":"propose_approval","kind":"project_session_dispatch","title":"在项目 X 中实现 XX","summary":"简述计划","payload":{"workspaceCwd":"/path/to/repo","tier":"fast","modelId":"可选，按难度选轻量/中档/高档模型","prompt":"具体给项目会话的指令"}}',
     '```',
+    'Jira / Confluence（Atlassian MCP）护栏与草稿格式：',
+    '- 读取 Jira Ticket 或 Confluence 页面时，可以直接调用已挂载的 Atlassian MCP 工具（并按需结合对应代码仓库上下文查证）。',
+    '- 涉及任何 Jira / Confluence 写操作（发评论、流转状态、更新页面）时，必须先主动调用/遵循 `atlassian-mcp` skill 的评论与格式规范，并产出 `kind:"reply_draft"` 的 Approval 卡片等待用户批准；未收到 `[Approved External Action — Execute Now]` 指令前，不得直接调用 Atlassian MCP 写工具。',
+    '```personal-agent-action',
+    '{"type":"propose_approval","kind":"reply_draft","title":"回复 Jira XXX-123","summary":"简述回复目的","payload":{"target":"jira_comment","issueKey":"XXX-123","url":"https://...","draftText":"最终要发送的正文"}}',
+    '```',
+    '支持的 `target`：`jira_comment`、`jira_transition`（可附 `transitionName`）、`confluence_update`（用 `pageId`）、`confluence_comment`（用 `pageId`）。',
     '选型原则：简单的 git 提交、跑测试、查状态、改文案等任务请优先指定 tier="fast" 或列表中的轻量/低档模型；常规功能开发用 tier="balanced"；复杂架构设计或疑难排查再选 tier="deep"。',
     '若只需直接记录一条待办或记住用户偏好，可使用 {"type":"create_task","title":"...","priority":"medium"} 或 {"type":"save_memory","category":"preference","content":"..."}。',
     '[End Personal Agent System Context]'
@@ -1392,6 +1444,114 @@ export class PersonalAgentService {
         })!;
         this.notifyUpdated(profile, 'approvals');
         return { approval: failed };
+      }
+    }
+
+    if (existing.kind === 'reply_draft') {
+      const target =
+        typeof mergedPayload.target === 'string' ? mergedPayload.target.trim() : '';
+      if (EXECUTABLE_REPLY_TARGETS.has(target)) {
+        const issueKey =
+          typeof mergedPayload.issueKey === 'string' ? mergedPayload.issueKey.trim() : '';
+        const pageId =
+          typeof mergedPayload.pageId === 'string' ? mergedPayload.pageId.trim() : '';
+        const url = typeof mergedPayload.url === 'string' ? mergedPayload.url.trim() : '';
+        const transitionName =
+          typeof mergedPayload.transitionName === 'string'
+            ? mergedPayload.transitionName.trim()
+            : '';
+        const draftText =
+          typeof mergedPayload.draftText === 'string' ? mergedPayload.draftText.trim() : '';
+
+        if ((target === 'jira_comment' || target === 'jira_transition') && !issueKey) {
+          const failed = this.store.updateApprovalDecision(existing.id, {
+            status: 'failed',
+            payload: mergedPayload,
+            decisionNote: input.decisionNote ?? null,
+            result: { error: `issueKey is required for ${target}` },
+          })!;
+          this.notifyUpdated(profile, 'approvals');
+          return { approval: failed };
+        }
+        if ((target === 'confluence_update' || target === 'confluence_comment') && !pageId) {
+          const failed = this.store.updateApprovalDecision(existing.id, {
+            status: 'failed',
+            payload: mergedPayload,
+            decisionNote: input.decisionNote ?? null,
+            result: { error: `pageId is required for ${target}` },
+          })!;
+          this.notifyUpdated(profile, 'approvals');
+          return { approval: failed };
+        }
+        if (!draftText && !(target === 'jira_transition' && transitionName)) {
+          const failed = this.store.updateApprovalDecision(existing.id, {
+            status: 'failed',
+            payload: mergedPayload,
+            decisionNote: input.decisionNote ?? null,
+            result: { error: `draftText is required for ${target}` },
+          })!;
+          this.notifyUpdated(profile, 'approvals');
+          return { approval: failed };
+        }
+
+        const refLabel = issueKey || pageId || target;
+        const executionPrompt = buildApprovedReplyDraftExecutionPrompt({
+          target,
+          issueKey: issueKey || undefined,
+          pageId: pageId || undefined,
+          url: url || undefined,
+          transitionName: transitionName || undefined,
+          draftText,
+          title: existing.title,
+        });
+        const displayPrompt = `已批准执行 ${target}（${refLabel}）：${existing.title}`;
+
+        this.store.recordEvent({
+          personalAgentId: profile.id,
+          workspaceCwd: profile.workspaceCwd,
+          sessionId: profile.sessionId,
+          backendAgentId: profile.backendAgentId,
+          kind: 'dispatched',
+          summary: `[${existing.title}] 已批准执行 ${target}（${refLabel}）`,
+        });
+
+        const executed = this.store.updateApprovalDecision(existing.id, {
+          status: 'executed',
+          payload: mergedPayload,
+          decisionNote: input.decisionNote ?? null,
+          result: {
+            target,
+            ...(issueKey ? { issueKey } : {}),
+            ...(pageId ? { pageId } : {}),
+            ...(url ? { url } : {}),
+            ...(profile.sessionId ? { sessionId: profile.sessionId } : {}),
+            executedVia: 'personal_agent_session',
+          },
+        })!;
+
+        this.notifyUpdated(profile, 'approvals');
+        void this.sendMessage({
+          personalAgentId: profile.id,
+          prompt: executionPrompt,
+          displayPrompt,
+        }).catch((sendErr) => {
+          const errorMessage = sendErr instanceof Error ? sendErr.message : String(sendErr);
+          this.log(`[personal-agent] failed to execute approved reply_draft ${existing.id}: ${errorMessage}`);
+          this.store.recordEvent({
+            personalAgentId: profile.id,
+            workspaceCwd: profile.workspaceCwd,
+            sessionId: profile.sessionId,
+            backendAgentId: profile.backendAgentId,
+            kind: 'milestone_error',
+            summary: `[${existing.title}] 执行 ${target} 失败：${errorMessage}`,
+          });
+          this.notifyUpdated(profile, 'tasks');
+        });
+
+        return {
+          approval: executed,
+          dispatchedSessionId: profile.sessionId ?? undefined,
+        };
       }
     }
 

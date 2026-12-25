@@ -100,10 +100,13 @@ const HANDOFF_LABELS: Record<PersonalTaskHandoffState, string> = {
   paused: '已暂停',
 };
 
+const JIRA_TRIAGE_PROMPT =
+  '请使用 atlassian-mcp skill 查询指派给我以及近期有新评论或更新的 Jira Ticket，同时查看相关需要我跟进的 Confluence 页面。过滤掉噪音，只总结需要我行动的条目；如需回复或更新，请按 skill 规范草拟并用 reply_draft 放入 Approval Inbox 等待我确认（不要直接执行写操作）。';
+
 const STARTER_PROMPTS = [
+  JIRA_TRIAGE_PROMPT,
   '帮我梳理一下今天需要推进的事项，并整理成清晰的待办。',
   '看一下我当前的项目列表，帮我规划一个新功能并提议到审批收件箱。',
-  '记住我的工作习惯：涉及改代码或对外回复前，先给出简要计划让我确认。',
 ];
 
 const styles = stylex.create({
@@ -802,8 +805,9 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
   const [newMemoryContent, setNewMemoryContent] = createSignal('');
   const [newMemoryCategory, setNewMemoryCategory] = createSignal<PersonalMemoryCategory>('preference');
 
-  // Approval notes, model overrides & live conflict warnings per item id
+  // Approval notes, editable reply drafts, model overrides & live conflict warnings per item id
   const [decisionNotes, setDecisionNotes] = createSignal<Record<string, string>>({});
+  const [replyDraftEdits, setReplyDraftEdits] = createSignal<Record<string, string>>({});
   const [approvalModelOverrides, setApprovalModelOverrides] = createSignal<Record<string, string>>(
     {}
   );
@@ -1294,8 +1298,16 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
       const note = decisionNotes()[item.id]?.trim() || undefined;
       const chosenModelId =
         item.kind === 'project_session_dispatch' ? getRecommendedModelId(item) : '';
+      const editedDraftText =
+        item.kind === 'reply_draft' ? replyDraftEdits()[item.id] : undefined;
       const editedPayload =
-        chosenModelId && decision === 'approve' ? { modelId: chosenModelId } : undefined;
+        decision === 'approve'
+          ? chosenModelId
+            ? { modelId: chosenModelId }
+            : editedDraftText !== undefined
+              ? { draftText: editedDraftText }
+              : undefined
+          : undefined;
       const res = await rpcCall('personalAgent/approvals/decide', {
         id: item.id,
         decision,
@@ -1309,6 +1321,14 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
         return;
       }
       setConflictWarnings((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+      setReplyDraftEdits((prev) => {
+        if (!(item.id in prev)) {
+          return prev;
+        }
         const next = { ...prev };
         delete next[item.id];
         return next;
@@ -1398,6 +1418,13 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
               onClick={() => setMobileView('panel')}
             >
               工作台 ({pendingApprovals().length})
+            </button>
+            <button
+              {...stylex.attrs(styles.smallBtn)}
+              type="button"
+              onClick={() => void sendPrompt(JIRA_TRIAGE_PROMPT)}
+            >
+              整理 Jira / Confluence
             </button>
             <button
               {...stylex.attrs(styles.smallBtn)}
@@ -1746,7 +1773,8 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                           <Show
                             when={
                               item.kind === 'reply_draft' &&
-                              typeof item.payload.draftText === 'string'
+                              (typeof item.payload.draftText === 'string' ||
+                                typeof item.payload.target === 'string')
                             }
                             fallback={
                               <Show when={Object.keys(item.payload).length > 0}>
@@ -1757,10 +1785,46 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                             }
                           >
                             <div {...stylex.attrs(styles.payloadBox)}>
-                              <div {...stylex.attrs(styles.payloadRow)}>草稿内容</div>
-                              <div {...stylex.attrs(styles.payloadPrompt)}>
-                                {String(item.payload.draftText ?? '')}
-                              </div>
+                              <Show when={typeof item.payload.target === 'string'}>
+                                <div {...stylex.attrs(styles.payloadRow)}>
+                                  <span {...stylex.attrs(styles.badge, styles.badgeAccent)}>
+                                    {String(item.payload.target)}
+                                  </span>
+                                  <Show when={typeof item.payload.issueKey === 'string'}>
+                                    <span {...stylex.attrs(styles.badge)}>
+                                      {String(item.payload.issueKey)}
+                                    </span>
+                                  </Show>
+                                  <Show when={typeof item.payload.pageId === 'string'}>
+                                    <span {...stylex.attrs(styles.badge)}>
+                                      Page {String(item.payload.pageId)}
+                                    </span>
+                                  </Show>
+                                  <Show when={typeof item.payload.url === 'string'}>
+                                    <a
+                                      href={String(item.payload.url)}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                    >
+                                      打开链接 ↗
+                                    </a>
+                                  </Show>
+                                </div>
+                              </Show>
+                              <div {...stylex.attrs(styles.payloadRow)}>草稿内容（可直接编辑）</div>
+                              <textarea
+                                {...stylex.attrs(styles.textarea)}
+                                value={
+                                  replyDraftEdits()[item.id] ??
+                                  String(item.payload.draftText ?? '')
+                                }
+                                onInput={(ev) =>
+                                  setReplyDraftEdits((prev) => ({
+                                    ...prev,
+                                    [item.id]: ev.currentTarget.value,
+                                  }))
+                                }
+                              />
                             </div>
                           </Show>
                         }
@@ -1830,7 +1894,12 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                               disabled={busyApprovalId() === item.id}
                               onClick={() => void handleDecideApproval(item, 'approve', false)}
                             >
-                              {busyApprovalId() === item.id ? '执行中…' : '批准执行'}
+                              {busyApprovalId() === item.id
+                                ? '执行中…'
+                                : item.kind === 'reply_draft' &&
+                                    typeof item.payload.target === 'string'
+                                  ? '批准并发送'
+                                  : '批准执行'}
                             </button>
                           }
                         >
