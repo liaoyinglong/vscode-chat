@@ -1,6 +1,6 @@
 # Dashboard Design Spec
 
-Status: proposal · Target: `packages/daemon/src/dashboard.ts` · Served at `http://127.0.0.1:53827/dashboard`
+Status: implemented · Target: `packages/webui` · Served at `http://127.0.0.1:53827/dashboard`
 
 ## 1. Job
 
