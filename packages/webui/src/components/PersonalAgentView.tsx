@@ -83,6 +83,7 @@ const APPROVAL_STATUS_LABELS: Record<PersonalApprovalItem['status'], string> = {
   pending: '待确认',
   approved: '已批准',
   rejected: '已拒绝',
+  dispatched: '已派发',
   executed: '已执行',
   failed: '执行失败',
 };
@@ -1334,12 +1335,14 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
         return next;
       });
       if (decision === 'approve') {
-        if (res.dispatchedSessionId) {
+        if (res.approval.status === 'failed') {
+          props.onNotify(`执行失败: ${String(res.approval.result?.error ?? '未知错误')}`, true);
+        } else if (item.kind === 'reply_draft' && typeof res.approval.result?.target === 'string') {
+          props.onNotify('已批准，交由 Personal Agent 执行（外部结果未确认）');
+        } else if (res.dispatchedSessionId) {
           props.onNotify('已批准并派发项目会话');
         } else if (res.createdTask) {
           props.onNotify('已批准并加入活跃事项');
-        } else if (res.approval.status === 'failed') {
-          props.onNotify(`执行失败: ${String(res.approval.result?.error ?? '未知错误')}`, true);
         } else {
           props.onNotify('已批准');
         }
@@ -1936,6 +1939,8 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                   const resSession =
                     typeof item.result?.sessionId === 'string' ? item.result.sessionId : '';
                   const resAgent: AgentId = item.result?.backendAgentId === 'pi' ? 'pi' : 'agy';
+                  const externalDraft =
+                    item.kind === 'reply_draft' && typeof item.result?.target === 'string';
                   return (
                     <div {...stylex.attrs(styles.card)}>
                       <div {...stylex.attrs(styles.cardHeader)}>
@@ -1944,13 +1949,33 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                           {...stylex.attrs(
                             styles.badge,
                             item.status === 'failed' && styles.badgeDanger,
-                            (item.status === 'executed' || item.status === 'approved') &&
+                            (item.status === 'executed' ||
+                              item.status === 'approved' ||
+                              item.status === 'dispatched') &&
                               styles.badgeAccent
                           )}
                         >
-                          {APPROVAL_STATUS_LABELS[item.status]}
+                          {externalDraft && item.status === 'executed'
+                            ? '历史派发结果未知'
+                            : APPROVAL_STATUS_LABELS[item.status]}
                         </span>
                       </div>
+                      <Show
+                        when={
+                          externalDraft &&
+                          (item.status === 'approved' ||
+                            item.status === 'dispatched' ||
+                            item.status === 'executed' ||
+                            item.status === 'failed')
+                        }
+                      >
+                        <div {...stylex.attrs(styles.cardSummary)}>
+                          Jira / Confluence 外部执行结果未确认，请在 Personal Agent 会话中查看。
+                        </div>
+                      </Show>
+                      <Show when={item.status === 'failed' && typeof item.result?.error === 'string'}>
+                        <div {...stylex.attrs(styles.cardSummary)}>{String(item.result?.error)}</div>
+                      </Show>
                       <Show when={item.decisionNote}>
                         <div {...stylex.attrs(styles.cardSummary)}>备注：{item.decisionNote}</div>
                       </Show>

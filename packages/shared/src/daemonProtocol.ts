@@ -131,6 +131,8 @@ export type PersonalApprovalStatus =
   | 'pending'
   | 'approved'
   | 'rejected'
+  // The agent received the approved instruction; the external side effect is unconfirmed.
+  | 'dispatched'
   | 'executed'
   | 'failed';
 
