@@ -883,10 +883,11 @@ export function activate(context: vscode.ExtensionContext): void {
           break;
         }
         case 'webview/resolveDroppedFiles': {
+          const source = message.payload.source === 'clipboard' ? 'clipboard' : 'drag';
           let files = resolveDroppedFilePaths(message.payload.uris, workspaceCwd);
           const fileNames = message.payload.fileNames ?? [];
           if (files.length === 0 && fileNames.length > 0) {
-            const pbPaths = await readMacDragPasteboardPaths(context.extensionPath);
+            const pbPaths = await readMacDragPasteboardPaths(context.extensionPath, source);
             const matched = matchPasteboardPathsByFileNames(pbPaths, fileNames);
             if (matched.length > 0) {
               files = resolveDroppedFilePaths(matched, workspaceCwd);
@@ -903,7 +904,9 @@ export function activate(context: vscode.ExtensionContext): void {
               payload: {
                 files: [],
                 error:
-                  '无法获取 Finder 拖入的非图片文件路径（受 VS Code Webview 沙箱限制）。请从 VS Code 资源管理器按住 Shift 拖入，或使用 @ 引用文件。',
+                  source === 'clipboard'
+                    ? '无法获取粘贴的非图片文件路径（受 VS Code Webview 沙箱限制）。请从 VS Code 资源管理器拖入，或使用 @ 引用文件。'
+                    : '无法获取 Finder 拖入的非图片文件路径（受 VS Code Webview 沙箱限制）。请从 VS Code 资源管理器按住 Shift 拖入，或使用 @ 引用文件。',
               },
             });
           }

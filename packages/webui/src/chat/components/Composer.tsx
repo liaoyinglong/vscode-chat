@@ -2203,23 +2203,48 @@ export function Composer(props: {
               onPaste={(e) => {
                 const items = Array.from(e.clipboardData?.items ?? []);
                 const imageFiles: File[] = [];
+                const nonImageFileNames: string[] = [];
                 for (const item of items) {
-                  if (item.kind === 'file' && item.type.startsWith('image/')) {
+                  if (item.kind === 'file') {
                     const file = item.getAsFile();
-                    if (file) {
+                    if (!file) {
+                      continue;
+                    }
+                    if (item.type.startsWith('image/') || file.type.startsWith('image/')) {
                       imageFiles.push(file);
+                    } else if (file.name) {
+                      nonImageFileNames.push(file.name);
                     }
                   }
                 }
-                if (imageFiles.length === 0) {
-                  const fallbackFiles = Array.from(e.clipboardData?.files ?? []).filter((f) =>
-                    f.type.startsWith('image/')
-                  );
-                  imageFiles.push(...fallbackFiles);
+                if (imageFiles.length === 0 && nonImageFileNames.length === 0) {
+                  const fallbackFiles = Array.from(e.clipboardData?.files ?? []);
+                  for (const f of fallbackFiles) {
+                    if (f.type.startsWith('image/')) {
+                      imageFiles.push(f);
+                    } else if (f.name) {
+                      nonImageFileNames.push(f.name);
+                    }
+                  }
+                }
+                if (imageFiles.length > 0 || nonImageFileNames.length > 0) {
+                  e.preventDefault();
                 }
                 if (imageFiles.length > 0) {
-                  e.preventDefault();
                   void attachImageFiles(imageFiles);
+                }
+                if (nonImageFileNames.length > 0) {
+                  if (host.resolveDroppedFiles) {
+                    host.resolveDroppedFiles({
+                      uris: [],
+                      fileNames: nonImageFileNames,
+                      source: 'clipboard',
+                    });
+                  } else if (imageFiles.length === 0) {
+                    setPasteError(
+                      '无法获取粘贴的非图片文件路径（受 VS Code Webview 沙箱限制）。请使用 @ 引用文件。'
+                    );
+                  }
                 }
               }}
               onInput={(e) => {

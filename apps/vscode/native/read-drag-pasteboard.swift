@@ -1,7 +1,11 @@
 import AppKit
 import Foundation
 
-let pb = NSPasteboard(name: .drag)
+let args = Array(CommandLine.arguments.dropFirst())
+let pb: NSPasteboard =
+  (args.first == "general" || args.first == "clipboard")
+  ? .general
+  : NSPasteboard(name: .drag)
 var paths: [String] = []
 
 let filenamesType = NSPasteboard.PasteboardType("NSFilenamesPboardType")

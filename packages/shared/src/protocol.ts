@@ -370,7 +370,10 @@ export type WebviewToExtensionMessage =
   | { type: 'webview/openDiff'; payload: { path: string; oldText?: string | null; newText: string; title?: string } }
   | { type: 'webview/openFile'; payload: { path: string; line?: number | null; endLine?: number | null } }
   | { type: 'webview/searchFiles'; payload: { query: string } }
-  | { type: 'webview/resolveDroppedFiles'; payload: { uris: string[]; fileNames?: string[] } }
+  | {
+      type: 'webview/resolveDroppedFiles';
+      payload: { uris: string[]; fileNames?: string[]; source?: 'drag' | 'clipboard' };
+    }
   | { type: 'webview/removeReviewComment'; payload: { id: string } }
   | { type: 'webview/clearReviewComments' }
   | { type: 'webview/revealReviewComment'; payload: { id: string } }

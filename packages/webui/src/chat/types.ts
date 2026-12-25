@@ -125,8 +125,12 @@ export interface ChatHostBridge {
   openDiff?: (payload: OpenDiffPayload) => void;
   /** Search workspace files for @ mentions. */
   searchFiles?: (query: string) => void;
-  /** Resolve dropped file URIs (or file names on macOS) into workspace-relative mention paths. */
-  resolveDroppedFiles?: (payload: { uris: string[]; fileNames?: string[] }) => void;
+  /** Resolve dropped or pasted file URIs (or file names on macOS) into workspace-relative mention paths. */
+  resolveDroppedFiles?: (payload: {
+    uris: string[];
+    fileNames?: string[];
+    source?: 'drag' | 'clipboard';
+  }) => void;
   /** Subscribe to resolved dropped file mention paths. */
   onDroppedFilesResolved?: (
     handler: (result: { files: string[]; error?: string }) => void
