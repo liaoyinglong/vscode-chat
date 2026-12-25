@@ -62,6 +62,66 @@ async function sendRpc<T = unknown>(
   return res.data as T;
 }
 
+function withPersonalAgentWs(
+  run: (ws: Parameters<typeof sendWsRpc>[0]) => Promise<void>
+) {
+  const homeDir = makeTempDir('dune-pa-home-');
+  const token = 'test-pa-token-123456';
+  const mainLayer = Layer.mergeAll(
+    makeDaemonMainLayer({ homeDir, dbPath: ':memory:', useFileLogger: false }),
+    registry.layer
+  );
+
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<StartedDaemonInfo>();
+      const shutdown = yield* Deferred.make<string>();
+      const daemon = yield* runDaemonWithSignal(
+        {
+          host: '127.0.0.1',
+          port: 0,
+          homeDir,
+          token,
+          writeStateFile: false,
+          onStarted: (info) => {
+            Effect.runFork(Deferred.succeed(started, info));
+          },
+        },
+        shutdown
+      ).pipe(Effect.forkScoped);
+      const info = yield* Deferred.await(started);
+      yield* Effect.promise(async () => {
+        const ws = await openWs(`ws://127.0.0.1:${info.port}/ws?token=${token}`);
+        try {
+          await run(ws);
+        } finally {
+          ws.close();
+        }
+      });
+      yield* Deferred.succeed(shutdown, 'test-complete');
+      yield* Fiber.await(daemon);
+    })
+  ).pipe(Effect.provide(mainLayer));
+}
+
+async function createReplyDraft(
+  ws: Parameters<typeof sendWsRpc>[0],
+  payload: Record<string, unknown>
+) {
+  const { approval } = await sendRpc<{ approval: PersonalApprovalItem }>(
+    ws,
+    'create-reply',
+    'personalAgent/approvals/create',
+    { kind: 'reply_draft', title: '回复 Jira ENG-42', payload }
+  );
+  return approval;
+}
+
+async function getApproval(ws: Parameters<typeof sendWsRpc>[0], id: string) {
+  const state = await sendRpc<PersonalAgentStatePayload>(ws, 'get-approval', 'personalAgent/get');
+  return state.approvals.find((item) => item.id === id);
+}
+
 describe('PersonalAgentStore & helpers', () => {
   it('persists profile, tasks, approvals, and memories in SQLite', () => {
     const sqlite = new DuneSqliteStore({ dbPath: ':memory:', gcIntervalMs: 0 });
@@ -609,75 +669,6 @@ describe('Personal Agent Daemon WS integration', () => {
             expect(afterAuto.tasks.some((t) => t.title === '自动巡检项目' && t.status === 'in_progress')).toBe(
               true
             );
-
-            // 13. Executable reply_draft (jira_comment) dispatches edited draftText back to Personal Agent session
-            const createdJiraApproval = await sendRpc<{ approval: PersonalApprovalItem }>(
-              ws,
-              'r20',
-              'personalAgent/approvals/create',
-              {
-                kind: 'reply_draft',
-                title: '回复 Jira ENG-42',
-                summary: '同步已合并状态',
-                payload: {
-                  target: 'jira_comment',
-                  issueKey: 'ENG-42',
-                  url: 'https://example.atlassian.net/browse/ENG-42',
-                  draftText: 'Original draft',
-                },
-              }
-            );
-            const paPromptCountBefore = paBackend!.sendPrompt.mock.calls.length;
-            const decidedJira = await sendRpc<{ approval: PersonalApprovalItem }>(
-              ws,
-              'r21',
-              'personalAgent/approvals/decide',
-              {
-                id: createdJiraApproval.approval.id,
-                decision: 'approve',
-                editedPayload: { draftText: 'Fixed and merged. Please verify.' },
-              }
-            );
-            expect(decidedJira.approval.status).toBe('executed');
-            expect(decidedJira.approval.payload.draftText).toBe('Fixed and merged. Please verify.');
-            expect(decidedJira.approval.result).toMatchObject({
-              target: 'jira_comment',
-              issueKey: 'ENG-42',
-              executedVia: 'personal_agent_session',
-            });
-            await waitUntil(() => paBackend!.sendPrompt.mock.calls.length > paPromptCountBefore);
-            const dispatchedJiraPrompt = String(
-              paBackend!.sendPrompt.mock.calls[paBackend!.sendPrompt.mock.calls.length - 1]?.[1] ??
-                ''
-            );
-            expect(dispatchedJiraPrompt).toContain('[Approved External Action — Execute Now]');
-            expect(dispatchedJiraPrompt).toContain('Fixed and merged. Please verify.');
-            expect(dispatchedJiraPrompt).not.toContain('Original draft');
-
-            // 14. Executable reply_draft missing issueKey fails fast
-            const badJiraApproval = await sendRpc<{ approval: PersonalApprovalItem }>(
-              ws,
-              'r22',
-              'personalAgent/approvals/create',
-              {
-                kind: 'reply_draft',
-                title: '缺少 issueKey 的 Jira 回复',
-                payload: {
-                  target: 'jira_comment',
-                  draftText: 'Hello',
-                },
-              }
-            );
-            const failedJira = await sendRpc<{ approval: PersonalApprovalItem }>(
-              ws,
-              'r23',
-              'personalAgent/approvals/decide',
-              {
-                id: badJiraApproval.approval.id,
-                decision: 'approve',
-              }
-            );
-            expect(failedJira.approval.status).toBe('failed');
           } finally {
             ws.close();
           }
@@ -688,4 +679,116 @@ describe('Personal Agent Daemon WS integration', () => {
       })
     ).pipe(Effect.provide(mainLayer));
   });
+
+  it.live('dispatches an edited Jira reply without claiming an external write', () =>
+    withPersonalAgentWs(async (ws) => {
+      const initial = await sendRpc<PersonalAgentStatePayload>(ws, 'initial', 'personalAgent/get');
+      const approval = await createReplyDraft(ws, {
+        target: 'jira_comment',
+        issueKey: 'ENG-42',
+        url: 'https://example.atlassian.net/browse/ENG-42',
+        draftText: 'Original draft',
+      });
+      const decided = await sendRpc<{ approval: PersonalApprovalItem }>(
+        ws,
+        'approve',
+        'personalAgent/approvals/decide',
+        {
+          id: approval.id,
+          decision: 'approve',
+          editedPayload: { draftText: 'Fixed and merged. Please verify.' },
+        }
+      );
+
+      expect(decided.approval.status).toBe('approved');
+      expect(decided.approval.payload.draftText).toBe('Fixed and merged. Please verify.');
+      await waitUntil(async () => (await getApproval(ws, approval.id))?.status === 'dispatched');
+      const state = await sendRpc<PersonalAgentStatePayload>(ws, 'after-dispatch', 'personalAgent/get');
+      const dispatched = state.approvals.find((item) => item.id === approval.id);
+      expect(dispatched?.result).toMatchObject({
+        target: 'jira_comment',
+        issueKey: 'ENG-42',
+        sessionId: state.profile.sessionId,
+        dispatchedVia: 'personal_agent_session',
+      });
+      expect(state.profile.sessionId).toBeTruthy();
+
+      const backend = registry.find('agy', initial.profile.workspaceCwd)!;
+      const prompt = String(backend.sendPrompt.mock.calls[0]?.[1] ?? '');
+      expect(prompt).toContain('[Approved External Action — Execute Now]');
+      expect(prompt).toContain('Fixed and merged. Please verify.');
+      expect(prompt).not.toContain('Original draft');
+    })
+  );
+
+  it.live('keeps approval non-blocking and persists asynchronous dispatch failure', () =>
+    withPersonalAgentWs(async (ws) => {
+      const initial = await sendRpc<PersonalAgentStatePayload>(ws, 'initial', 'personalAgent/get');
+      await sendRpc(ws, 'start-session', 'personalAgent/send', {
+        prompt: 'Prepare a reply',
+        displayPrompt: 'Prepare a reply',
+      });
+      const backend = registry.find('agy', initial.profile.workspaceCwd)!;
+      let failDispatch!: (error: Error) => void;
+      const gate = new Promise<void>((_, reject) => {
+        failDispatch = reject;
+      });
+      backend.sendPrompt.mockImplementationOnce(() => gate);
+      const approval = await createReplyDraft(ws, {
+        target: 'jira_comment',
+        issueKey: 'ENG-42',
+        draftText: 'Original draft',
+      });
+      const decided = await sendRpc<{ approval: PersonalApprovalItem }>(
+        ws,
+        'approve',
+        'personalAgent/approvals/decide',
+        {
+          id: approval.id,
+          decision: 'approve',
+          decisionNote: 'Confirmed',
+          editedPayload: { draftText: 'Edited draft' },
+        }
+      );
+      // The approval RPC resolves even though the backend is still blocked.
+      expect(decided.approval.status).toBe('approved');
+      expect((await getApproval(ws, approval.id))?.status).toBe('approved');
+      const duplicate = await sendWsRpc(ws, 'approve-again', 'personalAgent/approvals/decide', {
+        id: approval.id,
+        decision: 'approve',
+      });
+      expect(duplicate.ok).toBe(false);
+      await waitUntil(() => backend.sendPrompt.mock.calls.length === 2);
+      failDispatch(new Error('Backend unavailable'));
+      await waitUntil(async () => (await getApproval(ws, approval.id))?.status === 'failed');
+      const failed = await getApproval(ws, approval.id);
+      expect(failed?.payload.draftText).toBe('Edited draft');
+      expect(failed?.decisionNote).toBe('Confirmed');
+      expect(failed?.result).toMatchObject({
+        target: 'jira_comment',
+        issueKey: 'ENG-42',
+        error: expect.stringContaining('Backend unavailable'),
+      });
+      expect(failed?.result).not.toHaveProperty('dispatchedVia');
+      expect(backend.sendPrompt).toHaveBeenCalledTimes(2);
+    })
+  );
+
+  it.live('rejects an executable Jira reply missing issueKey before dispatch', () =>
+    withPersonalAgentWs(async (ws) => {
+      const approval = await createReplyDraft(ws, {
+        target: 'jira_comment',
+        draftText: 'Hello',
+      });
+      const { approval: failed } = await sendRpc<{ approval: PersonalApprovalItem }>(
+        ws,
+        'approve',
+        'personalAgent/approvals/decide',
+        { id: approval.id, decision: 'approve' }
+      );
+      expect(failed.status).toBe('failed');
+      expect(failed.result?.error).toContain('issueKey');
+      expect(registry.backends.every((backend) => backend.sendPrompt.mock.calls.length === 0)).toBe(true);
+    })
+  );
 });

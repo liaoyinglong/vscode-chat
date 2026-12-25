@@ -1506,27 +1506,19 @@ export class PersonalAgentService {
         });
         const displayPrompt = `已批准执行 ${target}（${refLabel}）：${existing.title}`;
 
-        this.store.recordEvent({
-          personalAgentId: profile.id,
-          workspaceCwd: profile.workspaceCwd,
-          sessionId: profile.sessionId,
-          backendAgentId: profile.backendAgentId,
-          kind: 'dispatched',
-          summary: `[${existing.title}] 已批准执行 ${target}（${refLabel}）`,
-        });
-
-        const executed = this.store.updateApprovalDecision(existing.id, {
-          status: 'executed',
+        // Persist the user's decision before asynchronous dispatch so the same approval
+        // cannot be approved twice. Dispatch is not evidence of an external write.
+        const result = {
+          target,
+          ...(issueKey ? { issueKey } : {}),
+          ...(pageId ? { pageId } : {}),
+          ...(url ? { url } : {}),
+        };
+        const approved = this.store.updateApprovalDecision(existing.id, {
+          status: 'approved',
           payload: mergedPayload,
           decisionNote: input.decisionNote ?? null,
-          result: {
-            target,
-            ...(issueKey ? { issueKey } : {}),
-            ...(pageId ? { pageId } : {}),
-            ...(url ? { url } : {}),
-            ...(profile.sessionId ? { sessionId: profile.sessionId } : {}),
-            executedVia: 'personal_agent_session',
-          },
+          result,
         })!;
 
         this.notifyUpdated(profile, 'approvals');
@@ -1534,24 +1526,45 @@ export class PersonalAgentService {
           personalAgentId: profile.id,
           prompt: executionPrompt,
           displayPrompt,
-        }).catch((sendErr) => {
-          const errorMessage = sendErr instanceof Error ? sendErr.message : String(sendErr);
-          this.log(`[personal-agent] failed to execute approved reply_draft ${existing.id}: ${errorMessage}`);
-          this.store.recordEvent({
-            personalAgentId: profile.id,
-            workspaceCwd: profile.workspaceCwd,
-            sessionId: profile.sessionId,
-            backendAgentId: profile.backendAgentId,
-            kind: 'milestone_error',
-            summary: `[${existing.title}] 执行 ${target} 失败：${errorMessage}`,
-          });
-          this.notifyUpdated(profile, 'tasks');
-        });
+        }).then(
+          ({ sessionId }) => {
+            this.store.updateApprovalDecision(existing.id, {
+              status: 'dispatched',
+              result: { ...result, sessionId, dispatchedVia: 'personal_agent_session' },
+            });
+            this.store.recordEvent({
+              personalAgentId: profile.id,
+              workspaceCwd: profile.workspaceCwd,
+              sessionId,
+              backendAgentId: profile.backendAgentId,
+              kind: 'dispatched',
+              summary: `[${existing.title}] 已派发 ${target}（${refLabel}），外部结果未确认`,
+            });
+            this.notifyUpdated(profile, 'approvals');
+          },
+          (sendErr: unknown) => {
+            const errorMessage = sendErr instanceof Error ? sendErr.message : String(sendErr);
+            this.log(
+              `[personal-agent] failed to dispatch approved reply_draft ${existing.id}: ${errorMessage}`
+            );
+            this.store.updateApprovalDecision(existing.id, {
+              status: 'failed',
+              result: { ...result, error: errorMessage },
+            });
+            this.store.recordEvent({
+              personalAgentId: profile.id,
+              workspaceCwd: profile.workspaceCwd,
+              sessionId: profile.sessionId,
+              backendAgentId: profile.backendAgentId,
+              kind: 'milestone_error',
+              summary: `[${existing.title}] 派发 ${target} 失败：${errorMessage}`,
+            });
+            this.notifyUpdated(profile, 'approvals');
+            this.notifyUpdated(profile, 'tasks');
+          }
+        );
 
-        return {
-          approval: executed,
-          dispatchedSessionId: profile.sessionId ?? undefined,
-        };
+        return { approval: approved };
       }
     }
 
