@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { afterEach, describe, expect, it } from '@effect/vitest';
 import { Deferred, Effect, Fiber, Layer } from 'effect';
 import type {
+  BotCommandResult,
   PersonalAgentStatePayload,
   PersonalApprovalItem,
   PersonalMemoryItem,
@@ -19,6 +20,7 @@ import {
   summarizeTurnsWindow,
 } from '../src/personalAgentService.js';
 import { PersonalAgentStore } from '../src/personalAgentStore.js';
+import { callBotRpc } from '../src/cli.js';
 import type { StartedDaemonInfo } from '../src/server.js';
 import { DuneSqliteStore } from '../src/sqliteStore.js';
 import {
@@ -83,6 +85,7 @@ function withPersonalAgentWs(
           homeDir,
           token,
           writeStateFile: false,
+          keepaliveTickMs: 100,
           onStarted: (info) => {
             Effect.runFork(Deferred.succeed(started, info));
           },
@@ -729,6 +732,8 @@ describe('Personal Agent Daemon WS integration', () => {
         displayPrompt: 'Prepare a reply',
       });
       const backend = registry.find('agy', initial.profile.workspaceCwd)!;
+      const sessionId = (await sendRpc<PersonalAgentStatePayload>(ws, 'prior', 'personalAgent/get')).profile.sessionId!;
+      backend.eventBus.emit({ type: 'acp/turnFinished', payload: { sessionId, stopReason: 'end_turn' } });
       let failDispatch!: (error: Error) => void;
       const gate = new Promise<void>((_, reject) => {
         failDispatch = reject;
@@ -811,7 +816,7 @@ describe('Personal Agent Daemon WS integration', () => {
     })
   );
 
-  it.live('rotates to a fresh chat with newChat, archives the previous one in pastChats, and switches back', () =>
+  it.live('renews the executor with newChat without clearing the single Bot conversation', () =>
     withPersonalAgentWs(async (ws) => {
       const sent = await sendRpc<{ ok: true; sessionId: string }>(
         ws,
@@ -820,19 +825,227 @@ describe('Personal Agent Daemon WS integration', () => {
         { prompt: 'First topic message', displayPrompt: 'First topic message' }
       );
       const firstSessionId = sent.sessionId;
+      const initial = await sendRpc<PersonalAgentStatePayload>(
+        ws,
+        'first-state',
+        'personalAgent/get'
+      );
+      registry.find(initial.profile.backendAgentId, initial.profile.workspaceCwd)!.eventBus.emit({
+        type: 'acp/turnFinished',
+        payload: { sessionId: firstSessionId, stopReason: 'end_turn' },
+      });
 
       const rotated = await sendRpc<{
         session: { id: string };
         pastChats: Array<{ sessionId: string; title: string }>;
       }>(ws, 'new-chat', 'personalAgent/newChat', {});
       expect(rotated.session.id).not.toBe(firstSessionId);
-      expect(rotated.pastChats.some((c) => c.sessionId === firstSessionId)).toBe(true);
-
-      const switched = await sendRpc<{
-        session: { id: string } | null;
-        pastChats: Array<{ sessionId: string }>;
-      }>(ws, 'switch-chat', 'personalAgent/switchChat', { sessionId: firstSessionId });
-      expect(switched.session?.id).toBe(firstSessionId);
+      const after = await sendRpc<PersonalAgentStatePayload>(
+        ws,
+        'after-renew',
+        'personalAgent/get'
+      );
+      expect(after.bot?.conversation.id).toBe(initial.bot?.conversation.id);
+      expect(after.bot?.conversation.segments).toHaveLength(2);
+      expect(after.session?.turns.some((t) => t.text === 'First topic message')).toBe(true);
     })
+  );
+  it.live(
+    'keeps one home thread across 16 exchanges, sends only changed context, and retrieves old exact history after rollover',
+    () =>
+      withPersonalAgentWs(async (ws) => {
+        const initial = await sendRpc<PersonalAgentStatePayload>(
+          ws,
+          'initial-bot',
+          'personalAgent/get'
+        );
+        const backend = registry.find(
+          initial.profile.backendAgentId,
+          initial.profile.workspaceCwd
+        )!;
+        const origin = initial.bot!.conversation.id;
+        async function exchange(i: number) {
+          const text =
+            i === 0
+              ? 'Remember cache key: HTTP method separates GET and POST'
+              : `Follow-up number ${i}`;
+          const sent = await sendRpc<{ sessionId: string }>(ws, `send-${i}`, 'personalAgent/send', {
+            prompt: text,
+            displayPrompt: text,
+          });
+          backend.eventBus.emit({
+            type: 'acp/agentMessageChunk',
+            payload: {
+              sessionId: sent.sessionId,
+              text: i === 0 ? 'Decision: keep method-aware query keys.' : `Answer ${i}`,
+            },
+          });
+          backend.eventBus.emit({
+            type: 'acp/turnFinished',
+            payload: { sessionId: sent.sessionId, stopReason: 'end_turn' },
+          });
+          return sent.sessionId;
+        }
+        const first = await exchange(0);
+        expect(await exchange(1)).toBe(first);
+        expect(backend.sendPrompt.mock.calls[1]?.[1]).toBe('Follow-up number 1');
+        for (let i = 2; i < 16; i++) await exchange(i);
+        let search = await sendRpc<BotCommandResult>(ws, 'search', 'personalAgent/bot', {
+          action: 'search',
+          query: 'cache key',
+        });
+        expect(search.messages?.some((m) => m.text.includes('HTTP method'))).toBe(true);
+        const message = search.messages!.find((m) => m.text.includes('HTTP method'))!;
+        const nearby = await sendRpc<BotCommandResult>(ws, 'history', 'personalAgent/bot', {
+          action: 'history',
+          messageId: message.id,
+          radius: 2,
+        });
+        expect(nearby.messages?.some((m) => m.text.includes('method-aware query keys'))).toBe(true);
+        backend.getSessionUsage.mockReturnValue({
+          usedTokens: 64001,
+          contextWindow: 1_000_000,
+          inputTokens: 64001,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+        });
+        const rolled = await exchange(16);
+        expect(rolled).not.toBe(first);
+        const state = await sendRpc<PersonalAgentStatePayload>(
+          ws,
+          'after-roll',
+          'personalAgent/get'
+        );
+        expect(state.bot?.conversation.id).toBe(origin);
+        expect(state.session?.turns.some((t) => t.text.includes('HTTP method'))).toBe(true);
+        expect(state.bot?.conversation.segments).toHaveLength(2);
+        search = await sendRpc<BotCommandResult>(ws, 'again', 'personalAgent/bot', {
+          action: 'search',
+          query: 'cache key',
+        });
+        expect(search.messages?.some((m) => m.id === message.id)).toBe(true);
+      })
+  );
+
+  it.live(
+    'runs independent background work while home keeps chatting, deduplicates delivery and receives durable results',
+    () =>
+      withPersonalAgentWs(async (ws) => {
+        const state = await sendRpc<PersonalAgentStatePayload>(
+          ws,
+          'bot-start',
+          'personalAgent/get'
+        );
+        const cmd = {
+          action: 'dispatch',
+          title: 'Research background task',
+          prompt: 'Inspect status',
+          requestId: 'request-one',
+          agentId: 'omp',
+        };
+        const d = await sendRpc<BotCommandResult>(ws, 'dispatch', 'personalAgent/bot', cmd);
+        const id = d.run!.id;
+        const duplicate = await sendRpc<BotCommandResult>(
+          ws,
+          'duplicate',
+          'personalAgent/bot',
+          cmd
+        );
+        expect(duplicate.run!.id).toBe(id);
+        await waitUntil(
+          () => !!registry.find('omp', d.run!.workspaceCwd)?.sendPrompt.mock.calls.length
+        );
+        const worker = registry.find('omp', d.run!.workspaceCwd)!;
+        const home = await sendRpc<{ sessionId: string }>(ws, 'home', 'personalAgent/send', {
+          prompt: 'Meanwhile hello',
+          displayPrompt: 'Meanwhile hello',
+        });
+        expect(worker.cwd).not.toBe(state.profile.workspaceCwd);
+        const sid = worker.sendPrompt.mock.calls[0]![0];
+        worker.eventBus.emit({
+          type: 'acp/agentMessageChunk',
+          payload: { sessionId: sid, text: 'Background check completed: no failing checks.' },
+        });
+        worker.eventBus.emit({
+          type: 'acp/turnFinished',
+          payload: { sessionId: sid, stopReason: 'end_turn' },
+        });
+        const done = await sendRpc<BotCommandResult>(ws, 'run-result', 'personalAgent/bot', {
+          action: 'get',
+        });
+        expect(done.bot.runs.find((r) => r.id === id)).toMatchObject({
+          status: 'done',
+          result: 'Background check completed: no failing checks.',
+        });
+        const current = await sendRpc<PersonalAgentStatePayload>(
+          ws,
+          'current',
+          'personalAgent/get'
+        );
+        expect(current.profile.sessionId).toBe(home.sessionId);
+        expect(current.bot?.runs[0]?.conversationId).toBe(state.bot?.conversation.id);
+        expect(current.session?.turns.some((t) => t.text === 'Meanwhile hello')).toBe(true);
+        expect(
+          (
+            await sendRpc<BotCommandResult>(ws, 'search-run', 'personalAgent/bot', {
+              action: 'search',
+              query: 'failing checks',
+            })
+          ).messages?.length
+        ).toBe(1);
+        const r = await sendRpc<BotCommandResult>(ws, 'routine', 'personalAgent/bot', {
+          action: 'routineCreate',
+          title: 'Daily check',
+          prompt: 'Read status',
+          schedule: { kind: 'interval', everyMinutes: 60 },
+        });
+        expect(r.routine?.enabled).toBe(true);
+        const paused = await sendRpc<BotCommandResult>(ws, 'pause', 'personalAgent/bot', {
+          action: 'routineControl',
+          id: r.routine!.id,
+          operation: 'pause',
+        });
+        expect(paused.routine?.enabled).toBe(false);
+      })
+  );
+  it.live(
+    'executes a due once routine through the resident daemon and exposes it through the CLI RPC',
+    () =>
+      withPersonalAgentWs(async (ws) => {
+        const url = new URL(ws.url);
+        const connection = {
+          host: url.hostname,
+          port: Number(url.port),
+          token: url.searchParams.get('token')!,
+        };
+        const r = await callBotRpc(connection, {
+          action: 'routineCreate',
+          title: 'One-time check',
+          prompt: 'Read status',
+          schedule: { kind: 'once', at: Date.now() + 250 },
+        });
+        await waitUntil(async () =>
+          Boolean(
+            (await callBotRpc(connection, { action: 'get' })).bot.runs.find(
+              (run) => run.routineId === r.routine!.id
+            )?.sessionId
+          )
+        );
+        const snapshot = await callBotRpc(connection, { action: 'get' });
+        const run = snapshot.bot.runs.find((run) => run.routineId === r.routine!.id)!;
+        expect(snapshot.bot.runs.filter((x) => x.routineId === r.routine!.id)).toHaveLength(1);
+        expect(snapshot.bot.routines.find((x) => x.id === r.routine!.id)?.enabled).toBe(false);
+        const worker = registry.find(run.agentId, run.workspaceCwd)!;
+        worker.eventBus.emit({
+          type: 'acp/agentMessageChunk',
+          payload: { sessionId: run.sessionId!, text: 'Scheduled result' },
+        });
+        worker.eventBus.emit({
+          type: 'acp/turnFinished',
+          payload: { sessionId: run.sessionId!, stopReason: 'end_turn' },
+        });
+        const done = await callBotRpc(connection, { action: 'get' });
+        expect(done.bot.runs.find((x) => x.id === run.id)?.result).toBe('Scheduled result');
+      })
   );
 });

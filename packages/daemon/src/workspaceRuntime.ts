@@ -659,7 +659,11 @@ export class WorkspaceRuntime {
       costUsd: currentCostUsd ?? prev?.costUsd ?? null,
     });
 
-    const deltaIn = prev ? (currentIn >= prev.inputTokens ? currentIn - prev.inputTokens : currentIn) : currentIn;
+    const deltaIn = prev
+      ? currentIn >= prev.inputTokens
+        ? currentIn - prev.inputTokens
+        : currentIn
+      : currentIn;
     const deltaOut = prev
       ? currentOut >= prev.outputTokens
         ? currentOut - prev.outputTokens
@@ -755,10 +759,10 @@ export class WorkspaceRuntime {
   }
 
   public dispose(): void {
-    this.runtimes.agy.unsubscribeEvents();
-    this.runtimes.pi.unsubscribeEvents();
-    this.runtimes.agy.backend.dispose();
-    this.runtimes.pi.backend.dispose();
+    for (const agentId of AGENT_IDS) {
+      this.runtimes[agentId].unsubscribeEvents();
+      this.runtimes[agentId].backend.dispose();
+    }
   }
 }
 
@@ -828,6 +832,15 @@ export class WorkspaceRuntimeManager {
 
   public get(cwd: string): WorkspaceRuntime | undefined {
     return this.workspaces.get(normalizeWorkspacePath(cwd));
+  }
+
+  public release(cwd: string): void {
+    const key = normalizeWorkspacePath(cwd);
+    const ws = this.workspaces.get(key);
+    if (ws) {
+      this.workspaces.delete(key);
+      ws.dispose();
+    }
   }
 
   public list(): WorkspaceRuntime[] {

@@ -1,9 +1,15 @@
 #!/usr/bin/env node
 import * as fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { WebSocket } from '@effect/platform-node/NodeWS';
+import {
+  BotCommandSchema,
+  type BotCommand,
+  type BotCommandResult,
+} from '@vscode-chat/shared/daemonProtocol';
 import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
 import * as NodeServices from '@effect/platform-node/NodeServices';
-import { Context, Effect, Layer, Option } from 'effect';
+import { Context, Effect, Layer, Option, Schema } from 'effect';
 import { Argument, Command, Flag } from 'effect/cli';
 import { getDaemonHomeDir } from './config.js';
 import type { ReadSessionResult } from './httpApp.js';
@@ -281,9 +287,83 @@ const versionCommand = Command.make(
   (args) => Effect.flatMap(DuneCliHandlers, (handlers) => handlers.version({ json: args.json }))
 ).pipe(Command.withDescription('Show duneagent version'));
 
+/** Use the existing authenticated WS RPC, not another HTTP endpoint or executor. */
+export async function callBotRpc(
+  state: { host: string; port: number; token?: string },
+  command: BotCommand
+): Promise<BotCommandResult> {
+  const url = new URL(`ws://${toClientHost(state.host)}:${state.port}/ws`);
+  if (state.token) url.searchParams.set('token', state.token);
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(url);
+    let settled = false;
+    const timer = setTimeout(() => finish(new Error('Bot RPC timed out')), 30000);
+    function finish(error?: unknown, data?: BotCommandResult) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.close();
+      if (error) reject(error);
+      else resolve(data!);
+    }
+    socket.on('open', () =>
+      socket.send(
+        JSON.stringify({ type: 'req', id: 'bot', method: 'personalAgent/bot', params: command })
+      )
+    );
+    socket.on('message', (raw) => {
+      try {
+        const m = JSON.parse(String(raw));
+        if (m.type === 'res' && m.id === 'bot')
+          finish(m.ok ? undefined : new Error(m.error), m.data);
+      } catch (err) {
+        finish(err);
+      }
+    });
+    socket.on('error', (err) => finish(err));
+    socket.on('close', () => finish(new Error('Daemon connection closed')));
+  });
+}
+
+const botCommand = Command.make(
+  'bot',
+  {
+    action: Argument.String('action').pipe(
+      Argument.withDescription(
+        'get, dispatch, search, history, runControl, routineCreate, routineControl, inbound'
+      )
+    ),
+    payload: Argument.String('json').pipe(
+      Argument.optional,
+      Argument.withDescription('JSON object for the action')
+    ),
+    home: homeFlag,
+    host: hostFlag,
+    port: portFlag,
+  },
+  (args) =>
+    Effect.gen(function* () {
+      const command = yield* Effect.try({
+        try: () =>
+          Schema.decodeUnknownSync(BotCommandSchema)({
+            ...JSON.parse(Option.getOrUndefined(args.payload) ?? '{}'),
+            action: args.action,
+          }),
+        catch: (err) => new Error('Invalid Bot command: ' + String(err)),
+      });
+      const state = yield* ensureDaemonEffect({
+        homeDir: Option.getOrUndefined(args.home),
+        host: args.host,
+        port: args.port,
+      });
+      const res = yield* Effect.tryPromise(() => callBotRpc(state, command));
+      console.log(JSON.stringify(res.messages ?? res.run ?? res.routine ?? res.bot, null, 2));
+    })
+).pipe(Command.withDescription('Manage the Personal Bot, durable work, routines and history'));
+
 export const duneagentCommand = Command.make('duneagent').pipe(
   Command.withDescription('Manage the duneagent daemon and interact with agent sessions'),
-  Command.withSubcommands([daemonCommand, sessionCommand, versionCommand])
+  Command.withSubcommands([daemonCommand, sessionCommand, botCommand, versionCommand])
 );
 
 async function runForeground(input: DaemonStartInput): Promise<void> {

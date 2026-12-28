@@ -1,7 +1,19 @@
 import { Image, List, Scroll, signal, Text, View, type ListRef } from 'nsh';
 import { Button, TitleBar } from 'nsh/base';
 import { NativeChatComposer, type NativeImageAttachment } from './NativeChatComposer';
-import { splitReferencedSkillsSuffix, type AgentId, type PersistedTurn } from '@vscode-chat/shared/protocol';
+import {
+  botReceiptTurns,
+  splitReferencedSkillsSuffix,
+  type AgentId,
+  type PersistedTurn,
+} from '@vscode-chat/shared/protocol';
+import { NativeBotHome } from './NativeBotHome';
+import type {
+  BotCommand,
+  BotCommandResult,
+  DaemonRpcMethod,
+  DaemonRpcRequestMap,
+} from '@vscode-chat/shared/daemonProtocol';
 import { NativeChatTurn } from './NativeChatTurn';
 import { parseNewChatCommand, type DashboardPayload, type PersonalAgentStatePayload } from '@vscode-chat/client-core';
 
@@ -15,6 +27,12 @@ export interface PersonalAgentNativeViewProps {
   onNewChat: (initialPrompt?: string, images?: NativeImageAttachment[]) => Promise<void>;
   onConfig: (id: string, value: string) => Promise<void>;
   onSwitchChat: (sessionId: string) => Promise<void>;
+  onBot?: (command: BotCommand) => Promise<BotCommandResult>;
+  onManage?: (
+    method: DaemonRpcMethod,
+    params: DaemonRpcRequestMap[DaemonRpcMethod]
+  ) => Promise<void>;
+  onDecideApproval?: (id: string, decision: 'approve' | 'reject') => Promise<void>;
 }
 
 const QUICK_PROMPTS = [
@@ -23,30 +41,21 @@ const QUICK_PROMPTS = [
   '整理我今天的待收尾工作清单',
 ] as const;
 
-function formatShortDate(ts: number): string {
-  if (!ts) {
-    return '';
-  }
-  const d = new Date(ts);
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${m}-${day} ${hh}:${mm}`;
-}
-
 export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
   const promptInput = signal('');
   const images = signal<NativeImageAttachment[]>([]);
   const preview = signal<string | null>(null);
-  const showPastChats = signal(false);
+  const showHome = signal(false);
   const nearEnd = signal(true);
   const localSending = signal(false);
   let list: ListRef | undefined;
   let restoredId = -1;
   const streaming = () => Boolean(props.state()?.isStreaming);
   const busy = () => props.busy() || localSending() || !props.state();
-  const turns = () => props.state()?.session?.turns ?? [];
+  const turns = () =>
+    [...(props.state()?.session?.turns ?? []), ...botReceiptTurns(props.state()?.bot)].sort(
+      (a, b) => a.createdAt - b.createdAt
+    );
 
   async function handleSend(overrideText?: string, overrideImages: NativeImageAttachment[] = []) {
     if (busy() || streaming()) return;
@@ -63,7 +72,6 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
     list?.scrollToEnd({ animated: false });
     try {
       if (newCmd.matched) {
-        showPastChats.set(false);
         await props.onNewChat(newCmd.rest || undefined, attachments);
       } else {
         await props.onSend(text, attachments);
@@ -114,8 +122,6 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
     );
   }
 
-  const pastChats = () => props.state()?.pastChats ?? [];
-
   return (
     <View class="flex-1 bg-background">
       <TitleBar class="h-[44px] flex-row items-center justify-between border-b border-border px-5">
@@ -132,176 +138,167 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
           </View>
         </View>
         <View class="flex-row items-center gap-1.5">
-          {pastChats().length > 0 ? (
+          {props.onBot ? (
             <Button
-              class={`rounded-lg border border-border px-2.5 py-1 text-xs font-medium ${
-                showPastChats()
-                  ? 'bg-accent text-foreground'
-                  : 'bg-card text-muted-foreground active:bg-accent'
-              }`}
-              onPress={() => showPastChats.update((v) => !v)}
+              testID="bot-home-toggle"
+              class="rounded-md border border-border px-2.5 py-1 text-xs text-foreground"
+              onPress={() => showHome.update((v) => !v)}
             >
-              {`Past Chats (${pastChats().length})`}
+              {showHome()
+                ? 'Chat'
+                : `Home${(props.state()?.bot?.runs.filter((r) => r.status === 'running' || r.status === 'queued').length ?? 0) > 0 ? ' · ' + props.state()?.bot?.runs.filter((r) => r.status === 'running' || r.status === 'queued').length : ''}`}
             </Button>
           ) : null}
-          <Button
-            class="rounded-lg border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground active:bg-accent"
-            disabled={busy() || streaming()}
-            onPress={() => {
-              showPastChats.set(false);
-              void props.onNewChat().catch(() => {});
-            }}
-          >
-            New Chat
-          </Button>
         </View>
       </TitleBar>
 
-      {/* Collapsible Past Chats Drawer */}
-      {showPastChats() && pastChats().length > 0 ? (
-        <View class="border-b border-border bg-muted/25 px-5 py-3 gap-2">
-          <View class="flex-row items-center justify-between">
-            <Text class="text-xs font-semibold text-muted-foreground">Archived Past Chats</Text>
-            <View role="button" onPress={() => showPastChats.set(false)}>
-              <Text class="text-xs text-muted-foreground">Close</Text>
-            </View>
-          </View>
-          <View class="gap-1.5">
-            {pastChats().map((chat) => (
-              <View
-                role="button"
-                onPress={() => {
-                  showPastChats.set(false);
-                  void props.onSwitchChat(chat.sessionId).catch(() => {});
+      {showHome() && props.onBot && props.onDecideApproval ? (
+        <NativeBotHome
+          state={props.state}
+          command={props.onBot}
+          decide={props.onDecideApproval}
+          manage={props.onManage}
+          renew={() => props.onNewChat()}
+          onQuote={(text) => {
+            quote(text);
+            showHome.set(false);
+          }}
+        />
+      ) : (
+        <>
+          {/* Native keyed list retains rows and follows the stream only near the bottom. */}
+          {turns().length ? (
+            <View class="flex-1 min-h-0">
+              <List
+                testID="chat-timeline"
+                class="flex-1"
+                each={turns()}
+                keyExtractor={(turn) => turn.id}
+                initialScrollAtEnd
+                maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 80 }}
+                ref={(ref) => {
+                  list = ref;
                 }}
-                class="flex-row items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 active:bg-accent"
-              >
-                <Text class="flex-1 text-xs font-medium text-foreground">{chat.title}</Text>
-                <Text class="text-[11px] text-muted-foreground">
-                  {`${chat.turnCount} turns · ${formatShortDate(chat.updatedAt)}`}
-                </Text>
-              </View>
-            ))}
-          </View>
-        </View>
-      ) : null}
-
-      {/* Native keyed list retains rows and follows the stream only near the bottom. */}
-      {turns().length ? (
-        <View class="flex-1 min-h-0">
-          <List
-            testID="chat-timeline"
-            class="flex-1"
-            each={turns()}
-            keyExtractor={(turn) => turn.id}
-            initialScrollAtEnd
-            maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 80 }}
-            ref={(ref) => {
-              list = ref;
-            }}
-            onScroll={({ offset, contentSize, size }) =>
-              nearEnd.set(contentSize.height - size.height - offset.y < 80)
-            }
-            contentClass="gap-5 pb-4 pt-5"
-          >
-            {(turn, index) => (
-              <NativeChatTurn
-                turn={turn}
-                onQuote={quote}
-                onEdit={editTurn}
-                workspaceRoot={() => props.state()?.profile.workspaceCwd ?? null}
-                onInsertReference={(ref) =>
-                  promptInput.update((draft) => [draft.trimEnd(), ref].filter(Boolean).join(' '))
+                onScroll={({ offset, contentSize, size }) =>
+                  nearEnd.set(contentSize.height - size.height - offset.y < 80)
                 }
-                onPreview={(url) => preview.set(url)}
-                canRetry={() => !busy() && !streaming() && index() === turns().length - 1}
-                onRetry={() => {
-                  const previous = turns()
-                    .slice(0, index())
-                    .reverse()
-                    .find((t) => t.role === 'user');
-                  if (previous) {
-                    const draft = getTurnDraft(previous);
-                    void handleSend(draft.text, draft.images);
-                  }
-                }}
-              />
-            )}
-          </List>
-          {!nearEnd() ? (
-            <View class="items-center">
-              <Button
-                class="rounded-full border border-border bg-card px-4 py-1.5 text-xs text-foreground"
-                onPress={() => {
-                  nearEnd.set(true);
-                  list?.scrollToEnd({ animated: true });
-                }}
+                contentClass="gap-5 pb-4 pt-5"
               >
-                ↓ Latest
-              </Button>
+                {(turn, index) =>
+                  turn().id.startsWith('bot-divider:') ? (
+                    <View class="mx-auto w-full max-w-[780px] px-5">
+                      <Text class="text-center text-xs text-muted-foreground border-t border-border py-2">
+                        {turn().text}
+                      </Text>
+                    </View>
+                  ) : (
+                    <NativeChatTurn
+                      turn={turn}
+                      onQuote={quote}
+                      onEdit={editTurn}
+                      workspaceRoot={() => props.state()?.profile.workspaceCwd ?? null}
+                      onInsertReference={(ref) =>
+                        promptInput.update((draft) =>
+                          [draft.trimEnd(), ref].filter(Boolean).join(' ')
+                        )
+                      }
+                      onPreview={(url) => preview.set(url)}
+                      canRetry={() =>
+                        !turn().id.startsWith('bot-receipt:') &&
+                        !busy() &&
+                        !streaming() &&
+                        index() === turns().length - 1
+                      }
+                      onRetry={() => {
+                        const previous = turns()
+                          .slice(0, index())
+                          .reverse()
+                          .find((t) => t.role === 'user');
+                        if (previous) {
+                          const draft = getTurnDraft(previous);
+                          void handleSend(draft.text, draft.images);
+                        }
+                      }}
+                    />
+                  )
+                }
+              </List>
+              {!nearEnd() ? (
+                <View class="items-center">
+                  <Button
+                    class="rounded-full border border-border bg-card px-4 py-1.5 text-xs text-foreground"
+                    onPress={() => {
+                      nearEnd.set(true);
+                      list?.scrollToEnd({ animated: true });
+                    }}
+                  >
+                    ↓ Latest
+                  </Button>
+                </View>
+              ) : null}
+            </View>
+          ) : (
+            <Scroll class="flex-1">
+              <View class="items-center justify-center px-8 py-20 gap-5">
+                <View class="items-center gap-1.5">
+                  <Text class="text-lg font-semibold text-foreground">
+                    {props.state()?.profile.name ?? 'Personal Agent'}
+                  </Text>
+                  <Text class="text-xs text-muted-foreground">
+                    每日工作巡检、Jira 跟进与长期记忆（输入 /new 可随时开新对话）
+                  </Text>
+                </View>
+                <View class="w-full max-w-[440px] gap-2">
+                  {QUICK_PROMPTS.map((q) => (
+                    <Button
+                      disabled={busy() || streaming()}
+                      onPress={() => void handleSend(q)}
+                      class="rounded-lg border border-border bg-card px-3.5 py-2.5 text-xs text-foreground active:bg-accent"
+                    >
+                      {q}
+                    </Button>
+                  ))}
+                </View>
+              </View>
+            </Scroll>
+          )}
+          {streaming() ? (
+            <View class="mx-auto w-full max-w-[780px] px-7 py-1">
+              <Text class="text-xs text-muted-foreground">
+                {(() => {
+                  const latest = turns().at(-1);
+                  const active = latest?.toolCalls?.filter(
+                    (call) => call.status === 'in_progress' || call.status === 'pending'
+                  );
+                  return active?.length
+                    ? `Working · ${active.map((call) => call.title).join(', ')}`
+                    : 'Responding…';
+                })()}
+              </Text>
             </View>
           ) : null}
-        </View>
-      ) : (
-        <Scroll class="flex-1">
-          <View class="items-center justify-center px-8 py-20 gap-5">
-            <View class="items-center gap-1.5">
-              <Text class="text-lg font-semibold text-foreground">
-                {props.state()?.profile.name ?? 'Personal Agent'}
-              </Text>
-              <Text class="text-xs text-muted-foreground">
-                每日工作巡检、Jira 跟进与长期记忆（输入 /new 可随时开新对话）
-              </Text>
-            </View>
-            <View class="w-full max-w-[440px] gap-2">
-              {QUICK_PROMPTS.map((q) => (
-                <Button
-                  disabled={busy() || streaming()}
-                  onPress={() => void handleSend(q)}
-                  class="rounded-lg border border-border bg-card px-3.5 py-2.5 text-xs text-foreground active:bg-accent"
-                >
-                  {q}
-                </Button>
-              ))}
-            </View>
-          </View>
-        </Scroll>
+          <NativeChatComposer
+            draft={promptInput}
+            setDraft={(text) => promptInput.set(text)}
+            images={images}
+            addImages={(added) => images.update((current) => [...current, ...added])}
+            removeImage={(id) => images.update((current) => current.filter((img) => img.id !== id))}
+            busy={busy}
+            streaming={streaming}
+            config={() => props.state()?.sessionConfig ?? null}
+            backend={() => props.state()?.profile.backendAgentId ?? 'agy'}
+            onSwitchBackend={props.onSwitchBackend}
+            fallbackConfig={() => {
+              const id = props.state()?.session?.id ?? props.state()?.profile.sessionId;
+              return props.dashboard()?.sessions.find((s) => s.sessionId === id) ?? null;
+            }}
+            onConfig={props.onConfig}
+            onSend={handleSend}
+            onCancel={props.onCancel}
+            onPreview={(url) => preview.set(url)}
+          />
+        </>
       )}
-      {streaming() ? (
-        <View class="mx-auto w-full max-w-[780px] px-7 py-1">
-          <Text class="text-xs text-muted-foreground">
-            {(() => {
-              const latest = turns().at(-1);
-              const active = latest?.toolCalls?.filter(
-                (call) => call.status === 'in_progress' || call.status === 'pending'
-              );
-              return active?.length
-                ? `Working · ${active.map((call) => call.title).join(', ')}`
-                : 'Responding…';
-            })()}
-          </Text>
-        </View>
-      ) : null}
-      <NativeChatComposer
-        draft={promptInput}
-        setDraft={(text) => promptInput.set(text)}
-        images={images}
-        addImages={(added) => images.update((current) => [...current, ...added])}
-        removeImage={(id) => images.update((current) => current.filter((img) => img.id !== id))}
-        busy={busy}
-        streaming={streaming}
-        config={() => props.state()?.sessionConfig ?? null}
-        backend={() => props.state()?.profile.backendAgentId ?? 'agy'}
-        onSwitchBackend={props.onSwitchBackend}
-        fallbackConfig={() => {
-          const id = props.state()?.session?.id ?? props.state()?.profile.sessionId;
-          return props.dashboard()?.sessions.find((s) => s.sessionId === id) ?? null;
-        }}
-        onConfig={props.onConfig}
-        onSend={handleSend}
-        onCancel={props.onCancel}
-        onPreview={(url) => preview.set(url)}
-      />
       {preview() ? (
         <View class="absolute inset-0 items-center justify-center bg-background/95 p-6 gap-3">
           <Image src={preview()!} class="flex-1 w-full" style={{ objectFit: 'contain' }} />

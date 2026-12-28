@@ -156,7 +156,7 @@ export function applyPersonalAgentLiveEvent(
 
   const payload = event.payload as Record<string, unknown> | undefined;
   const targetSessionId = typeof payload?.sessionId === 'string' ? payload.sessionId : null;
-  const activeSessionId = prev.session?.id ?? profile.sessionId;
+  const activeSessionId = profile.sessionId;
   if (targetSessionId && activeSessionId && targetSessionId !== activeSessionId)
     return { next: prev };
 
@@ -208,6 +208,7 @@ export function applyPersonalAgentLiveEvent(
         isStreaming: true,
         session: {
           ...baseSession,
+          id: sessionId,
           updatedAt: user.timestamp,
           turns: [
             ...baseSession.turns,

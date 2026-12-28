@@ -1,4 +1,6 @@
 import type {
+  BotCommand,
+  BotCommandResult,
   DaemonRpcMethod,
   DaemonRpcRequestMap,
   DaemonRpcResponseMap,
@@ -405,6 +407,17 @@ export class DaemonRpcClient {
     sessionId: string
   ): Promise<DaemonRpcResponseMap['dashboard/focus']> {
     return this.rpc('dashboard/focus', { workspaceKey, agentId, sessionId });
+  }
+
+  public personalManage<M extends DaemonRpcMethod>(
+    method: M,
+    params: DaemonRpcRequestMap[M]
+  ): Promise<DaemonRpcResponseMap[M]> {
+    if (!method.startsWith('personalAgent/')) throw new Error('Not a personal agent method');
+    return this.rpc(method, params);
+  }
+  public personalBot(command: BotCommand): Promise<BotCommandResult> {
+    return this.rpc('personalAgent/bot', command);
   }
 
   public getPersonalAgent(personalAgentId?: string): Promise<PersonalAgentStatePayload> {

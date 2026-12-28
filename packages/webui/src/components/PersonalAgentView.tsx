@@ -17,6 +17,7 @@ import type {
 } from '@vscode-chat/shared/daemonProtocol';
 import {
   formatPersonalAgentTurnText,
+  botReceiptTurns,
   isAgentId,
   type AgentId,
   type PersistedSession,
@@ -24,6 +25,7 @@ import {
   type SessionConfigState as SharedSessionConfigState,
 } from '@vscode-chat/shared/protocol';
 import { rpcCall } from '../api';
+import { PersonalBotHome } from './PersonalBotHome';
 import {
   ActiveStepsBar,
   ChatHostProvider,
@@ -57,7 +59,7 @@ export interface PersonalAgentViewProps {
   onNotify: (text: string, isError?: boolean) => void;
 }
 
-type SideTab = 'approvals' | 'tasks' | 'memories';
+type SideTab = 'bot' | 'approvals' | 'tasks' | 'memories';
 
 const STATUS_LABELS: Record<PersonalTaskStatus, string> = {
   todo: '待办',
@@ -748,7 +750,7 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
   const [state, setState] = createSignal<PersonalAgentStatePayload | null>(null);
   const [loading, setLoading] = createSignal(true);
   const [wsConnected, setWsConnected] = createSignal(false);
-  const [sideTab, setSideTab] = createSignal<SideTab>('approvals');
+  const [sideTab, setSideTab] = createSignal<SideTab>('bot');
   const [mobileView, setMobileView] = createSignal<'chat' | 'panel'>('chat');
   const [profileOpen, setProfileOpen] = createSignal(false);
 
@@ -797,7 +799,24 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
   const profile = createMemo<PersonalAgentProfile | null>(() => state()?.profile ?? null);
   const availableModels = createMemo(() => state()?.sessionConfig?.availableModels ?? []);
   const events = createMemo<PersonalAgentMilestoneEvent[]>(() => state()?.events ?? []);
-  const turns = createMemo<ChatTurn[]>(() => mapPersistedTurns(state()?.session ?? null, events()));
+  const turns = createMemo<ChatTurn[]>(() => {
+    const current = state();
+    const receipts = botReceiptTurns(current?.bot);
+    const session =
+      current?.session ??
+      (receipts.length
+        ? { id: current!.bot!.conversation.id, title: 'Bot', createdAt: 0, updatedAt: 0, turns: [] }
+        : null);
+    return mapPersistedTurns(
+      session
+        ? {
+            ...session,
+            turns: [...session.turns, ...receipts].sort((a, b) => a.createdAt - b.createdAt),
+          }
+        : null,
+      events()
+    );
+  });
   const streaming = createMemo<boolean>(() => Boolean(state()?.isStreaming));
 
   const pendingApprovals = createMemo(() =>
@@ -1668,7 +1687,19 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
 
         <div {...stylex.attrs(styles.sideTabs)} role="tablist">
           <button
-            {...stylex.attrs(styles.sideTabBtn, sideTab() === 'approvals' && styles.sideTabBtnActive)}
+            {...stylex.attrs(styles.sideTabBtn, sideTab() === 'bot' && styles.sideTabBtnActive)}
+            type="button"
+            role="tab"
+            aria-selected={sideTab() === 'bot' ? 'true' : 'false'}
+            onClick={() => setSideTab('bot')}
+          >
+            工作
+          </button>
+          <button
+            {...stylex.attrs(
+              styles.sideTabBtn,
+              sideTab() === 'approvals' && styles.sideTabBtnActive
+            )}
             type="button"
             role="tab"
             aria-selected={sideTab() === 'approvals' ? 'true' : 'false'}
@@ -1707,6 +1738,16 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
         </div>
 
         <div {...stylex.attrs(styles.sideBody)}>
+          <Show when={sideTab() === 'bot'}>
+            <PersonalBotHome
+              state={state}
+              update={(r) => setState((prev) => (prev ? { ...prev, bot: r.bot } : prev))}
+              onQuote={(text) => {
+                setPendingQuote({ seq: ++quoteSeq, text });
+                setMobileView('chat');
+              }}
+            />
+          </Show>
           {/* Approvals Tab */}
           <Show when={sideTab() === 'approvals'}>
             <Show

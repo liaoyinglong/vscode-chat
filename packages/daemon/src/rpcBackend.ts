@@ -515,6 +515,10 @@ export class RpcBackend implements AgentBackend {
     }
     if (sessionFile) {
       await this.sendRpc('switch_session', { sessionPath: sessionFile });
+    } else if (this.activeSessionId !== sessionId) {
+      throw new Error(
+        `Cannot restore ${this.agentId} session ${sessionId}: session file not found`
+      );
     }
     await this.refreshConfig();
     await this.applyPreferredConfig();

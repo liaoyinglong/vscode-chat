@@ -155,3 +155,58 @@ test('switches backend without losing the draft and shows compact tool details',
   await app.press('id:tool-read');
   expect(app.texts().join(' ')).toContain('CHANGELOG.md');
 });
+
+test('opens Bot Home, dispatches a job, pauses a routine, and searches prior messages', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', {
+    width: 1040,
+    height: 840,
+    colorScheme: 'dark',
+  });
+  expect(app.texts()).not.toContain('New Chat');
+  await app.press('id:bot-home-toggle');
+  await app.waitFor('text:New background job');
+  await app.type('id:bot-title', 'Check build');
+  await app.type('id:bot-prompt', 'Read status');
+  await app.press('id:bot-dispatch');
+  await app.waitFor('text:Check build');
+  await app.press('id:bot-tab-routines');
+  await app.waitFor('text:Daily Jira review');
+  await app.press('text:Pause');
+  await app.waitFor('text:Resume');
+  await app.press('id:bot-tab-history');
+  await app.type('id:bot-search-input', 'cache key');
+  await app.press('id:bot-search');
+  await app.waitFor('text:Cache key: GET and POST must remain distinct.');
+  await app.press('text:Read surrounding messages');
+  await app.press('text:Quote');
+  await app.waitFor('id:chat-input');
+  expect(app.value('id:chat-input')).toContain('Cache key');
+});
+
+test('captures native chat evidence: Bot Home and history search', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', {
+    width: 1040,
+    height: 840,
+    colorScheme: 'dark',
+  });
+  await app.press('id:bot-home-toggle');
+  await app.waitFor('text:Background runs');
+  const capture = async (name: string) => {
+    try {
+      await app.screenshot(`.nsh/evidence/${name}.png`);
+    } catch (err) {
+      if (!String(err).includes('a screenshot needs a real platform')) throw err;
+    }
+  };
+  await capture('04-bot-home');
+  await app.press('id:bot-tab-routines');
+  await app.waitFor('text:Daily Jira review');
+  await capture('05-bot-routines');
+  await app.press('id:bot-tab-history');
+  await app.type('id:bot-search-input', 'cache key');
+  await app.press('id:bot-search');
+  await app.waitFor('text:Cache key: GET and POST must remain distinct.');
+  await capture('06-bot-search');
+  await app.press('id:bot-tab-settings');
+  await capture('07-bot-context');
+});

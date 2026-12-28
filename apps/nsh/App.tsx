@@ -76,7 +76,7 @@ function App() {
     client.subscribe(
       state.profile.workspaceCwd,
       state.profile.backendAgentId,
-      state.session?.id ?? state.profile.sessionId
+      state.profile.sessionId
     );
   }
 
@@ -89,6 +89,13 @@ function App() {
       const current = personalState();
       // A same-session snapshot requested before a new chunk may lag the live reducer.
       if (current !== before && current?.isStreaming && current.session?.id === next.session?.id) {
+        personalState.set({
+          ...current,
+          bot: next.bot,
+          tasks: next.tasks,
+          approvals: next.approvals,
+          memories: next.memories,
+        });
         return;
       }
       personalState.set(next);
@@ -217,7 +224,7 @@ function App() {
     sending.set(true);
     try {
       const res = await client.setPersonalConfigOption(id, value);
-      personalState.update((prev) => prev ? { ...prev, sessionConfig: res.sessionConfig } : prev);
+      personalState.update((prev) => (prev ? { ...prev, sessionConfig: res.sessionConfig } : prev));
       if (!personalState()?.profile.sessionId) await refreshPersonalOnly();
     } catch (err) {
       notice.set(err instanceof Error ? err.message : String(err));
@@ -404,6 +411,19 @@ function App() {
             onCancel={handleCancelPersonal}
             onNewChat={handleNewPersonalChat}
             onSwitchChat={handleSwitchPersonalChat}
+            onBot={async (command) => {
+              const response = await client.personalBot(command);
+              personalState.update((prev) => (prev ? { ...prev, bot: response.bot } : prev));
+              return response;
+            }}
+            onManage={async (method, params) => {
+              await client.personalManage(method, params);
+              await refreshPersonalOnly();
+            }}
+            onDecideApproval={async (id, decision) => {
+              await client.decideApproval({ id, decision });
+              await refreshPersonalOnly();
+            }}
           />
         ) : (
           <DashboardNativeView
