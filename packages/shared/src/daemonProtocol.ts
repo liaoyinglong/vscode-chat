@@ -12,6 +12,7 @@ import type {
   KeepaliveSessionStatus,
   PersistedSession,
   PersistedTurnSkillRef,
+  PersistedTurnImage,
   SessionConfigState,
   SlashCommandItem,
   UsageQuotaState,
@@ -84,6 +85,7 @@ export type DaemonBroadcastEvent =
         prompt: string;
         timestamp: number;
         isKeepalive?: boolean;
+        images?: PersistedTurnImage[];
         skillRefs?: PersistedTurnSkillRef[];
         historyRefs?: HistorySessionRef[];
         agentMessageFrom?: AgentMessageFrom;

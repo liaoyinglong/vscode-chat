@@ -50,7 +50,7 @@ import { readGitBranch, readGitHubRepo } from './usageService.js';
 
 const LOCAL_SKILLS_CACHE_TTL_MS = 60_000;
 
-function extractPromptImages(
+export function extractPromptImages(
   prompt: string | ContentBlock[],
   displayPrompt: string
 ): AttachmentInput[] {

@@ -1,4 +1,6 @@
+import type { AcpToolCallPayload, PersistedTurn } from '@vscode-chat/shared/protocol';
 import type {
+  DaemonBroadcastEvent,
   PersonalAgentStatePayload,
   PersonalApprovalItem,
 } from '@vscode-chat/shared/daemonProtocol';
@@ -136,20 +138,15 @@ export function applyPersonalAgentLiveEvent(
   prev: PersonalAgentStatePayload | null,
   envelope: DaemonWsEventEnvelope
 ): { next: PersonalAgentStatePayload | null; error?: string; needsFullRefresh?: boolean } {
-  const event = envelope.event as { type?: string; payload?: Record<string, unknown> };
-  if (!event?.type) {
-    return { next: prev };
-  }
-
-  if (event.type === 'daemon/personalAgentUpdated') {
-    return { next: prev, needsFullRefresh: true };
-  }
-
-  if (!prev) {
-    return { next: prev };
-  }
+  const event = envelope.event;
+  if (!event?.type) return { next: prev };
+  if (!prev) return { next: prev };
 
   const profile = prev.profile;
+  if (event.type === 'daemon/personalAgentUpdated') {
+    if (event.payload?.personalAgentId !== profile.id) return { next: prev };
+    return { next: prev, needsFullRefresh: true };
+  }
   if (
     envelope.workspaceKey !== profile.workspaceKey ||
     envelope.agentId !== profile.backendAgentId
@@ -157,38 +154,72 @@ export function applyPersonalAgentLiveEvent(
     return { next: prev };
   }
 
-  const payload = event.payload ?? {};
-  const targetSessionId = typeof payload.sessionId === 'string' ? payload.sessionId : null;
+  const payload = event.payload as Record<string, unknown> | undefined;
+  const targetSessionId = typeof payload?.sessionId === 'string' ? payload.sessionId : null;
   const activeSessionId = prev.session?.id ?? profile.sessionId;
-  if (targetSessionId && activeSessionId && targetSessionId !== activeSessionId) {
+  if (targetSessionId && activeSessionId && targetSessionId !== activeSessionId)
     return { next: prev };
-  }
 
-  if (event.type === 'acp/turnStarted' || event.type === 'daemon/userTurnAppended') {
-    const prompt = typeof payload.prompt === 'string' ? payload.prompt : '';
-    const timestamp = typeof payload.timestamp === 'number' ? payload.timestamp : Date.now();
-    const sessionId = targetSessionId ?? activeSessionId ?? 'personal';
+  if (event.type === 'acp/sessionConfig') {
+    return {
+      next: {
+        ...prev,
+        sessionConfig: (event.payload as { config: PersonalAgentStatePayload['sessionConfig'] })
+          .config,
+      },
+    };
+  }
+  if (event.type === 'acp/connectionState') {
+    const connection = event.payload as {
+      state: PersonalAgentStatePayload['connectionState'];
+      error?: string;
+    };
+    return {
+      next: { ...prev, connectionState: connection.state, connectionError: connection.error },
+    };
+  }
+  if (!payload) return { next: prev };
+
+  if (event.type === 'daemon/userTurnAppended') {
+    const sessionId = targetSessionId ?? activeSessionId;
+    if (!sessionId) return { next: prev, needsFullRefresh: true };
+    const user = event.payload as Extract<
+      DaemonBroadcastEvent,
+      { type: 'daemon/userTurnAppended' }
+    >['payload'];
     const baseSession = prev.session ?? {
       id: sessionId,
       title: profile.name,
-      createdAt: timestamp,
-      updatedAt: timestamp,
+      createdAt: user.timestamp,
+      updatedAt: user.timestamp,
       turns: [],
     };
+    const lastUser = [...baseSession.turns].reverse().find((turn) => turn.role === 'user');
+    if (
+      lastUser?.text === user.prompt &&
+      Math.abs(lastUser.createdAt - user.timestamp) < 2000 &&
+      prev.isStreaming
+    ) {
+      return { next: prev };
+    }
     return {
       next: {
         ...prev,
         isStreaming: true,
         session: {
           ...baseSession,
-          updatedAt: timestamp,
+          updatedAt: user.timestamp,
           turns: [
             ...baseSession.turns,
             {
-              id: `${sessionId}-user-${timestamp}`,
+              id: `${sessionId}-user-${user.timestamp}`,
               role: 'user',
-              text: prompt,
-              createdAt: timestamp,
+              text: user.prompt,
+              createdAt: user.timestamp,
+              images: user.images,
+              skillRefs: user.skillRefs,
+              historyRefs: user.historyRefs,
+              agentMessageFrom: user.agentMessageFrom,
             },
           ],
         },
@@ -196,68 +227,96 @@ export function applyPersonalAgentLiveEvent(
     };
   }
 
+  if (!prev.session && event.type === 'acp/error') {
+    const message = typeof payload.message === 'string' ? payload.message : 'Agent error';
+    return { next: { ...prev, isStreaming: false }, error: message };
+  }
+  if (!prev.session) {
+    return event.type.startsWith('acp/') && targetSessionId
+      ? { next: prev, needsFullRefresh: true }
+      : { next: prev };
+  }
+  const turns = [...prev.session.turns];
+  const now = Date.now();
+  const last = turns[turns.length - 1];
+  const streamingAssistant = (): PersistedTurn =>
+    last?.role === 'assistant' && last.isStreaming
+      ? last
+      : {
+          id: `${prev.session!.id}-asst-${now}`,
+          role: 'assistant',
+          text: '',
+          isStreaming: true,
+          createdAt: now,
+        };
+  const putAssistant = (turn: PersistedTurn) => {
+    if (last?.role === 'assistant' && last.isStreaming) turns[turns.length - 1] = turn;
+    else turns.push(turn);
+  };
+  const nextState = (isStreaming: boolean) => ({
+    ...prev,
+    isStreaming,
+    session: { ...prev.session!, turns, updatedAt: now },
+  });
+
   if (event.type === 'acp/agentMessageChunk' || event.type === 'acp/agentThoughtChunk') {
-    if (!prev.session) {
-      return { next: prev, needsFullRefresh: true };
+    const current = streamingAssistant();
+    const chunk = typeof payload.text === 'string' ? payload.text : '';
+    putAssistant(
+      event.type === 'acp/agentThoughtChunk'
+        ? { ...current, thought: (current.thought ?? '') + chunk }
+        : { ...current, text: current.text + chunk }
+    );
+    return { next: nextState(true) };
+  }
+
+  if (event.type === 'acp/toolCall') {
+    const incoming = event.payload as AcpToolCallPayload;
+    const merge = (existing: AcpToolCallPayload) =>
+      ({
+        ...existing,
+        ...Object.fromEntries(Object.entries(incoming).filter(([, v]) => v !== undefined)),
+        title: incoming.title || existing.title,
+      }) as AcpToolCallPayload;
+    // A late update belongs to the same call, not a newly created assistant bubble.
+    for (let i = turns.length - 1; i >= 0; i--) {
+      const turn = turns[i];
+      const index =
+        turn.toolCalls?.findIndex((call) => call.toolCallId === incoming.toolCallId) ?? -1;
+      if (index >= 0 && turn.toolCalls) {
+        const calls = [...turn.toolCalls];
+        calls[index] = merge(calls[index]);
+        turns[i] = { ...turn, toolCalls: calls };
+        return { next: nextState(prev.isStreaming) };
+      }
     }
-    const textChunk = typeof payload.text === 'string' ? payload.text : '';
-    const isThought = event.type === 'acp/agentThoughtChunk';
-    const nextTurns = [...prev.session.turns];
-    const last = nextTurns[nextTurns.length - 1];
-    if (last && last.role === 'assistant' && last.isStreaming) {
-      nextTurns[nextTurns.length - 1] = {
-        ...last,
-        text: isThought ? last.text : `${last.text}${textChunk}`,
-        thought: isThought ? `${last.thought ?? ''}${textChunk}` : last.thought,
-      };
-    } else {
-      nextTurns.push({
-        id: `${prev.session.id}-asst-${Date.now()}`,
-        role: 'assistant',
-        text: isThought ? '' : textChunk,
-        thought: isThought ? textChunk : undefined,
-        isStreaming: true,
-        createdAt: Date.now(),
-      });
-    }
-    return {
-      next: {
-        ...prev,
-        isStreaming: true,
-        session: { ...prev.session, turns: nextTurns, updatedAt: Date.now() },
-      },
-    };
+    const current = streamingAssistant();
+    putAssistant({ ...current, toolCalls: [...(current.toolCalls ?? []), incoming] });
+    return { next: nextState(true) };
   }
 
   if (event.type === 'acp/turnFinished') {
-    if (!prev.session) {
-      return { next: { ...prev, isStreaming: false }, needsFullRefresh: true };
-    }
-    const nextTurns = [...prev.session.turns];
-    const last = nextTurns[nextTurns.length - 1];
-    if (last && last.role === 'assistant') {
-      nextTurns[nextTurns.length - 1] = {
+    if (last?.role === 'assistant' && last.isStreaming) {
+      turns[turns.length - 1] = {
         ...last,
         isStreaming: false,
-        completedAt: Date.now(),
+        completedAt: now,
+        stopReason: typeof payload.stopReason === 'string' ? payload.stopReason : undefined,
       };
     }
-    return {
-      next: {
-        ...prev,
-        isStreaming: false,
-        session: { ...prev.session, turns: nextTurns, updatedAt: Date.now() },
-      },
-      needsFullRefresh: true,
-    };
+    return { next: nextState(false), needsFullRefresh: true };
   }
 
   if (event.type === 'acp/error') {
     const message = typeof payload.message === 'string' ? payload.message : 'Agent error';
-    return {
-      next: { ...prev, isStreaming: false },
-      error: message,
-    };
+    if (prev.isStreaming)
+      putAssistant({
+        ...streamingAssistant(),
+        isStreaming: false,
+        error: message,
+        completedAt: now,
+      });
+    return { next: nextState(false), error: message };
   }
 
   return { next: prev };

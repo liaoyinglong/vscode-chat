@@ -14,6 +14,7 @@ import {
 } from '@vscode-chat/client-core';
 import type { AgentId } from '@vscode-chat/shared/protocol';
 import { PersonalAgentNativeView } from './src/PersonalAgentNativeView';
+import type { NativeImageAttachment } from './src/NativeChatComposer';
 import { DashboardNativeView } from './src/DashboardNativeView';
 
 const DEFAULT_DAEMON_URL = 'http://127.0.0.1:53827';
@@ -33,6 +34,7 @@ function App() {
   const dashboardState = signal<DashboardPayload | null>(null);
 
   let didInitialSync = false;
+  let refreshRequest = 0;
 
   const client = new DaemonRpcClient({
     baseUrl: DEFAULT_DAEMON_URL,
@@ -46,6 +48,10 @@ function App() {
   client.onStatus((isUp, err) => {
     connected.set(isUp);
     statusText.set(isUp ? 'Connected' : err ? `Offline · ${err}` : 'Offline');
+  });
+
+  client.onReconnect(() => {
+    void refreshPersonalOnly();
   });
 
   client.onEvent((env) => {
@@ -75,8 +81,16 @@ function App() {
   }
 
   async function refreshPersonalOnly() {
+    const request = ++refreshRequest;
+    const before = personalState();
     try {
       const next = await client.getPersonalAgent();
+      if (request !== refreshRequest) return;
+      const current = personalState();
+      // A same-session snapshot requested before a new chunk may lag the live reducer.
+      if (current !== before && current?.isStreaming && current.session?.id === next.session?.id) {
+        return;
+      }
       personalState.set(next);
       subscribePersonalSession(next);
     } catch (err) {
@@ -135,17 +149,26 @@ function App() {
     }
   }
 
-  async function handleSendPersonal(prompt: string) {
+  async function sendPersonalPrompt(prompt: string, images: NativeImageAttachment[] = []) {
+    const displayPrompt = [prompt, ...images.map((_, i) => `[#image${i + 1}]`)].filter(Boolean).join(' ');
+    return client.sendPersonalMessage(images.length ? [
+      ...(prompt ? [{ type: 'text', text: prompt }] : []),
+      ...images.map(({ mimeType, data }) => ({ type: 'image', mimeType, data })),
+    ] : prompt, undefined, displayPrompt);
+  }
+
+  async function handleSendPersonal(prompt: string, images?: NativeImageAttachment[]) {
     sending.set(true);
     notice.set(null);
     try {
-      const res = await client.sendPersonalMessage(prompt);
+      const res = await sendPersonalPrompt(prompt, images);
       const current = personalState();
       if (current && current.profile.sessionId !== res.sessionId) {
         await refreshPersonalOnly();
       }
     } catch (err) {
       notice.set(err instanceof Error ? err.message : String(err));
+      throw err;
     } finally {
       sending.set(false);
     }
@@ -160,17 +183,18 @@ function App() {
     }
   }
 
-  async function handleNewPersonalChat(initialPrompt?: string) {
+  async function handleNewPersonalChat(initialPrompt?: string, images: NativeImageAttachment[] = []) {
     sending.set(true);
     notice.set(null);
     try {
       await client.newPersonalChat();
       await refreshPersonalOnly();
-      if (initialPrompt && initialPrompt.trim().length > 0) {
-        await client.sendPersonalMessage(initialPrompt.trim());
+      if (initialPrompt?.trim() || images.length) {
+        await sendPersonalPrompt(initialPrompt?.trim() ?? '', images);
       }
     } catch (err) {
       notice.set(err instanceof Error ? err.message : String(err));
+      throw err;
     } finally {
       sending.set(false);
     }
@@ -182,6 +206,19 @@ function App() {
     try {
       await client.switchPersonalChat(sessionId);
       await refreshPersonalOnly();
+    } catch (err) {
+      notice.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      sending.set(false);
+    }
+  }
+
+  async function handlePersonalConfig(id: string, value: string) {
+    sending.set(true);
+    try {
+      const res = await client.setPersonalConfigOption(id, value);
+      personalState.update((prev) => prev ? { ...prev, sessionConfig: res.sessionConfig } : prev);
+      if (!personalState()?.profile.sessionId) await refreshPersonalOnly();
     } catch (err) {
       notice.set(err instanceof Error ? err.message : String(err));
     } finally {
@@ -348,6 +385,7 @@ function App() {
             state={personalState}
             busy={sending}
             onSend={handleSendPersonal}
+            onConfig={handlePersonalConfig}
             onCancel={handleCancelPersonal}
             onNewChat={handleNewPersonalChat}
             onSwitchChat={handleSwitchPersonalChat}
