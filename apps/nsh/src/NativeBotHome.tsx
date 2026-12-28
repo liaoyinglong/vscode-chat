@@ -1,5 +1,5 @@
 import { Scroll, Text, View, signal } from 'nsh';
-import { Button, Input, Select, TextView } from 'nsh/base';
+import { Button, Input, TextView } from 'nsh/base';
 import type {
   BotCommand,
   BotCommandResult,
@@ -26,7 +26,7 @@ export function NativeBotHome(props: Props) {
   const tab = signal<'runs' | 'routines' | 'history' | 'items' | 'memory' | 'settings'>('runs');
   const title = signal(''),
     prompt = signal(''),
-    schedule = signal('daily'),
+    schedule = signal<BotSchedule['kind']>('daily'),
     at = signal('18:00'),
     zone = signal('Asia/Shanghai'),
     minutes = signal('60');
@@ -278,28 +278,33 @@ export function NativeBotHome(props: Props) {
                 value={prompt()}
                 onChange={(e) => prompt.set(e.value)}
               />
-              <Select
-                class={button}
-                items={[
-                  { title: 'Daily', value: 'daily' },
-                  { title: 'Interval', value: 'interval' },
-                  { title: 'One-time', value: 'once' },
-                ]}
-                value={schedule()}
-                onChange={(e) => {
-                  if (e.value) schedule.set(e.value);
-                }}
-              />
+              <View class="flex-row flex-wrap gap-2">
+                {(['daily', 'interval', 'once'] as const).map((kind) => (
+                  <Button
+                    testID={`bot-schedule-${kind}`}
+                    class={`${button} ${schedule() === kind ? 'bg-accent' : ''}`}
+                    onPress={() => {
+                      if (schedule() === kind) return;
+                      schedule.set(kind);
+                      at.set(kind === 'daily' ? '18:00' : '');
+                    }}
+                  >
+                    {kind === 'daily' ? 'Daily' : kind === 'interval' ? 'Interval' : 'One-time'}
+                  </Button>
+                ))}
+              </View>
               {schedule() === 'interval' ? (
                 <Input
                   class={input}
                   value={minutes()}
                   onChange={(e) => minutes.set(e.value)}
+                  testID="bot-routine-minutes"
                   placeholder="Every N minutes"
                 />
               ) : (
                 <Input
                   class={input}
+                  testID="bot-routine-at"
                   placeholder={schedule() === 'once' ? 'ISO date, with timezone' : 'HH:mm'}
                   value={at()}
                   onChange={(e) => at.set(e.value)}

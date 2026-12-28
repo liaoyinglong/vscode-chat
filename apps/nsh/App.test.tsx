@@ -171,6 +171,12 @@ test('opens Bot Home, dispatches a job, pauses a routine, and searches prior mes
   await app.waitFor('text:Check build');
   await app.press('id:bot-tab-routines');
   await app.waitFor('text:Daily Jira review');
+  await app.press('id:bot-schedule-interval');
+  expect(app.value('id:bot-routine-minutes')).toBe('60');
+  await app.press('id:bot-schedule-once');
+  expect(app.value('id:bot-routine-at')).toBe('');
+  await app.press('id:bot-schedule-daily');
+  expect(app.value('id:bot-routine-at')).toBe('18:00');
   await app.press('text:Pause');
   await app.waitFor('text:Resume');
   await app.press('id:bot-tab-history');
