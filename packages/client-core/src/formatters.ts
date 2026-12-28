@@ -114,6 +114,24 @@ export function summarizePersonalAgent(
   return { pendingApprovals, resolvedApprovals, recentTurns };
 }
 
+/**
+ * Parses Alma-style `/new` or `/new <initial prompt>` commands without matching `/news`.
+ */
+export function parseNewChatCommand(text: string): { matched: boolean; rest: string } {
+  const trimmed = text.trim();
+  if (trimmed.length < 4 || trimmed.slice(0, 4).toLowerCase() !== '/new') {
+    return { matched: false, rest: '' };
+  }
+  const rest = trimmed.slice(4);
+  if (rest.length === 0) {
+    return { matched: true, rest: '' };
+  }
+  if (/^\s/.test(rest)) {
+    return { matched: true, rest: rest.trim() };
+  }
+  return { matched: false, rest: '' };
+}
+
 export function applyPersonalAgentLiveEvent(
   prev: PersonalAgentStatePayload | null,
   envelope: DaemonWsEventEnvelope
@@ -146,7 +164,7 @@ export function applyPersonalAgentLiveEvent(
     return { next: prev };
   }
 
-  if (event.type === 'acp/turnStarted') {
+  if (event.type === 'acp/turnStarted' || event.type === 'daemon/userTurnAppended') {
     const prompt = typeof payload.prompt === 'string' ? payload.prompt : '';
     const timestamp = typeof payload.timestamp === 'number' ? payload.timestamp : Date.now();
     const sessionId = targetSessionId ?? activeSessionId ?? 'personal';

@@ -12,11 +12,17 @@ import type {
   PersonalConversationSummary,
   PersonalMemoryCategory,
   PersonalMemoryItem,
+  PersonalPastChatItem,
   PersonalTaskItem,
   PersonalTaskPriority,
   PersonalTaskStatus,
 } from '@vscode-chat/shared/daemonProtocol';
-import type { AgentId, PersistedTurn, SessionConfigState } from '@vscode-chat/shared/protocol';
+import type {
+  AgentId,
+  PersistedSession,
+  PersistedTurn,
+  SessionConfigState,
+} from '@vscode-chat/shared/protocol';
 import { getDaemonHomeDir, normalizeWorkspacePath } from './config.js';
 import { DEFAULT_PERSONAL_AGENT_ID, PersonalAgentStore } from './personalAgentStore.js';
 import type { DuneSqliteStore } from './sqliteStore.js';
@@ -24,6 +30,54 @@ import type { WorkspaceRuntime, WorkspaceRuntimeManager } from './workspaceRunti
 
 export const ROLLING_SUMMARY_KEEP_RECENT_TURNS = 12;
 export const ROLLING_SUMMARY_CHUNK_SIZE = 10;
+export const PERSONAL_PAST_CHATS_MAX = 20;
+const MEMORY_FILE_MAX_CHARS = 4000;
+
+export interface PersonalMemoryFileContext {
+  userMd: string | null;
+  memoryMd: string | null;
+  dailyNotes: Array<{ date: string; content: string }>;
+}
+
+function readOptionalTrimmedFile(filePath: string, maxChars = MEMORY_FILE_MAX_CHARS): string | null {
+  try {
+    if (!fs.existsSync(filePath)) {
+      return null;
+    }
+    const raw = fs.readFileSync(filePath, 'utf8').trim();
+    if (!raw) {
+      return null;
+    }
+    return raw.length > maxChars ? `${raw.slice(0, maxChars)}\n... (truncated)` : raw;
+  } catch {
+    return null;
+  }
+}
+
+function formatLocalDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function readPersonalMemoryFiles(
+  workspaceCwd: string,
+  now = new Date()
+): PersonalMemoryFileContext {
+  const userMd = readOptionalTrimmedFile(path.join(workspaceCwd, 'USER.md'));
+  const memoryMd = readOptionalTrimmedFile(path.join(workspaceCwd, 'MEMORY.md'));
+  const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  const dates = [formatLocalDate(yesterday), formatLocalDate(now)];
+  const dailyNotes: Array<{ date: string; content: string }> = [];
+  for (const date of dates) {
+    const content = readOptionalTrimmedFile(path.join(workspaceCwd, 'memory', `${date}.md`), 2500);
+    if (content) {
+      dailyNotes.push({ date, content });
+    }
+  }
+  return { userMd, memoryMd, dailyNotes };
+}
 
 export type ExtractedPersonalAgentAction =
   | {
@@ -297,11 +351,25 @@ export function buildPersonalAgentContextPreamble(input: {
   events?: PersonalAgentMilestoneEvent[];
   summaries?: PersonalConversationSummary[];
   sessionConfig?: SessionConfigState | null;
+  memoryFiles?: PersonalMemoryFileContext;
 }): string {
   const lines: string[] = [];
   lines.push('[Personal Agent System Context]');
   lines.push(`Name: ${input.profile.name}`);
   lines.push(`Persona:\n${input.profile.persona}`);
+
+  if (input.memoryFiles?.userMd) {
+    lines.push(`\n[User Profile (USER.md)]\n${input.memoryFiles.userMd}`);
+  }
+  if (input.memoryFiles?.memoryMd) {
+    lines.push(`\n[Long-Term Memory (MEMORY.md)]\n${input.memoryFiles.memoryMd}`);
+  }
+  if (input.memoryFiles && input.memoryFiles.dailyNotes.length > 0) {
+    lines.push('\n[Recent Daily Notes]');
+    for (const note of input.memoryFiles.dailyNotes) {
+      lines.push(`### ${note.date}\n${note.content}`);
+    }
+  }
 
   const pinnedMemories = input.memories.filter((m) => m.pinned).slice(0, 15);
   if (pinnedMemories.length > 0) {
@@ -494,6 +562,66 @@ export class PersonalAgentService {
       memories: this.store.listMemories(profile.id),
       events: this.store.listEvents(profile.id, 30),
       summaries: this.store.listSummaries(profile.id, profile.sessionId),
+      pastChats: this.listPastChats(profile, ws),
+    };
+  }
+
+  private listPastChats(
+    profile: PersonalAgentProfile,
+    ws: WorkspaceRuntime
+  ): PersonalPastChatItem[] {
+    const rt = ws.getRuntime(profile.backendAgentId);
+    return rt.store
+      .getSessions()
+      .filter((s) => s.id !== profile.sessionId && (s.turns.length > 0 || s.title.trim().length > 0))
+      .sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0))
+      .slice(0, PERSONAL_PAST_CHATS_MAX)
+      .map((s) => {
+        const firstUserTurn = s.turns.find((t) => t.role === 'user')?.text?.trim();
+        const fallbackTitle = firstUserTurn
+          ? firstUserTurn.slice(0, 60)
+          : s.title?.trim() || 'Untitled chat';
+        return {
+          sessionId: s.id,
+          title: s.title?.trim() && s.title !== 'New Chat' ? s.title.trim() : fallbackTitle,
+          updatedAt: s.updatedAt ?? s.createdAt ?? 0,
+          turnCount: s.turns.length,
+        };
+      });
+  }
+
+  public async newChat(
+    personalAgentId = DEFAULT_PERSONAL_AGENT_ID
+  ): Promise<{ session: PersistedSession; pastChats: PersonalPastChatItem[] }> {
+    let profile = this.getProfile(personalAgentId);
+    const ws = this.ensureWorkspaceRuntime(profile);
+    const created = await ws.createSession(profile.backendAgentId);
+    const updated = this.store.updateProfile(profile.id, { sessionId: created.id });
+    if (updated) {
+      profile = updated;
+    }
+    this.notifyUpdated(profile, 'session');
+    return {
+      session: created,
+      pastChats: this.listPastChats(profile, ws),
+    };
+  }
+
+  public async switchChat(
+    sessionId: string,
+    personalAgentId = DEFAULT_PERSONAL_AGENT_ID
+  ): Promise<{ session: PersistedSession | null; pastChats: PersonalPastChatItem[] }> {
+    let profile = this.getProfile(personalAgentId);
+    const ws = this.ensureWorkspaceRuntime(profile);
+    const loaded = await ws.ensureSessionLoaded(profile.backendAgentId, sessionId);
+    const updated = this.store.updateProfile(profile.id, { sessionId });
+    if (updated) {
+      profile = updated;
+    }
+    this.notifyUpdated(profile, 'session');
+    return {
+      session: loaded,
+      pastChats: this.listPastChats(profile, ws),
     };
   }
 
@@ -556,6 +684,7 @@ export class PersonalAgentService {
       sessionConfig:
         ws.getSessionConfig(profile.backendAgentId, sessionId) ??
         ws.getInitialSessionConfig(profile.backendAgentId),
+      memoryFiles: readPersonalMemoryFiles(profile.workspaceCwd),
     });
 
     const finalPrompt = prependContextToPrompt(input.prompt, preamble);

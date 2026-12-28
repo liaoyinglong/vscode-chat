@@ -1860,6 +1860,16 @@ export class DaemonServer {
         return this.personalAgent.cancelTurn(params.personalAgentId);
       }
 
+      case 'personalAgent/newChat': {
+        const params = this.decodeRpcParams(method, rawParams);
+        return this.personalAgent.newChat(params.personalAgentId);
+      }
+
+      case 'personalAgent/switchChat': {
+        const params = this.decodeRpcParams(method, rawParams);
+        return this.personalAgent.switchChat(params.sessionId, params.personalAgentId);
+      }
+
       case 'personalAgent/configSetOption': {
         const params = this.decodeRpcParams(method, rawParams);
         const sessionConfig = await this.personalAgent.setConfigOption(params);

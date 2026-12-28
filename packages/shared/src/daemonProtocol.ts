@@ -235,6 +235,13 @@ export interface PersonalMemoryItem {
   updatedAt: number;
 }
 
+export interface PersonalPastChatItem {
+  sessionId: string;
+  title: string;
+  updatedAt: number;
+  turnCount: number;
+}
+
 export interface PersonalAgentStatePayload {
   profile: PersonalAgentProfile;
   connectionState: AcpConnectionState;
@@ -247,6 +254,7 @@ export interface PersonalAgentStatePayload {
   memories: PersonalMemoryItem[];
   events: PersonalAgentMilestoneEvent[];
   summaries: PersonalConversationSummary[];
+  pastChats?: PersonalPastChatItem[];
 }
 
 export type DaemonRpcMethod =
@@ -281,6 +289,8 @@ export type DaemonRpcMethod =
   | 'personalAgent/updateProfile'
   | 'personalAgent/send'
   | 'personalAgent/cancel'
+  | 'personalAgent/newChat'
+  | 'personalAgent/switchChat'
   | 'personalAgent/configSetOption'
   | 'personalAgent/tasks/create'
   | 'personalAgent/tasks/update'
@@ -377,6 +387,8 @@ export interface DaemonRpcRequestMap {
     displayPrompt: string;
   };
   'personalAgent/cancel': { personalAgentId?: string };
+  'personalAgent/newChat': { personalAgentId?: string };
+  'personalAgent/switchChat': { personalAgentId?: string; sessionId: string };
   'personalAgent/configSetOption': {
     personalAgentId?: string;
     configId: string;
@@ -499,6 +511,14 @@ export interface DaemonRpcResponseMap {
   'personalAgent/updateProfile': { profile: PersonalAgentProfile };
   'personalAgent/send': { ok: true; sessionId: string };
   'personalAgent/cancel': { ok: true };
+  'personalAgent/newChat': {
+    session: PersistedSession;
+    pastChats: PersonalPastChatItem[];
+  };
+  'personalAgent/switchChat': {
+    session: PersistedSession | null;
+    pastChats: PersonalPastChatItem[];
+  };
   'personalAgent/configSetOption': { sessionConfig: SessionConfigState | null };
   'personalAgent/tasks/create': { task: PersonalTaskItem };
   'personalAgent/tasks/update': { task: PersonalTaskItem };
@@ -657,6 +677,11 @@ export const DaemonRpcRequestSchemas = {
     displayPrompt: Schema.String,
   }),
   'personalAgent/cancel': PersonalAgentIdParamsSchema,
+  'personalAgent/newChat': PersonalAgentIdParamsSchema,
+  'personalAgent/switchChat': Schema.Struct({
+    personalAgentId: Schema.optional(Schema.String),
+    sessionId: Schema.String.check(Schema.isMinLength(1)),
+  }),
   'personalAgent/configSetOption': Schema.Struct({
     personalAgentId: Schema.optional(Schema.String),
     configId: Schema.String,
@@ -743,6 +768,8 @@ export const DaemonRpcMethodSchema = Schema.Literals([
   'personalAgent/updateProfile',
   'personalAgent/send',
   'personalAgent/cancel',
+  'personalAgent/newChat',
+  'personalAgent/switchChat',
   'personalAgent/configSetOption',
   'personalAgent/tasks/create',
   'personalAgent/tasks/update',

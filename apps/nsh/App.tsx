@@ -160,6 +160,35 @@ function App() {
     }
   }
 
+  async function handleNewPersonalChat(initialPrompt?: string) {
+    sending.set(true);
+    notice.set(null);
+    try {
+      await client.newPersonalChat();
+      await refreshPersonalOnly();
+      if (initialPrompt && initialPrompt.trim().length > 0) {
+        await client.sendPersonalMessage(initialPrompt.trim());
+      }
+    } catch (err) {
+      notice.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      sending.set(false);
+    }
+  }
+
+  async function handleSwitchPersonalChat(sessionId: string) {
+    sending.set(true);
+    notice.set(null);
+    try {
+      await client.switchPersonalChat(sessionId);
+      await refreshPersonalOnly();
+    } catch (err) {
+      notice.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      sending.set(false);
+    }
+  }
+
   async function handleRefreshQuotas() {
     syncing.set(true);
     try {
@@ -320,6 +349,8 @@ function App() {
             busy={sending}
             onSend={handleSendPersonal}
             onCancel={handleCancelPersonal}
+            onNewChat={handleNewPersonalChat}
+            onSwitchChat={handleSwitchPersonalChat}
           />
         ) : (
           <DashboardNativeView

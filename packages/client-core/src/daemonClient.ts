@@ -429,6 +429,22 @@ export class DaemonRpcClient {
     return this.rpc('personalAgent/cancel', personalAgentId ? { personalAgentId } : {});
   }
 
+  public newPersonalChat(
+    personalAgentId?: string
+  ): Promise<DaemonRpcResponseMap['personalAgent/newChat']> {
+    return this.rpc('personalAgent/newChat', personalAgentId ? { personalAgentId } : {});
+  }
+
+  public switchPersonalChat(
+    sessionId: string,
+    personalAgentId?: string
+  ): Promise<DaemonRpcResponseMap['personalAgent/switchChat']> {
+    return this.rpc('personalAgent/switchChat', {
+      sessionId,
+      ...(personalAgentId ? { personalAgentId } : {}),
+    });
+  }
+
   public decideApproval(
     params: DaemonRpcRequestMap['personalAgent/approvals/decide']
   ): Promise<DaemonRpcResponseMap['personalAgent/approvals/decide']> {

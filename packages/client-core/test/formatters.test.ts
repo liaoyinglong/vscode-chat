@@ -5,6 +5,7 @@ import {
   formatCompactTokens,
   formatUptime,
   formatUsd,
+  parseNewChatCommand,
   sortDashboardSessions,
   type DashboardSession,
 } from '../src/index.js';
@@ -95,5 +96,15 @@ describe('client-core formatters', () => {
     ]);
 
     expect(sorted.map((s) => s.sessionId)).toEqual(['attention', 'running', 'idle-big']);
+  });
+
+  it('parses Alma-style /new commands without matching /news', () => {
+    expect(parseNewChatCommand('/new')).toEqual({ matched: true, rest: '' });
+    expect(parseNewChatCommand('  /NEW   check today jira  ')).toEqual({
+      matched: true,
+      rest: 'check today jira',
+    });
+    expect(parseNewChatCommand('/news update')).toEqual({ matched: false, rest: '' });
+    expect(parseNewChatCommand('hello')).toEqual({ matched: false, rest: '' });
   });
 });

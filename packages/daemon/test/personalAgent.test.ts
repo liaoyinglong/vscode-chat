@@ -791,4 +791,29 @@ describe('Personal Agent Daemon WS integration', () => {
       expect(registry.backends.every((backend) => backend.sendPrompt.mock.calls.length === 0)).toBe(true);
     })
   );
+
+  it.live('rotates to a fresh chat with newChat, archives the previous one in pastChats, and switches back', () =>
+    withPersonalAgentWs(async (ws) => {
+      const sent = await sendRpc<{ ok: true; sessionId: string }>(
+        ws,
+        'send-first',
+        'personalAgent/send',
+        { prompt: 'First topic message', displayPrompt: 'First topic message' }
+      );
+      const firstSessionId = sent.sessionId;
+
+      const rotated = await sendRpc<{
+        session: { id: string };
+        pastChats: Array<{ sessionId: string; title: string }>;
+      }>(ws, 'new-chat', 'personalAgent/newChat', {});
+      expect(rotated.session.id).not.toBe(firstSessionId);
+      expect(rotated.pastChats.some((c) => c.sessionId === firstSessionId)).toBe(true);
+
+      const switched = await sendRpc<{
+        session: { id: string } | null;
+        pastChats: Array<{ sessionId: string }>;
+      }>(ws, 'switch-chat', 'personalAgent/switchChat', { sessionId: firstSessionId });
+      expect(switched.session?.id).toBe(firstSessionId);
+    })
+  );
 });
