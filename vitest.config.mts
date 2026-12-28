@@ -6,7 +6,7 @@ export default defineConfig({
     isolate: false,
     include: [
       'packages/*/test/**/*.test.ts',
-      'apps/vscode/test/**/*.test.ts',
+      'apps/*/test/**/*.test.ts',
     ],
   },
 });

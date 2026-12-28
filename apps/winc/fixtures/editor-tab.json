@@ -1,0 +1,248 @@
+{
+  "nodes": [
+    {
+      "type": "box",
+      "direction": "row",
+      "gap": 6,
+      "children": [
+        {
+          "type": "button",
+          "id": "session-menu",
+          "text": "▾ Refactor greeting",
+          "primary": false,
+          "disabled": false,
+          "fill": true,
+          "quiet": true,
+          "tooltip": "Refactor greeting · Switch session"
+        },
+        {
+          "type": "button",
+          "id": "new",
+          "text": "New chat",
+          "primary": false,
+          "disabled": false,
+          "icon": "winc:add",
+          "compact": true,
+          "quiet": true,
+          "tooltip": "New chat"
+        },
+        {
+          "type": "button",
+          "id": "review-center",
+          "text": "Review Center · 0 pending",
+          "primary": false,
+          "disabled": false,
+          "icon": "winc:checklist",
+          "compact": true,
+          "quiet": true,
+          "tooltip": "Review Center · 0 pending"
+        },
+        {
+          "type": "button",
+          "id": "more",
+          "text": "Chat actions · Context 4%",
+          "primary": false,
+          "disabled": false,
+          "icon": "winc:settings",
+          "compact": true,
+          "quiet": true,
+          "tooltip": "Chat actions · Context 4%"
+        }
+      ]
+    },
+    {
+      "type": "box",
+      "id": "transcript",
+      "grow": true,
+      "anchor": "end",
+      "gap": 16,
+      "drop": true,
+      "children": [
+        {
+          "type": "box",
+          "gap": 6,
+          "style": "card",
+          "children": [
+            {
+              "type": "text",
+              "text": "You",
+              "muted": true,
+              "role": "metadata"
+            },
+            {
+              "type": "markdown",
+              "role": "reading",
+              "source": "Can you extract the greeting into a small function and add a unit test?"
+            }
+          ]
+        },
+        {
+          "type": "box",
+          "gap": 6,
+          "children": [
+            {
+              "type": "text",
+              "text": "Pi",
+              "muted": true,
+              "role": "metadata"
+            },
+            {
+              "type": "box",
+              "direction": "row",
+              "gap": 6,
+              "children": [
+                {
+                  "type": "button",
+                  "id": "thought:939dccc4aabf9c06b703",
+                  "text": "▸ Thinking",
+                  "primary": false,
+                  "disabled": false,
+                  "quiet": true,
+                  "tooltip": "▸ Thinking"
+                },
+                {
+                  "type": "button",
+                  "id": "tools:939dccc4aabf9c06b703",
+                  "text": "▸ Used 1 tool",
+                  "primary": false,
+                  "disabled": false,
+                  "quiet": true,
+                  "tooltip": "▸ Used 1 tool"
+                }
+              ]
+            },
+            {
+              "type": "markdown",
+              "role": "reading",
+              "source": "The entry point only prints a greeting. I’d keep the change small:\n\n- Extract a pure function.\n- Call it from `main`.\n- Add a test for the return value.\n\n```rust\nfn greeting() -> &'static str {\n    \"hello\"\n}\n```\n\nThe result is easy to test without running the entire program."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "box",
+      "id": "attachment-drop",
+      "drop": true,
+      "style": "card",
+      "gap": 6,
+      "children": [
+        {
+          "type": "box",
+          "id": "attachment-tray",
+          "maxHeight": 110,
+          "children": [
+            {
+              "type": "box",
+              "direction": "row",
+              "gap": 8,
+              "children": [
+                {
+                  "type": "image",
+                  "key": "890b0fa26ea4290d1c06",
+                  "width": 88,
+                  "alt": "reference.png"
+                },
+                {
+                  "type": "box",
+                  "gap": 4,
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "[#image1]",
+                      "role": "metadata"
+                    },
+                    {
+                      "type": "box",
+                      "direction": "row",
+                      "gap": 4,
+                      "children": [
+                        {
+                          "type": "button",
+                          "id": "image-view:9c131b0a1abce94429be",
+                          "text": "Preview",
+                          "icon": "winc:preview",
+                          "compact": true,
+                          "quiet": true,
+                          "tooltip": "Preview"
+                        },
+                        {
+                          "type": "button",
+                          "id": "image-remove:[#image1]",
+                          "text": "Remove",
+                          "icon": "winc:delete",
+                          "compact": true,
+                          "quiet": true,
+                          "tooltip": "Remove attachment"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "input",
+          "id": "prompt-0",
+          "multiline": true,
+          "images": true,
+          "files": true,
+          "submit": "enter",
+          "placeholder": "Ask anything…",
+          "value": "Use this reference: /sample-project/short.rs [#image1] ",
+          "disabled": false
+        },
+        {
+          "type": "box",
+          "direction": "row",
+          "gap": 6,
+          "children": [
+            {
+              "type": "button",
+              "id": "attach",
+              "text": "Attach files or images",
+              "primary": false,
+              "disabled": false,
+              "icon": "winc:add",
+              "compact": true,
+              "quiet": true,
+              "tooltip": "Attach files or images"
+            },
+            {
+              "type": "button",
+              "id": "model-menu",
+              "text": "▾ Pi · Example Model · Medium",
+              "primary": false,
+              "disabled": false,
+              "fill": true,
+              "quiet": true,
+              "tooltip": "Pi · Example Model · Medium · Choose agent, model or reasoning"
+            },
+            {
+              "type": "button",
+              "id": "send",
+              "text": "Send prompt",
+              "primary": true,
+              "disabled": false,
+              "icon": "winc:send",
+              "compact": true,
+              "quiet": false,
+              "tooltip": "Send prompt"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "width": "normal",
+  "inlineHeader": false,
+  "assets": [
+    {
+      "key": "890b0fa26ea4290d1c06",
+      "mime": "image/png",
+      "data": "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"
+    }
+  ]
+}

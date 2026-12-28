@@ -1,0 +1,203 @@
+{
+  "nodes": [
+    {
+      "type": "box",
+      "direction": "row",
+      "gap": 6,
+      "children": [
+        {
+          "type": "button",
+          "id": "session-menu",
+          "text": "▾ 中文会话 · Refactor greeting and verify the integration tests with a considerably longer session title",
+          "primary": false,
+          "disabled": true,
+          "fill": true,
+          "quiet": true,
+          "tooltip": "中文会话 · Refactor greeting and verify the integration tests with a considerably longer session title · Switch session"
+        },
+        {
+          "type": "button",
+          "id": "new",
+          "text": "New chat",
+          "primary": false,
+          "disabled": true,
+          "icon": "winc:add",
+          "compact": true,
+          "quiet": true,
+          "tooltip": "New chat"
+        },
+        {
+          "type": "button",
+          "id": "review-center",
+          "text": "Review Center · 0 pending",
+          "primary": false,
+          "disabled": false,
+          "icon": "winc:checklist",
+          "compact": true,
+          "quiet": true,
+          "tooltip": "Review Center · 0 pending"
+        },
+        {
+          "type": "button",
+          "id": "more",
+          "text": "Chat actions · Context 4%",
+          "primary": false,
+          "disabled": false,
+          "icon": "winc:settings",
+          "compact": true,
+          "quiet": true,
+          "tooltip": "Chat actions · Context 4%"
+        }
+      ]
+    },
+    {
+      "type": "box",
+      "id": "transcript",
+      "grow": true,
+      "anchor": "end",
+      "gap": 16,
+      "drop": true,
+      "children": [
+        {
+          "type": "box",
+          "gap": 6,
+          "style": "card",
+          "children": [
+            {
+              "type": "text",
+              "text": "You",
+              "muted": true,
+              "role": "metadata"
+            },
+            {
+              "type": "markdown",
+              "role": "reading",
+              "source": "请检查 `src/hello.rs`，不要修改已有的文件路径和 API。"
+            }
+          ]
+        },
+        {
+          "type": "box",
+          "gap": 6,
+          "children": [
+            {
+              "type": "text",
+              "text": "Pi",
+              "muted": true,
+              "role": "metadata"
+            },
+            {
+              "type": "box",
+              "direction": "row",
+              "gap": 6,
+              "children": [
+                {
+                  "type": "button",
+                  "id": "thought:3b58ce8f255d8ea23663",
+                  "text": "▸ Thinking",
+                  "primary": false,
+                  "disabled": false,
+                  "quiet": true,
+                  "tooltip": "▸ Thinking"
+                },
+                {
+                  "type": "button",
+                  "id": "tools:3b58ce8f255d8ea23663",
+                  "text": "▸ Running 2 tools",
+                  "primary": false,
+                  "disabled": false,
+                  "quiet": true,
+                  "tooltip": "▸ Running 2 tools"
+                }
+              ]
+            },
+            {
+              "type": "markdown",
+              "role": "reading",
+              "source": "### 已找到问题\n\n当前实现会在边界条件下丢失数据。先保留 API 和原始路径 `/sample-project/src/hello.rs`，再加入测试。\n\n- 验证空字符串和 Unicode 输入。\n- 保持现有接口返回值不变。\n\n```rust\nlet greeting = \"你好, Winc\";\nassert!(!greeting.is_empty());\n```\n\n正在执行测试，稍后更新结果。"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "Working…",
+          "muted": true,
+          "role": "metadata"
+        }
+      ]
+    },
+    {
+      "type": "box",
+      "id": "attachment-drop",
+      "drop": true,
+      "style": "card",
+      "gap": 6,
+      "children": [
+        {
+          "type": "input",
+          "id": "prompt-0",
+          "multiline": true,
+          "images": true,
+          "files": true,
+          "submit": "enter",
+          "placeholder": "Ask anything…",
+          "value": "继续检查 src/hello.rs",
+          "disabled": false
+        },
+        {
+          "type": "box",
+          "direction": "row",
+          "gap": 6,
+          "children": [
+            {
+              "type": "button",
+              "id": "attach",
+              "text": "Attach files or images",
+              "primary": false,
+              "disabled": false,
+              "icon": "winc:add",
+              "compact": true,
+              "quiet": true,
+              "tooltip": "Attach files or images"
+            },
+            {
+              "type": "button",
+              "id": "model-menu",
+              "text": "▾ Pi · Example Model with an unusually long provider identifier · Medium",
+              "primary": false,
+              "disabled": true,
+              "fill": true,
+              "quiet": true,
+              "tooltip": "Pi · Example Model with an unusually long provider identifier · Medium · Choose agent, model or reasoning"
+            },
+            {
+              "type": "button",
+              "id": "stop",
+              "text": "Stop generation",
+              "primary": true,
+              "disabled": false,
+              "icon": "winc:stop",
+              "compact": true,
+              "quiet": false,
+              "tooltip": "Stop generation"
+            },
+            {
+              "type": "button",
+              "id": "send",
+              "text": "Queue prompt",
+              "primary": false,
+              "disabled": false,
+              "icon": "winc:send",
+              "compact": true,
+              "quiet": true,
+              "tooltip": "Queue prompt"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "width": "normal",
+  "inlineHeader": true,
+  "assets": []
+}

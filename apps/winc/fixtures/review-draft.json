@@ -1,0 +1,177 @@
+{
+  "nodes": [
+    {
+      "type": "box",
+      "direction": "row",
+      "gap": 6,
+      "children": [
+        {
+          "type": "button",
+          "id": "session-menu",
+          "text": "▾ Refactor greeting",
+          "primary": false,
+          "disabled": false,
+          "fill": true,
+          "quiet": true,
+          "tooltip": "Refactor greeting · Switch session"
+        },
+        {
+          "type": "button",
+          "id": "new",
+          "text": "New chat",
+          "primary": false,
+          "disabled": false,
+          "icon": "winc:add",
+          "compact": true,
+          "quiet": true,
+          "tooltip": "New chat"
+        },
+        {
+          "type": "button",
+          "id": "review-center",
+          "text": "Review Center · 0 pending",
+          "primary": false,
+          "disabled": false,
+          "icon": "winc:checklist",
+          "compact": true,
+          "quiet": true,
+          "tooltip": "Review Center · 0 pending"
+        },
+        {
+          "type": "button",
+          "id": "more",
+          "text": "Chat actions · Context 4%",
+          "primary": false,
+          "disabled": false,
+          "icon": "winc:settings",
+          "compact": true,
+          "quiet": true,
+          "tooltip": "Chat actions · Context 4%"
+        }
+      ]
+    },
+    {
+      "type": "box",
+      "id": "review-content",
+      "grow": true,
+      "anchor": "start",
+      "gap": 16,
+      "drop": false,
+      "children": [
+        {
+          "type": "box",
+          "direction": "row",
+          "gap": 6,
+          "children": [
+            {
+              "type": "button",
+              "id": "review-back",
+              "text": "‹ Chat",
+              "primary": false,
+              "disabled": false,
+              "fill": true,
+              "quiet": true,
+              "tooltip": "Back to conversation"
+            },
+            {
+              "type": "button",
+              "id": "review-add-selection",
+              "text": "+ Selection",
+              "primary": false,
+              "disabled": true
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "text": "Review Center"
+        },
+        {
+          "type": "text",
+          "text": "0 pending · Hover a line number and click + to comment.",
+          "muted": true,
+          "role": "metadata"
+        },
+        {
+          "type": "box",
+          "style": "card",
+          "gap": 6,
+          "children": [
+            {
+              "type": "text",
+              "text": "short.rs:2",
+              "muted": false
+            },
+            {
+              "type": "code",
+              "language": "text",
+              "text": "    println!(\"hello\");"
+            },
+            {
+              "type": "input",
+              "id": "review-draft:review-new",
+              "multiline": true,
+              "placeholder": "What should change?",
+              "value": "Could we extract this into a testable function?",
+              "disabled": false
+            },
+            {
+              "type": "box",
+              "direction": "row",
+              "gap": 6,
+              "children": [
+                {
+                  "type": "button",
+                  "id": "review-save",
+                  "text": "Save comment",
+                  "primary": true,
+                  "disabled": false
+                },
+                {
+                  "type": "button",
+                  "id": "review-cancel",
+                  "text": "Cancel",
+                  "primary": false,
+                  "disabled": false
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "box",
+      "style": "card",
+      "gap": 6,
+      "children": [
+        {
+          "type": "text",
+          "text": "Save or cancel the open comment.",
+          "muted": true,
+          "role": "metadata"
+        },
+        {
+          "type": "box",
+          "direction": "row",
+          "gap": 6,
+          "children": [
+            {
+              "type": "button",
+              "id": "review-send",
+              "text": "Send review (0)",
+              "primary": true,
+              "disabled": true,
+              "fill": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "width": "normal",
+  "inlineHeader": true,
+  "reviewLines": true,
+  "reviewMarks": [],
+  "assets": []
+}

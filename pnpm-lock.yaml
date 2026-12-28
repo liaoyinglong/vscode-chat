@@ -304,6 +304,22 @@ importers:
         specifier: 'catalog:'
         version: 8.4.2(@types/node@26.6.12)
 
+  apps/winc:
+    dependencies:
+      '@vscode-chat/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.12
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.2
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.2(@types/node@26.6.12)
+
   packages/daemon:
     dependencies:
       '@agentclientprotocol/sdk':

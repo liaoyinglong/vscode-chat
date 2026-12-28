@@ -1,0 +1,45 @@
+{
+  "manifestVersion": 1,
+  "type": "code",
+  "id": "liaoyinglong.duneagent-chat",
+  "name": "Dune Chat",
+  "description": "Chat with the local duneagent daemon in Winc's native right panel.",
+  "version": "0.1.0",
+  "winc": ">=0.3.1030",
+  "permissions": [
+    {
+      "kind": "process",
+      "command": "node"
+    },
+    "file"
+  ],
+  "main": {
+    "command": "node ${plugin:dir}/dist/main.mjs"
+  },
+  "contributes": {
+    "pages": [
+      {
+        "id": "chat",
+        "title": "Dune Chat",
+        "where": "panel"
+      },
+      {
+        "id": "chat-tab",
+        "title": "Dune Chat Editor Tab"
+      }
+    ],
+    "buttons": [
+      {
+        "command": "page:liaoyinglong.duneagent-chat.chat",
+        "where": "tabBar",
+        "title": "Chat"
+      }
+    ],
+    "keybindings": [
+      {
+        "key": "ctrl+alt+i",
+        "command": "page:liaoyinglong.duneagent-chat.chat"
+      }
+    ]
+  }
+}

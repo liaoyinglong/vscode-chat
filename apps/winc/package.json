@@ -1,0 +1,21 @@
+{
+  "name": "@vscode-chat/winc",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Winc native right-panel plugin adapter for the local duneagent daemon",
+  "scripts": {
+    "build": "vite build --config vite.config.mts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run test",
+    "install:plugin": "node scripts/install-plugin.mjs"
+  },
+  "dependencies": {
+    "@vscode-chat/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}

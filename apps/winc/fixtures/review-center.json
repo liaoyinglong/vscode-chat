@@ -1,0 +1,270 @@
+{
+  "nodes": [
+    {
+      "type": "box",
+      "direction": "row",
+      "gap": 6,
+      "children": [
+        {
+          "type": "button",
+          "id": "session-menu",
+          "text": "▾ Refactor greeting",
+          "primary": false,
+          "disabled": false,
+          "fill": true,
+          "quiet": true,
+          "tooltip": "Refactor greeting · Switch session"
+        },
+        {
+          "type": "button",
+          "id": "new",
+          "text": "New chat",
+          "primary": false,
+          "disabled": false,
+          "icon": "winc:add",
+          "compact": true,
+          "quiet": true,
+          "tooltip": "New chat"
+        },
+        {
+          "type": "button",
+          "id": "review-center",
+          "text": "Review Center · 2 pending",
+          "primary": false,
+          "disabled": false,
+          "icon": "winc:checklist",
+          "compact": true,
+          "quiet": true,
+          "tooltip": "Review Center · 2 pending"
+        },
+        {
+          "type": "button",
+          "id": "more",
+          "text": "Chat actions · Context 4%",
+          "primary": false,
+          "disabled": false,
+          "icon": "winc:settings",
+          "compact": true,
+          "quiet": true,
+          "tooltip": "Chat actions · Context 4%"
+        }
+      ]
+    },
+    {
+      "type": "box",
+      "id": "review-content",
+      "grow": true,
+      "anchor": "start",
+      "gap": 16,
+      "drop": false,
+      "children": [
+        {
+          "type": "box",
+          "direction": "row",
+          "gap": 6,
+          "children": [
+            {
+              "type": "button",
+              "id": "review-back",
+              "text": "‹ Chat",
+              "primary": false,
+              "disabled": false,
+              "fill": true,
+              "quiet": true,
+              "tooltip": "Back to conversation"
+            },
+            {
+              "type": "button",
+              "id": "review-add-selection",
+              "text": "+ Selection",
+              "primary": false,
+              "disabled": false
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "text": "Review Center"
+        },
+        {
+          "type": "text",
+          "text": "2 pending · Hover a line number and click + to comment.",
+          "muted": true,
+          "role": "metadata"
+        },
+        {
+          "type": "text",
+          "text": "short.rs",
+          "muted": true,
+          "role": "metadata"
+        },
+        {
+          "type": "box",
+          "style": "card",
+          "gap": 6,
+          "children": [
+            {
+              "type": "box",
+              "direction": "row",
+              "gap": 6,
+              "children": [
+                {
+                  "type": "button",
+                  "id": "review-jump:review-a",
+                  "text": "Line 2",
+                  "primary": false,
+                  "disabled": false,
+                  "fill": true,
+                  "quiet": true,
+                  "tooltip": "short.rs:2 · Reveal original line"
+                },
+                {
+                  "type": "button",
+                  "id": "review-edit:review-a",
+                  "text": "Edit comment",
+                  "primary": false,
+                  "disabled": false,
+                  "icon": "winc:format",
+                  "compact": true,
+                  "quiet": true,
+                  "tooltip": "Edit comment"
+                },
+                {
+                  "type": "button",
+                  "id": "review-remove:review-a",
+                  "text": "Remove comment",
+                  "primary": false,
+                  "disabled": false,
+                  "icon": "winc:delete",
+                  "compact": true,
+                  "quiet": true,
+                  "tooltip": "Remove comment"
+                }
+              ]
+            },
+            {
+              "type": "code",
+              "language": "text",
+              "text": "    println!(\"hello\");"
+            },
+            {
+              "type": "text",
+              "text": "Extract this greeting into a pure function.",
+              "muted": false
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "src/main.rs",
+          "muted": true,
+          "role": "metadata"
+        },
+        {
+          "type": "box",
+          "style": "card",
+          "gap": 6,
+          "children": [
+            {
+              "type": "box",
+              "direction": "row",
+              "gap": 6,
+              "children": [
+                {
+                  "type": "button",
+                  "id": "review-jump:review-b",
+                  "text": "Line 3 · After",
+                  "primary": false,
+                  "disabled": false,
+                  "fill": true,
+                  "quiet": true,
+                  "tooltip": "src/main.rs:3 (after / modified line) · Reveal original line"
+                },
+                {
+                  "type": "button",
+                  "id": "review-edit:review-b",
+                  "text": "Edit comment",
+                  "primary": false,
+                  "disabled": false,
+                  "icon": "winc:format",
+                  "compact": true,
+                  "quiet": true,
+                  "tooltip": "Edit comment"
+                },
+                {
+                  "type": "button",
+                  "id": "review-remove:review-b",
+                  "text": "Remove comment",
+                  "primary": false,
+                  "disabled": false,
+                  "icon": "winc:delete",
+                  "compact": true,
+                  "quiet": true,
+                  "tooltip": "Remove comment"
+                }
+              ]
+            },
+            {
+              "type": "code",
+              "language": "text",
+              "text": "    greeting();"
+            },
+            {
+              "type": "text",
+              "text": "Keep the original public API on this side.",
+              "muted": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "box",
+      "style": "card",
+      "gap": 6,
+      "children": [
+        {
+          "type": "text",
+          "text": "Add instructions or attachments in Chat.",
+          "muted": true,
+          "role": "metadata"
+        },
+        {
+          "type": "box",
+          "direction": "row",
+          "gap": 6,
+          "children": [
+            {
+              "type": "button",
+              "id": "review-send",
+              "text": "Send review (2)",
+              "primary": true,
+              "disabled": false,
+              "fill": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "width": "normal",
+  "inlineHeader": true,
+  "reviewLines": true,
+  "reviewMarks": [
+    {
+      "document": 2,
+      "revision": 0,
+      "side": "editor",
+      "sideRevision": 0,
+      "line": 2
+    },
+    {
+      "document": 3,
+      "revision": 0,
+      "side": "after",
+      "sideRevision": 0,
+      "line": 3
+    }
+  ],
+  "assets": []
+}
