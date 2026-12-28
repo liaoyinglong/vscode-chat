@@ -169,6 +169,7 @@ export function activate(context: vscode.ExtensionContext): void {
   let uiSettings = readUiSettings();
   let daemonConfig: DaemonConfigPayload = { ...DEFAULT_DAEMON_CONFIG };
   let latestGitBranch: string | null = null;
+  let latestGitHubRepo: string | null = null;
   let latestQuota: UsageQuotaState | null = null;
   let latestHistorySessions: HistorySessionSummary[] = [];
 
@@ -602,6 +603,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const res = await daemon.request('workspace/init', { cwd: workspaceCwd, agentId });
       daemonConfig = res.config;
       latestGitBranch = res.gitBranch;
+      latestGitHubRepo = res.githubRepo ?? null;
       const mirror = mirrors[agentId];
       mirror.connectionState = res.connectionState;
       mirror.connectionError = res.connectionError;
@@ -639,7 +641,7 @@ export function activate(context: vscode.ExtensionContext): void {
       });
       broadcastAll({
         type: 'host/telemetry',
-        payload: { gitBranch: latestGitBranch },
+        payload: { gitBranch: latestGitBranch, githubRepo: latestGitHubRepo },
       });
       syncAttentionIndicators();
     } catch (err) {
@@ -885,10 +887,11 @@ export function activate(context: vscode.ExtensionContext): void {
           break;
         }
         case 'webview/resolveDroppedFiles': {
+          const source = message.payload.source === 'clipboard' ? 'clipboard' : 'drag';
           let files = resolveDroppedFilePaths(message.payload.uris, workspaceCwd);
           const fileNames = message.payload.fileNames ?? [];
           if (files.length === 0 && fileNames.length > 0) {
-            const pbPaths = await readMacDragPasteboardPaths(context.extensionPath);
+            const pbPaths = await readMacDragPasteboardPaths(context.extensionPath, source);
             const matched = matchPasteboardPathsByFileNames(pbPaths, fileNames);
             if (matched.length > 0) {
               files = resolveDroppedFilePaths(matched, workspaceCwd);
@@ -905,7 +908,9 @@ export function activate(context: vscode.ExtensionContext): void {
               payload: {
                 files: [],
                 error:
-                  '无法获取 Finder 拖入的非图片文件路径（受 VS Code Webview 沙箱限制）。请从 VS Code 资源管理器按住 Shift 拖入，或使用 @ 引用文件。',
+                  source === 'clipboard'
+                    ? '无法获取粘贴的非图片文件路径（受 VS Code Webview 沙箱限制）。请从 VS Code 资源管理器拖入，或使用 @ 引用文件。'
+                    : '无法获取 Finder 拖入的非图片文件路径（受 VS Code Webview 沙箱限制）。请从 VS Code 资源管理器按住 Shift 拖入，或使用 @ 引用文件。',
               },
             });
           }
@@ -1225,6 +1230,7 @@ export function activate(context: vscode.ExtensionContext): void {
         reviewComments:
           resolveReviewTargetWebview() === post ? reviewComments.getComments() : [],
         gitBranch: latestGitBranch,
+        githubRepo: latestGitHubRepo,
         quota: latestQuota,
         sessionConfig:
           (activeId ? mirror.sessionConfigById.get(activeId) : null) ?? mirror.sessionConfig,

@@ -1,7 +1,8 @@
 import type { ContentBlock } from '@agentclientprotocol/sdk';
-import type {
-  AgentId,
-  AgentMessageFrom,
+import {
+  isSameCacheDrop,
+  type AgentId,
+  type AgentMessageFrom,
   CacheDropInfo,
   ContextUsageState,
   HistorySessionRef,
@@ -46,7 +47,7 @@ import {
   type SessionRangeUsageRow,
   type UsageRangeTotals,
 } from './sqliteStore.js';
-import { readGitBranch } from './usageService.js';
+import { readGitBranch, readGitHubRepo } from './usageService.js';
 
 const LOCAL_SKILLS_CACHE_TTL_MS = 60_000;
 
@@ -571,6 +572,10 @@ export class WorkspaceRuntime {
     return readGitBranch(this.cwd);
   }
 
+  public async getGitHubRepo(): Promise<string | null> {
+    return readGitHubRepo(this.cwd);
+  }
+
   public syncKeepaliveOpenSessions(openSessions: OpenSessionDescriptor[]): void {
     this.keepalive.syncOpenSessions(openSessions);
   }
@@ -609,14 +614,7 @@ export class WorkspaceRuntime {
       return;
     }
     const prev = this.lastPersistedCacheDrop.get(key);
-    if (
-      prev &&
-      prev.prevHitPercent === drop.prevHitPercent &&
-      prev.hitPercent === drop.hitPercent &&
-      prev.missedTokens === drop.missedTokens &&
-      prev.promptTokens === drop.promptTokens &&
-      prev.severity === drop.severity
-    ) {
+    if (isSameCacheDrop(prev, drop)) {
       return;
     }
     this.lastPersistedCacheDrop.set(key, drop);

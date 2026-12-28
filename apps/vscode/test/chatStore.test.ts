@@ -122,6 +122,114 @@ describe('chatStore', () => {
     expect(asst.stopReason).toBe('end_turn');
   });
 
+  it('does not re-attach the same carried-over cacheDrop to the next assistant turn', () => {
+    const cacheDrop = {
+      prevHitPercent: 97,
+      hitPercent: 49,
+      missedTokens: 95_800,
+      promptTokens: 188_000,
+      severity: 'warn' as const,
+    };
+
+    sendUserPrompt('Turn 1');
+    handleExtensionMessage({
+      type: 'acp/agentMessageChunk',
+      payload: { sessionId: 's-1', text: 'Reply 1' },
+    });
+    handleExtensionMessage({
+      type: 'acp/usageUpdate',
+      payload: {
+        agentId: 'agy',
+        sessionId: 's-1',
+        usage: {
+          usedTokens: 188_000,
+          contextWindow: 1_048_576,
+          inputTokens: 95_800,
+          outputTokens: 500,
+          cacheReadTokens: 92_200,
+          lastCacheDrop: cacheDrop,
+        },
+      },
+    });
+    handleExtensionMessage({
+      type: 'acp/turnFinished',
+      payload: { sessionId: 's-1', stopReason: 'end_turn' },
+    });
+
+    sendUserPrompt('Turn 2');
+    handleExtensionMessage({
+      type: 'acp/agentMessageChunk',
+      payload: { sessionId: 's-1', text: 'Reply 2' },
+    });
+    // Mid-turn usage_update / speed update carries over previous turn's lastCacheDrop.
+    handleExtensionMessage({
+      type: 'acp/usageUpdate',
+      payload: {
+        agentId: 'agy',
+        sessionId: 's-1',
+        usage: {
+          usedTokens: 190_000,
+          contextWindow: 1_048_576,
+          inputTokens: 95_800,
+          outputTokens: 600,
+          cacheReadTokens: 92_200,
+          lastCacheDrop: cacheDrop,
+        },
+      },
+    });
+
+    const assistantTurns = getActiveSession()!.turns.filter((t) => t.role === 'assistant');
+    expect(assistantTurns).toHaveLength(2);
+    expect(assistantTurns[0].cacheDrop).toEqual(cacheDrop);
+    expect(assistantTurns[1].cacheDrop).toBeUndefined();
+
+    // Clearing lastCacheDrop on a clean turn allows a later drop with identical metrics.
+    handleExtensionMessage({
+      type: 'acp/usageUpdate',
+      payload: {
+        agentId: 'agy',
+        sessionId: 's-1',
+        usage: {
+          usedTokens: 192_000,
+          contextWindow: 1_048_576,
+          inputTokens: 97_000,
+          outputTokens: 800,
+          cacheReadTokens: 180_000,
+          lastCacheDrop: null,
+        },
+      },
+    });
+    handleExtensionMessage({
+      type: 'acp/turnFinished',
+      payload: { sessionId: 's-1', stopReason: 'end_turn' },
+    });
+
+    sendUserPrompt('Turn 3');
+    handleExtensionMessage({
+      type: 'acp/agentMessageChunk',
+      payload: { sessionId: 's-1', text: 'Reply 3' },
+    });
+    handleExtensionMessage({
+      type: 'acp/usageUpdate',
+      payload: {
+        agentId: 'agy',
+        sessionId: 's-1',
+        usage: {
+          usedTokens: 195_000,
+          contextWindow: 1_048_576,
+          inputTokens: 192_800,
+          outputTokens: 900,
+          cacheReadTokens: 272_200,
+          lastCacheDrop: cacheDrop,
+        },
+      },
+    });
+
+    const afterThird = getActiveSession()!.turns.filter((t) => t.role === 'assistant');
+    expect(afterThird).toHaveLength(3);
+    expect(afterThird[2].cacheDrop).toEqual(cacheDrop);
+  });
+
   it('queues prompts while streaming, allows removal, and flushes next on turnFinished', async () => {
     sendUserPrompt('First');
     enqueueUserPrompt('Second');

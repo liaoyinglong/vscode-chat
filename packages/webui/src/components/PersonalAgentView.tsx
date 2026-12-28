@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js';
 import type {
   DaemonBroadcastEvent,
   PersonalAgentMilestoneEvent,
@@ -83,6 +83,7 @@ const APPROVAL_STATUS_LABELS: Record<PersonalApprovalItem['status'], string> = {
   pending: '待确认',
   approved: '已批准',
   rejected: '已拒绝',
+  dispatched: '已派发',
   executed: '已执行',
   failed: '执行失败',
 };
@@ -100,10 +101,13 @@ const HANDOFF_LABELS: Record<PersonalTaskHandoffState, string> = {
   paused: '已暂停',
 };
 
+const JIRA_TRIAGE_PROMPT =
+  '请使用 atlassian-mcp skill 查询指派给我以及近期有新评论或更新的 Jira Ticket，同时查看相关需要我跟进的 Confluence 页面。过滤掉噪音，只总结需要我行动的条目；如需回复或更新，请按 skill 规范草拟并用 reply_draft 放入 Approval Inbox 等待我确认（不要直接执行写操作）。';
+
 const STARTER_PROMPTS = [
+  JIRA_TRIAGE_PROMPT,
   '帮我梳理一下今天需要推进的事项，并整理成清晰的待办。',
   '看一下我当前的项目列表，帮我规划一个新功能并提议到审批收件箱。',
-  '记住我的工作习惯：涉及改代码或对外回复前，先给出简要计划让我确认。',
 ];
 
 const styles = stylex.create({
@@ -802,8 +806,9 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
   const [newMemoryContent, setNewMemoryContent] = createSignal('');
   const [newMemoryCategory, setNewMemoryCategory] = createSignal<PersonalMemoryCategory>('preference');
 
-  // Approval notes, model overrides & live conflict warnings per item id
+  // Approval notes, editable reply drafts, model overrides & live conflict warnings per item id
   const [decisionNotes, setDecisionNotes] = createSignal<Record<string, string>>({});
+  const [replyDraftEdits, setReplyDraftEdits] = createSignal<Record<string, string>>({});
   const [approvalModelOverrides, setApprovalModelOverrides] = createSignal<Record<string, string>>(
     {}
   );
@@ -1038,7 +1043,7 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
     }
   };
 
-  onMount(() => {
+  onSettled(() => {
     void refreshState();
 
     const offStatus = wsClient.onStatus((connected) => {
@@ -1059,20 +1064,22 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
       }
     });
 
-    onCleanup(() => {
+    return () => {
       offStatus();
       offReconnect();
       offEvent();
       wsClient.unsubscribe();
-    });
+    };
   });
 
-  createEffect(() => {
-    const p = profile();
-    if (p) {
-      wsClient.subscribe(p.workspaceCwd, p.backendAgentId, p.sessionId);
+  createEffect(
+    () => profile(),
+    (p) => {
+      if (p) {
+        wsClient.subscribe(p.workspaceCwd, p.backendAgentId, p.sessionId);
+      }
     }
-  });
+  );
 
   const sendPrompt = async (text: string, options?: SendOptions) => {
     const trimmed = text.trim();
@@ -1292,8 +1299,16 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
       const note = decisionNotes()[item.id]?.trim() || undefined;
       const chosenModelId =
         item.kind === 'project_session_dispatch' ? getRecommendedModelId(item) : '';
+      const editedDraftText =
+        item.kind === 'reply_draft' ? replyDraftEdits()[item.id] : undefined;
       const editedPayload =
-        chosenModelId && decision === 'approve' ? { modelId: chosenModelId } : undefined;
+        decision === 'approve'
+          ? chosenModelId
+            ? { modelId: chosenModelId }
+            : editedDraftText !== undefined
+              ? { draftText: editedDraftText }
+              : undefined
+          : undefined;
       const res = await rpcCall('personalAgent/approvals/decide', {
         id: item.id,
         decision,
@@ -1311,13 +1326,23 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
         delete next[item.id];
         return next;
       });
+      setReplyDraftEdits((prev) => {
+        if (!(item.id in prev)) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
       if (decision === 'approve') {
-        if (res.dispatchedSessionId) {
+        if (res.approval.status === 'failed') {
+          props.onNotify(`执行失败: ${String(res.approval.result?.error ?? '未知错误')}`, true);
+        } else if (item.kind === 'reply_draft' && typeof res.approval.result?.target === 'string') {
+          props.onNotify('已批准，交由 Personal Agent 执行（外部结果未确认）');
+        } else if (res.dispatchedSessionId) {
           props.onNotify('已批准并派发项目会话');
         } else if (res.createdTask) {
           props.onNotify('已批准并加入活跃事项');
-        } else if (res.approval.status === 'failed') {
-          props.onNotify(`执行失败: ${String(res.approval.result?.error ?? '未知错误')}`, true);
         } else {
           props.onNotify('已批准');
         }
@@ -1368,26 +1393,26 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
   };
 
   return (
-    <div {...stylex.props(styles.layout)}>
+    <div {...stylex.attrs(styles.layout)}>
       {/* Main Continuous Thread Column */}
       <section
-        {...stylex.props(styles.chatCol, mobileView() === 'panel' && styles.hiddenMobile)}
+        {...stylex.attrs(styles.chatCol, mobileView() === 'panel' && styles.hiddenMobile)}
         aria-label="Personal Agent conversation"
       >
-        <div {...stylex.props(styles.chatHeader)}>
-          <div {...stylex.props(styles.headerLeft)}>
-            <h2 {...stylex.props(styles.agentTitle)}>{profile()?.name ?? 'Personal Agent'}</h2>
-            <span {...stylex.props(styles.badge, styles.badgeAccent)}>
+        <div {...stylex.attrs(styles.chatHeader)}>
+          <div {...stylex.attrs(styles.headerLeft)}>
+            <h2 {...stylex.attrs(styles.agentTitle)}>{profile()?.name ?? 'Personal Agent'}</h2>
+            <span {...stylex.attrs(styles.badge, styles.badgeAccent)}>
               {profile()?.backendAgentId ?? 'agy'}
             </span>
-            <span {...stylex.props(styles.badge)}>
+            <span {...stylex.attrs(styles.badge)}>
               {streaming() ? '思考中…' : wsConnected() ? '在线' : '重连中'}
             </span>
           </div>
 
-          <div {...stylex.props(styles.headerActions)}>
+          <div {...stylex.attrs(styles.headerActions)}>
             <button
-              {...stylex.props(
+              {...stylex.attrs(
                 styles.smallBtn,
                 styles.mobileSwitchBtn,
                 pendingApprovals().length > 0 && styles.badgeWarn
@@ -1398,7 +1423,14 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
               工作台 ({pendingApprovals().length})
             </button>
             <button
-              {...stylex.props(styles.smallBtn)}
+              {...stylex.attrs(styles.smallBtn)}
+              type="button"
+              onClick={() => void sendPrompt(JIRA_TRIAGE_PROMPT)}
+            >
+              整理 Jira / Confluence
+            </button>
+            <button
+              {...stylex.attrs(styles.smallBtn)}
               type="button"
               onClick={() => setProfileOpen((v) => !v)}
             >
@@ -1408,20 +1440,20 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
         </div>
 
         <Show when={profileOpen()}>
-          <div {...stylex.props(styles.profilePanel)}>
-            <div {...stylex.props(styles.formRow)}>
-              <label {...stylex.props(styles.fieldLabel)}>
+          <div {...stylex.attrs(styles.profilePanel)}>
+            <div {...stylex.attrs(styles.formRow)}>
+              <label {...stylex.attrs(styles.fieldLabel)}>
                 名称
                 <input
-                  {...stylex.props(styles.input)}
+                  {...stylex.attrs(styles.input)}
                   value={editName()}
                   onInput={(ev) => setEditName(ev.currentTarget.value)}
                 />
               </label>
-              <label {...stylex.props(styles.fieldLabel)}>
+              <label {...stylex.attrs(styles.fieldLabel)}>
                 默认后端
                 <select
-                  {...stylex.props(styles.input)}
+                  {...stylex.attrs(styles.input)}
                   value={editBackend()}
                   onChange={(ev) => setEditBackend(ev.currentTarget.value === 'pi' ? 'pi' : 'agy')}
                 >
@@ -1430,16 +1462,16 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                 </select>
               </label>
             </div>
-            <label {...stylex.props(styles.fieldLabel)}>
+            <label {...stylex.attrs(styles.fieldLabel)}>
               角色与工作规则（Persona）
               <textarea
-                {...stylex.props(styles.textarea)}
+                {...stylex.attrs(styles.textarea)}
                 value={editPersona()}
                 onInput={(ev) => setEditPersona(ev.currentTarget.value)}
               />
             </label>
-            <div {...stylex.props(styles.formRow)}>
-              <label {...stylex.props(styles.checkboxRow)}>
+            <div {...stylex.attrs(styles.formRow)}>
+              <label {...stylex.attrs(styles.checkboxRow)}>
                 <input
                   type="checkbox"
                   checked={editAutoApproveAll()}
@@ -1449,14 +1481,14 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
               </label>
             </div>
             <Show when={props.workspaces.length > 0 && !editAutoApproveAll()}>
-              <div {...stylex.props(styles.fieldLabel)}>
+              <div {...stylex.attrs(styles.fieldLabel)}>
                 <span>按项目开启自动派发白名单</span>
-                <div {...stylex.props(styles.workspaceCheckList)}>
+                <div {...stylex.attrs(styles.workspaceCheckList)}>
                   <For each={props.workspaces}>
                     {(ws) => {
                       const checked = () => editAutoApproveWorkspaces().includes(ws.workspaceKey);
                       return (
-                        <label {...stylex.props(styles.checkboxRow)}>
+                        <label {...stylex.attrs(styles.checkboxRow)}>
                           <input
                             type="checkbox"
                             checked={checked()}
@@ -1477,11 +1509,11 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                 </div>
               </div>
             </Show>
-            <div {...stylex.props(styles.formRow)}>
-              <label {...stylex.props(styles.fieldLabel)}>
+            <div {...stylex.attrs(styles.formRow)}>
+              <label {...stylex.attrs(styles.fieldLabel)}>
                 单任务最大自动轮次
                 <input
-                  {...stylex.props(styles.input)}
+                  {...stylex.attrs(styles.input)}
                   type="number"
                   min="1"
                   max="50"
@@ -1489,10 +1521,10 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                   onInput={(ev) => setEditMaxAutoTurns(Number(ev.currentTarget.value) || 5)}
                 />
               </label>
-              <label {...stylex.props(styles.fieldLabel)}>
+              <label {...stylex.attrs(styles.fieldLabel)}>
                 派发冷却时间（秒）
                 <input
-                  {...stylex.props(styles.input)}
+                  {...stylex.attrs(styles.input)}
                   type="number"
                   min="0"
                   max="3600"
@@ -1501,23 +1533,23 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                 />
               </label>
             </div>
-            <div {...stylex.props(styles.formRow)}>
+            <div {...stylex.attrs(styles.formRow)}>
               <button
-                {...stylex.props(styles.smallBtn, styles.primaryBtn)}
+                {...stylex.attrs(styles.smallBtn, styles.primaryBtn)}
                 type="button"
                 onClick={() => void saveProfile()}
               >
                 保存设定
               </button>
               <button
-                {...stylex.props(styles.smallBtn)}
+                {...stylex.attrs(styles.smallBtn)}
                 type="button"
                 onClick={() => void handleCompactSummaries()}
               >
                 压缩历史摘要 ({summaries().length})
               </button>
               <button
-                {...stylex.props(styles.smallBtn)}
+                {...stylex.attrs(styles.smallBtn)}
                 type="button"
                 onClick={() => setProfileOpen(false)}
               >
@@ -1527,22 +1559,22 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
           </div>
         </Show>
 
-        <div {...stylex.props(styles.timelineWrap)}>
+        <div {...stylex.attrs(styles.timelineWrap)}>
           <Show
             when={turns().length > 0}
             fallback={
-              <div {...stylex.props(styles.emptyState)}>
-                <h3 {...stylex.props(styles.emptyTitle)}>你的长期 Personal Agent</h3>
-                <p {...stylex.props(styles.emptyDesc)}>
+              <div {...stylex.attrs(styles.emptyState)}>
+                <h3 {...stylex.attrs(styles.emptyTitle)}>你的长期 Personal Agent</h3>
+                <p {...stylex.attrs(styles.emptyDesc)}>
                   {loading()
                     ? '正在加载 Personal Agent 状态…'
                     : '在这里持续对话：记待办、整理信息、跨项目规划任务。需要你拍板的动作会自动汇总到右侧「审批」收件箱。'}
                 </p>
-                <div {...stylex.props(styles.starterList)}>
+                <div {...stylex.attrs(styles.starterList)}>
                   <For each={STARTER_PROMPTS}>
                     {(prompt) => (
                       <button
-                        {...stylex.props(styles.starterBtn)}
+                        {...stylex.attrs(styles.starterBtn)}
                         type="button"
                         onClick={() => void sendPrompt(prompt)}
                       >
@@ -1648,13 +1680,13 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
 
       {/* Right Structured State Panel: Approval Inbox + Active Tasks + Memories */}
       <aside
-        {...stylex.props(styles.sideCol, mobileView() === 'chat' && styles.hiddenMobile)}
+        {...stylex.attrs(styles.sideCol, mobileView() === 'chat' && styles.hiddenMobile)}
         aria-label="Approval inbox and active tasks"
       >
-        <div {...stylex.props(styles.chatHeader, styles.mobileSwitchBtn)}>
-          <h3 {...stylex.props(styles.agentTitle)}>工作台</h3>
+        <div {...stylex.attrs(styles.chatHeader, styles.mobileSwitchBtn)}>
+          <h3 {...stylex.attrs(styles.agentTitle)}>工作台</h3>
           <button
-            {...stylex.props(styles.smallBtn)}
+            {...stylex.attrs(styles.smallBtn)}
             type="button"
             onClick={() => setMobileView('chat')}
           >
@@ -1662,17 +1694,17 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
           </button>
         </div>
 
-        <div {...stylex.props(styles.sideTabs)} role="tablist">
+        <div {...stylex.attrs(styles.sideTabs)} role="tablist">
           <button
-            {...stylex.props(styles.sideTabBtn, sideTab() === 'approvals' && styles.sideTabBtnActive)}
+            {...stylex.attrs(styles.sideTabBtn, sideTab() === 'approvals' && styles.sideTabBtnActive)}
             type="button"
             role="tab"
-            aria-selected={sideTab() === 'approvals'}
+            aria-selected={sideTab() === 'approvals' ? 'true' : 'false'}
             onClick={() => setSideTab('approvals')}
           >
             <span>审批</span>
             <span
-              {...stylex.props(
+              {...stylex.attrs(
                 styles.tabCount,
                 pendingApprovals().length > 0 && styles.tabCountWarn
               )}
@@ -1681,34 +1713,34 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
             </span>
           </button>
           <button
-            {...stylex.props(styles.sideTabBtn, sideTab() === 'tasks' && styles.sideTabBtnActive)}
+            {...stylex.attrs(styles.sideTabBtn, sideTab() === 'tasks' && styles.sideTabBtnActive)}
             type="button"
             role="tab"
-            aria-selected={sideTab() === 'tasks'}
+            aria-selected={sideTab() === 'tasks' ? 'true' : 'false'}
             onClick={() => setSideTab('tasks')}
           >
             <span>事项</span>
-            <span {...stylex.props(styles.tabCount)}>{activeTasks().length}</span>
+            <span {...stylex.attrs(styles.tabCount)}>{activeTasks().length}</span>
           </button>
           <button
-            {...stylex.props(styles.sideTabBtn, sideTab() === 'memories' && styles.sideTabBtnActive)}
+            {...stylex.attrs(styles.sideTabBtn, sideTab() === 'memories' && styles.sideTabBtnActive)}
             type="button"
             role="tab"
-            aria-selected={sideTab() === 'memories'}
+            aria-selected={sideTab() === 'memories' ? 'true' : 'false'}
             onClick={() => setSideTab('memories')}
           >
             <span>记忆</span>
-            <span {...stylex.props(styles.tabCount)}>{memories().length}</span>
+            <span {...stylex.attrs(styles.tabCount)}>{memories().length}</span>
           </button>
         </div>
 
-        <div {...stylex.props(styles.sideBody)}>
+        <div {...stylex.attrs(styles.sideBody)}>
           {/* Approvals Tab */}
           <Show when={sideTab() === 'approvals'}>
             <Show
               when={pendingApprovals().length > 0}
               fallback={
-                <div {...stylex.props(styles.emptySide)}>
+                <div {...stylex.attrs(styles.emptySide)}>
                   暂无待审批动作。当 Personal Agent 建议派发项目会话或执行需确认操作时，会出现在这里。
                 </div>
               }
@@ -1721,18 +1753,18 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                       ? item.payload.conflictWarning
                       : '');
                   return (
-                    <div {...stylex.props(styles.card, styles.cardPending)}>
-                      <div {...stylex.props(styles.cardHeader)}>
-                        <div {...stylex.props(styles.cardTitle)}>{item.title}</div>
-                        <span {...stylex.props(styles.badge, styles.badgeWarn)}>
+                    <div {...stylex.attrs(styles.card, styles.cardPending)}>
+                      <div {...stylex.attrs(styles.cardHeader)}>
+                        <div {...stylex.attrs(styles.cardTitle)}>{item.title}</div>
+                        <span {...stylex.attrs(styles.badge, styles.badgeWarn)}>
                           {APPROVAL_KIND_LABELS[item.kind]}
                         </span>
                       </div>
                       <Show when={item.summary}>
-                        <div {...stylex.props(styles.cardSummary)}>{item.summary}</div>
+                        <div {...stylex.attrs(styles.cardSummary)}>{item.summary}</div>
                       </Show>
                       <Show when={activeConflict()}>
-                        <div {...stylex.props(styles.conflictBox)}>⚠️ {activeConflict()}</div>
+                        <div {...stylex.attrs(styles.conflictBox)}>⚠️ {activeConflict()}</div>
                       </Show>
                       <Show
                         when={
@@ -1744,47 +1776,84 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                           <Show
                             when={
                               item.kind === 'reply_draft' &&
-                              typeof item.payload.draftText === 'string'
+                              (typeof item.payload.draftText === 'string' ||
+                                typeof item.payload.target === 'string')
                             }
                             fallback={
                               <Show when={Object.keys(item.payload).length > 0}>
-                                <pre {...stylex.props(styles.payloadPre)}>
+                                <pre {...stylex.attrs(styles.payloadPre)}>
                                   {JSON.stringify(item.payload, null, 2)}
                                 </pre>
                               </Show>
                             }
                           >
-                            <div {...stylex.props(styles.payloadBox)}>
-                              <div {...stylex.props(styles.payloadRow)}>草稿内容</div>
-                              <div {...stylex.props(styles.payloadPrompt)}>
-                                {String(item.payload.draftText ?? '')}
-                              </div>
+                            <div {...stylex.attrs(styles.payloadBox)}>
+                              <Show when={typeof item.payload.target === 'string'}>
+                                <div {...stylex.attrs(styles.payloadRow)}>
+                                  <span {...stylex.attrs(styles.badge, styles.badgeAccent)}>
+                                    {String(item.payload.target)}
+                                  </span>
+                                  <Show when={typeof item.payload.issueKey === 'string'}>
+                                    <span {...stylex.attrs(styles.badge)}>
+                                      {String(item.payload.issueKey)}
+                                    </span>
+                                  </Show>
+                                  <Show when={typeof item.payload.pageId === 'string'}>
+                                    <span {...stylex.attrs(styles.badge)}>
+                                      Page {String(item.payload.pageId)}
+                                    </span>
+                                  </Show>
+                                  <Show when={typeof item.payload.url === 'string'}>
+                                    <a
+                                      href={String(item.payload.url)}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                    >
+                                      打开链接 ↗
+                                    </a>
+                                  </Show>
+                                </div>
+                              </Show>
+                              <div {...stylex.attrs(styles.payloadRow)}>草稿内容（可直接编辑）</div>
+                              <textarea
+                                {...stylex.attrs(styles.textarea)}
+                                value={
+                                  replyDraftEdits()[item.id] ??
+                                  String(item.payload.draftText ?? '')
+                                }
+                                onInput={(ev) =>
+                                  setReplyDraftEdits((prev) => ({
+                                    ...prev,
+                                    [item.id]: ev.currentTarget.value,
+                                  }))
+                                }
+                              />
                             </div>
                           </Show>
                         }
                       >
-                        <div {...stylex.props(styles.payloadBox)}>
+                        <div {...stylex.attrs(styles.payloadBox)}>
                           <Show when={typeof item.payload.workspaceCwd === 'string'}>
-                            <div {...stylex.props(styles.payloadRow)}>
+                            <div {...stylex.attrs(styles.payloadRow)}>
                               <span>目标项目：</span>
                               <span
-                                {...stylex.props(styles.badge)}
+                                {...stylex.attrs(styles.badge)}
                                 title={String(item.payload.workspaceCwd)}
                               >
                                 {getWorkspaceLabel(String(item.payload.workspaceCwd))}
                               </span>
                               <Show when={typeof item.payload.tier === 'string'}>
-                                <span {...stylex.props(styles.badge, styles.badgeAccent)}>
+                                <span {...stylex.attrs(styles.badge, styles.badgeAccent)}>
                                   推荐档位：{String(item.payload.tier)}
                                 </span>
                               </Show>
                             </div>
                           </Show>
                           <Show when={availableModels().length > 0}>
-                            <div {...stylex.props(styles.payloadRow)}>
+                            <div {...stylex.attrs(styles.payloadRow)}>
                               <span>执行模型：</span>
                               <select
-                                {...stylex.props(styles.select)}
+                                {...stylex.attrs(styles.select)}
                                 value={getRecommendedModelId(item)}
                                 onChange={(ev) =>
                                   setApprovalModelOverrides((prev) => ({
@@ -1801,14 +1870,14 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                             </div>
                           </Show>
                           <Show when={typeof item.payload.prompt === 'string'}>
-                            <div {...stylex.props(styles.payloadPrompt)}>
+                            <div {...stylex.attrs(styles.payloadPrompt)}>
                               {String(item.payload.prompt)}
                             </div>
                           </Show>
                         </div>
                       </Show>
                       <input
-                        {...stylex.props(styles.input)}
+                        {...stylex.attrs(styles.input)}
                         placeholder="可选备注（批准/拒绝原因）"
                         value={decisionNotes()[item.id] ?? ''}
                         onInput={(ev) =>
@@ -1818,22 +1887,27 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                           }))
                         }
                       />
-                      <div {...stylex.props(styles.cardActions)}>
+                      <div {...stylex.attrs(styles.cardActions)}>
                         <Show
                           when={activeConflict()}
                           fallback={
                             <button
-                              {...stylex.props(styles.smallBtn, styles.primaryBtn)}
+                              {...stylex.attrs(styles.smallBtn, styles.primaryBtn)}
                               type="button"
                               disabled={busyApprovalId() === item.id}
                               onClick={() => void handleDecideApproval(item, 'approve', false)}
                             >
-                              {busyApprovalId() === item.id ? '执行中…' : '批准执行'}
+                              {busyApprovalId() === item.id
+                                ? '执行中…'
+                                : item.kind === 'reply_draft' &&
+                                    typeof item.payload.target === 'string'
+                                  ? '批准并发送'
+                                  : '批准执行'}
                             </button>
                           }
                         >
                           <button
-                            {...stylex.props(styles.smallBtn, styles.primaryBtn)}
+                            {...stylex.attrs(styles.smallBtn, styles.primaryBtn)}
                             type="button"
                             disabled={busyApprovalId() === item.id}
                             onClick={() => void handleDecideApproval(item, 'approve', true)}
@@ -1842,7 +1916,7 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                           </button>
                         </Show>
                         <button
-                          {...stylex.props(styles.smallBtn, styles.dangerBtn)}
+                          {...stylex.attrs(styles.smallBtn, styles.dangerBtn)}
                           type="button"
                           disabled={busyApprovalId() === item.id}
                           onClick={() => void handleDecideApproval(item, 'reject', false)}
@@ -1857,7 +1931,7 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
             </Show>
 
             <Show when={decidedApprovals().length > 0}>
-              <div {...stylex.props(styles.sectionHeading)}>历史记录</div>
+              <div {...stylex.attrs(styles.sectionHeading)}>历史记录</div>
               <For each={decidedApprovals().slice(0, 15)}>
                 {(item) => {
                   const resWorkspace =
@@ -1865,28 +1939,50 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                   const resSession =
                     typeof item.result?.sessionId === 'string' ? item.result.sessionId : '';
                   const resAgent: AgentId = item.result?.backendAgentId === 'pi' ? 'pi' : 'agy';
+                  const externalDraft =
+                    item.kind === 'reply_draft' && typeof item.result?.target === 'string';
                   return (
-                    <div {...stylex.props(styles.card)}>
-                      <div {...stylex.props(styles.cardHeader)}>
-                        <div {...stylex.props(styles.cardTitle)}>{item.title}</div>
+                    <div {...stylex.attrs(styles.card)}>
+                      <div {...stylex.attrs(styles.cardHeader)}>
+                        <div {...stylex.attrs(styles.cardTitle)}>{item.title}</div>
                         <span
-                          {...stylex.props(
+                          {...stylex.attrs(
                             styles.badge,
                             item.status === 'failed' && styles.badgeDanger,
-                            (item.status === 'executed' || item.status === 'approved') &&
+                            (item.status === 'executed' ||
+                              item.status === 'approved' ||
+                              item.status === 'dispatched') &&
                               styles.badgeAccent
                           )}
                         >
-                          {APPROVAL_STATUS_LABELS[item.status]}
+                          {externalDraft && item.status === 'executed'
+                            ? '历史派发结果未知'
+                            : APPROVAL_STATUS_LABELS[item.status]}
                         </span>
                       </div>
+                      <Show
+                        when={
+                          externalDraft &&
+                          (item.status === 'approved' ||
+                            item.status === 'dispatched' ||
+                            item.status === 'executed' ||
+                            item.status === 'failed')
+                        }
+                      >
+                        <div {...stylex.attrs(styles.cardSummary)}>
+                          Jira / Confluence 外部执行结果未确认，请在 Personal Agent 会话中查看。
+                        </div>
+                      </Show>
+                      <Show when={item.status === 'failed' && typeof item.result?.error === 'string'}>
+                        <div {...stylex.attrs(styles.cardSummary)}>{String(item.result?.error)}</div>
+                      </Show>
                       <Show when={item.decisionNote}>
-                        <div {...stylex.props(styles.cardSummary)}>备注：{item.decisionNote}</div>
+                        <div {...stylex.attrs(styles.cardSummary)}>备注：{item.decisionNote}</div>
                       </Show>
                       <Show when={resWorkspace && resSession}>
                         <div>
                           <button
-                            {...stylex.props(styles.linkBtn)}
+                            {...stylex.attrs(styles.linkBtn)}
                             type="button"
                             onClick={() =>
                               props.onOpenProjectSession(resWorkspace, resAgent, resSession)
@@ -1905,16 +2001,16 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
 
           {/* Active Tasks Tab */}
           <Show when={sideTab() === 'tasks'}>
-            <form {...stylex.props(styles.quickAddBox)} onSubmit={(ev) => void handleCreateTask(ev)}>
+            <form {...stylex.attrs(styles.quickAddBox)} onSubmit={(ev) => void handleCreateTask(ev)}>
               <input
-                {...stylex.props(styles.input)}
+                {...stylex.attrs(styles.input)}
                 placeholder="新增事项标题，回车快速添加…"
                 value={newTaskTitle()}
                 onInput={(ev) => setNewTaskTitle(ev.currentTarget.value)}
               />
-              <div {...stylex.props(styles.formRow)}>
+              <div {...stylex.attrs(styles.formRow)}>
                 <select
-                  {...stylex.props(styles.select)}
+                  {...stylex.attrs(styles.select)}
                   value={newTaskPriority()}
                   onChange={(ev) =>
                     setNewTaskPriority(ev.currentTarget.value as PersonalTaskPriority)
@@ -1925,7 +2021,7 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                   <option value="low">低优先级</option>
                 </select>
                 <select
-                  {...stylex.props(styles.select)}
+                  {...stylex.attrs(styles.select)}
                   value={newTaskWorkspace()}
                   onChange={(ev) => setNewTaskWorkspace(ev.currentTarget.value)}
                 >
@@ -1934,7 +2030,7 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                     {(ws) => <option value={ws.cwd}>{ws.name}</option>}
                   </For>
                 </select>
-                <button {...stylex.props(styles.smallBtn, styles.primaryBtn)} type="submit">
+                <button {...stylex.attrs(styles.smallBtn, styles.primaryBtn)} type="submit">
                   添加
                 </button>
               </div>
@@ -1943,24 +2039,24 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
             <Show
               when={activeTasks().length > 0}
               fallback={
-                <div {...stylex.props(styles.emptySide)}>
+                <div {...stylex.attrs(styles.emptySide)}>
                   暂无进行中事项。可以在上方添加，或在对话中让 Personal Agent 帮你创建。
                 </div>
               }
             >
               <For each={activeTasks()}>
                 {(task) => (
-                  <div {...stylex.props(styles.card)}>
-                    <div {...stylex.props(styles.cardHeader)}>
+                  <div {...stylex.attrs(styles.card)}>
+                    <div {...stylex.attrs(styles.cardHeader)}>
                       <div
-                        {...stylex.props(styles.cardTitle, styles.clickableTitle)}
+                        {...stylex.attrs(styles.cardTitle, styles.clickableTitle)}
                         onClick={() => void openTaskReceipt(task.id)}
                         title="点击查看任务详情与执行回执"
                       >
                         {task.title}
                       </div>
                       <span
-                        {...stylex.props(
+                        {...stylex.attrs(
                           styles.badge,
                           task.priority === 'high' && styles.badgeWarn
                         )}
@@ -1969,14 +2065,14 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                       </span>
                     </div>
                     <Show when={task.description}>
-                      <div {...stylex.props(styles.cardSummary)}>{task.description}</div>
+                      <div {...stylex.attrs(styles.cardSummary)}>{task.description}</div>
                     </Show>
                     <Show when={task.lastMilestoneSummary}>
-                      <div {...stylex.props(styles.milestoneBox)}>{task.lastMilestoneSummary}</div>
+                      <div {...stylex.attrs(styles.milestoneBox)}>{task.lastMilestoneSummary}</div>
                     </Show>
-                    <div {...stylex.props(styles.cardMeta)}>
+                    <div {...stylex.attrs(styles.cardMeta)}>
                       <select
-                        {...stylex.props(styles.select)}
+                        {...stylex.attrs(styles.select)}
                         value={task.status}
                         onChange={(ev) =>
                           void handleUpdateTaskStatus(
@@ -1991,7 +2087,7 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                       </select>
                       <Show when={task.sessionId}>
                         <span
-                          {...stylex.props(
+                          {...stylex.attrs(
                             styles.badge,
                             task.handoffState === 'agent'
                               ? styles.badgeAccent
@@ -2002,22 +2098,22 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                         </span>
                       </Show>
                       <Show when={task.modelId}>
-                        <span {...stylex.props(styles.badge)}>{task.modelId}</span>
+                        <span {...stylex.attrs(styles.badge)}>{task.modelId}</span>
                       </Show>
                       <Show when={task.autoTurnsUsed > 0}>
-                        <span {...stylex.props(styles.badge)}>
+                        <span {...stylex.attrs(styles.badge)}>
                           轮次 {task.autoTurnsUsed}/{profile()?.maxAutoTurnsPerTask ?? 5}
                         </span>
                       </Show>
                       <Show when={task.workspaceCwd}>
-                        <span {...stylex.props(styles.badge)}>
+                        <span {...stylex.attrs(styles.badge)}>
                           {getWorkspaceLabel(task.workspaceCwd)}
                         </span>
                       </Show>
                     </div>
-                    <div {...stylex.props(styles.cardActions)}>
+                    <div {...stylex.attrs(styles.cardActions)}>
                       <button
-                        {...stylex.props(styles.linkBtn)}
+                        {...stylex.attrs(styles.linkBtn)}
                         type="button"
                         onClick={() => void openTaskReceipt(task.id)}
                       >
@@ -2025,7 +2121,7 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                       </button>
                       <Show when={task.workspaceCwd && task.sessionId}>
                         <button
-                          {...stylex.props(styles.smallBtn)}
+                          {...stylex.attrs(styles.smallBtn)}
                           type="button"
                           onClick={() =>
                             props.onOpenProjectSession(
@@ -2040,7 +2136,7 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                       </Show>
                       <Show when={task.sessionId && task.handoffState === 'agent'}>
                         <button
-                          {...stylex.props(styles.smallBtn)}
+                          {...stylex.attrs(styles.smallBtn)}
                           type="button"
                           onClick={() => void handleControlTask(task, 'pause')}
                         >
@@ -2049,7 +2145,7 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                       </Show>
                       <Show when={task.sessionId && task.handoffState !== 'agent'}>
                         <button
-                          {...stylex.props(styles.smallBtn, styles.primaryBtn)}
+                          {...stylex.attrs(styles.smallBtn, styles.primaryBtn)}
                           type="button"
                           onClick={() => void handleControlTask(task, 'resume')}
                         >
@@ -2058,7 +2154,7 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                       </Show>
                       <Show when={task.sessionId}>
                         <button
-                          {...stylex.props(styles.smallBtn, styles.dangerBtn)}
+                          {...stylex.attrs(styles.smallBtn, styles.dangerBtn)}
                           type="button"
                           onClick={() => void handleControlTask(task, 'stop')}
                         >
@@ -2066,7 +2162,7 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                         </button>
                       </Show>
                       <button
-                        {...stylex.props(styles.smallBtn)}
+                        {...stylex.attrs(styles.smallBtn)}
                         type="button"
                         onClick={() => void handleDeleteTask(task.id)}
                       >
@@ -2079,15 +2175,15 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
             </Show>
 
             <Show when={events().length > 0}>
-              <div {...stylex.props(styles.sectionHeading)}>最近里程碑动态</div>
+              <div {...stylex.attrs(styles.sectionHeading)}>最近里程碑动态</div>
               <For each={events().slice(0, 8)}>
                 {(ev) => (
-                  <div {...stylex.props(styles.card)}>
-                    <div {...stylex.props(styles.cardSummary)}>{ev.summary}</div>
+                  <div {...stylex.attrs(styles.card)}>
+                    <div {...stylex.attrs(styles.cardSummary)}>{ev.summary}</div>
                     <Show when={ev.workspaceCwd && ev.sessionId}>
                       <div>
                         <button
-                          {...stylex.props(styles.linkBtn)}
+                          {...stylex.attrs(styles.linkBtn)}
                           type="button"
                           onClick={() =>
                             props.onOpenProjectSession(
@@ -2107,24 +2203,24 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
             </Show>
 
             <Show when={closedTasks().length > 0}>
-              <div {...stylex.props(styles.sectionHeading)}>已完成 / 已取消 ({closedTasks().length})</div>
+              <div {...stylex.attrs(styles.sectionHeading)}>已完成 / 已取消 ({closedTasks().length})</div>
               <For each={closedTasks().slice(0, 10)}>
                 {(task) => (
-                  <div {...stylex.props(styles.card)}>
-                    <div {...stylex.props(styles.cardHeader)}>
-                      <div {...stylex.props(styles.cardTitle)}>{task.title}</div>
-                      <span {...stylex.props(styles.badge)}>{STATUS_LABELS[task.status]}</span>
+                  <div {...stylex.attrs(styles.card)}>
+                    <div {...stylex.attrs(styles.cardHeader)}>
+                      <div {...stylex.attrs(styles.cardTitle)}>{task.title}</div>
+                      <span {...stylex.attrs(styles.badge)}>{STATUS_LABELS[task.status]}</span>
                     </div>
-                    <div {...stylex.props(styles.cardActions)}>
+                    <div {...stylex.attrs(styles.cardActions)}>
                       <button
-                        {...stylex.props(styles.smallBtn)}
+                        {...stylex.attrs(styles.smallBtn)}
                         type="button"
                         onClick={() => void handleUpdateTaskStatus(task, 'todo')}
                       >
                         重新打开
                       </button>
                       <button
-                        {...stylex.props(styles.smallBtn)}
+                        {...stylex.attrs(styles.smallBtn)}
                         type="button"
                         onClick={() => void handleDeleteTask(task.id)}
                       >
@@ -2140,18 +2236,18 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
           {/* Memories Tab */}
           <Show when={sideTab() === 'memories'}>
             <form
-              {...stylex.props(styles.quickAddBox)}
+              {...stylex.attrs(styles.quickAddBox)}
               onSubmit={(ev) => void handleCreateMemory(ev)}
             >
               <input
-                {...stylex.props(styles.input)}
+                {...stylex.attrs(styles.input)}
                 placeholder="记录长期偏好、规则或关键事实…"
                 value={newMemoryContent()}
                 onInput={(ev) => setNewMemoryContent(ev.currentTarget.value)}
               />
-              <div {...stylex.props(styles.formRow)}>
+              <div {...stylex.attrs(styles.formRow)}>
                 <select
-                  {...stylex.props(styles.select)}
+                  {...stylex.attrs(styles.select)}
                   value={newMemoryCategory()}
                   onChange={(ev) =>
                     setNewMemoryCategory(ev.currentTarget.value as PersonalMemoryCategory)
@@ -2161,7 +2257,7 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                     {(cat) => <option value={cat}>{MEMORY_CATEGORY_LABELS[cat]}</option>}
                   </For>
                 </select>
-                <button {...stylex.props(styles.smallBtn, styles.primaryBtn)} type="submit">
+                <button {...stylex.attrs(styles.smallBtn, styles.primaryBtn)} type="submit">
                   记住
                 </button>
               </div>
@@ -2170,45 +2266,45 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
             <Show
               when={memories().length > 0}
               fallback={
-                <div {...stylex.props(styles.emptySide)}>
+                <div {...stylex.attrs(styles.emptySide)}>
                   暂无长期记忆。添加后的条目会在每次对话时自动注入 Personal Agent 的上下文。
                 </div>
               }
             >
               <For each={memories()}>
                 {(mem: PersonalMemoryItem) => (
-                  <div {...stylex.props(styles.card)}>
-                    <div {...stylex.props(styles.cardHeader)}>
-                      <span {...stylex.props(styles.badge, styles.badgeAccent)}>
+                  <div {...stylex.attrs(styles.card)}>
+                    <div {...stylex.attrs(styles.cardHeader)}>
+                      <span {...stylex.attrs(styles.badge, styles.badgeAccent)}>
                         {MEMORY_CATEGORY_LABELS[mem.category]}
                       </span>
                       <button
-                        {...stylex.props(styles.smallBtn)}
+                        {...stylex.attrs(styles.smallBtn)}
                         type="button"
                         onClick={() => void handleDeleteMemory(mem.id)}
                       >
                         移除
                       </button>
                     </div>
-                    <div {...stylex.props(styles.cardSummary)}>{mem.content}</div>
+                    <div {...stylex.attrs(styles.cardSummary)}>{mem.content}</div>
                   </div>
                 )}
               </For>
             </Show>
 
             <Show when={summaries().length > 0}>
-              <div {...stylex.props(styles.sectionHeading)}>
+              <div {...stylex.attrs(styles.sectionHeading)}>
                 历史对话滚动摘要 ({summaries().length})
               </div>
               <For each={summaries()}>
                 {(sum) => (
-                  <div {...stylex.props(styles.card)}>
-                    <div {...stylex.props(styles.cardMeta)}>
-                      <span {...stylex.props(styles.badge)}>
+                  <div {...stylex.attrs(styles.card)}>
+                    <div {...stylex.attrs(styles.cardMeta)}>
+                      <span {...stylex.attrs(styles.badge)}>
                         Turns #{sum.startTurnIndex + 1}–{sum.endTurnIndex + 1}
                       </span>
                     </div>
-                    <div {...stylex.props(styles.cardSummary)}>{sum.summary}</div>
+                    <div {...stylex.attrs(styles.cardSummary)}>{sum.summary}</div>
                   </div>
                 )}
               </For>
@@ -2220,39 +2316,39 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
       {/* Task Execution Receipt Drawer (lightweight Jira-style issue detail) */}
       <Show when={receiptOpenId()}>
         <div
-          {...stylex.props(styles.drawerBackdrop)}
+          {...stylex.attrs(styles.drawerBackdrop)}
           onClick={() => {
             setReceiptOpenId(null);
             setReceiptData(null);
           }}
         >
-          <div {...stylex.props(styles.drawerPanel)} onClick={(ev) => ev.stopPropagation()}>
-            <div {...stylex.props(styles.drawerHeader)}>
+          <div {...stylex.attrs(styles.drawerPanel)} onClick={(ev) => ev.stopPropagation()}>
+            <div {...stylex.attrs(styles.drawerHeader)}>
               <div>
-                <h3 {...stylex.props(styles.agentTitle)}>
+                <h3 {...stylex.attrs(styles.agentTitle)}>
                   {receiptData()?.task.title ?? '任务执行回执'}
                 </h3>
                 <Show when={receiptData()?.task}>
                   {(t) => (
-                    <div {...stylex.props(styles.cardMeta)}>
-                      <span {...stylex.props(styles.badge, styles.badgeAccent)}>
+                    <div {...stylex.attrs(styles.cardMeta)}>
+                      <span {...stylex.attrs(styles.badge, styles.badgeAccent)}>
                         {STATUS_LABELS[t().status]}
                       </span>
                       <Show when={t().workspaceCwd}>
-                        <span {...stylex.props(styles.badge)}>
+                        <span {...stylex.attrs(styles.badge)}>
                           {getWorkspaceLabel(t().workspaceCwd)}
                         </span>
                       </Show>
                       <Show when={t().modelId}>
-                        <span {...stylex.props(styles.badge)}>模型：{t().modelId}</span>
+                        <span {...stylex.attrs(styles.badge)}>模型：{t().modelId}</span>
                       </Show>
                     </div>
                   )}
                 </Show>
               </div>
-              <div {...stylex.props(styles.headerActions)}>
+              <div {...stylex.attrs(styles.headerActions)}>
                 <button
-                  {...stylex.props(styles.smallBtn)}
+                  {...stylex.attrs(styles.smallBtn)}
                   type="button"
                   onClick={() => {
                     const id = receiptOpenId();
@@ -2262,7 +2358,7 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                   刷新
                 </button>
                 <button
-                  {...stylex.props(styles.smallBtn)}
+                  {...stylex.attrs(styles.smallBtn)}
                   type="button"
                   onClick={() => {
                     setReceiptOpenId(null);
@@ -2274,18 +2370,18 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
               </div>
             </div>
 
-            <div {...stylex.props(styles.drawerBody)}>
+            <div {...stylex.attrs(styles.drawerBody)}>
               <Show when={receiptLoading() && !receiptData()}>
-                <div {...stylex.props(styles.emptySide)}>正在加载执行回执…</div>
+                <div {...stylex.attrs(styles.emptySide)}>正在加载执行回执…</div>
               </Show>
 
               <Show when={receiptData()}>
                 {(data) => (
                   <>
-                    <div {...stylex.props(styles.cardActions)}>
+                    <div {...stylex.attrs(styles.cardActions)}>
                       <Show when={data().task.status !== 'done'}>
                         <button
-                          {...stylex.props(styles.smallBtn, styles.primaryBtn)}
+                          {...stylex.attrs(styles.smallBtn, styles.primaryBtn)}
                           type="button"
                           onClick={() =>
                             void handleUpdateTaskStatus(data().task, 'done').then(() =>
@@ -2298,7 +2394,7 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                       </Show>
                       <Show when={data().task.workspaceCwd && data().task.sessionId}>
                         <button
-                          {...stylex.props(styles.linkBtn)}
+                          {...stylex.attrs(styles.linkBtn)}
                           type="button"
                           onClick={() => {
                             const t = data().task;
@@ -2316,8 +2412,8 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                     </div>
 
                     <Show when={data().task.lastReceiptText}>
-                      <div {...stylex.props(styles.receiptSection)}>
-                        <div {...stylex.props(styles.sectionHeading)}>最新执行回执</div>
+                      <div {...stylex.attrs(styles.receiptSection)}>
+                        <div {...stylex.attrs(styles.sectionHeading)}>最新执行回执</div>
                         <ChatHostProvider
                           host={{
                             workspaceName: () => getWorkspaceLabel(data().task.workspaceCwd),
@@ -2329,25 +2425,25 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                     </Show>
 
                     <Show when={data().events.length > 0}>
-                      <div {...stylex.props(styles.receiptSection)}>
-                        <div {...stylex.props(styles.sectionHeading)}>执行时间线</div>
+                      <div {...stylex.attrs(styles.receiptSection)}>
+                        <div {...stylex.attrs(styles.sectionHeading)}>执行时间线</div>
                         <For each={data().events}>
-                          {(ev) => <div {...stylex.props(styles.cardSummary)}>• {ev.summary}</div>}
+                          {(ev) => <div {...stylex.attrs(styles.cardSummary)}>• {ev.summary}</div>}
                         </For>
                       </div>
                     </Show>
 
                     <Show when={data().session && data().session!.turns.length > 0}>
-                      <div {...stylex.props(styles.receiptSection)}>
-                        <div {...stylex.props(styles.sectionHeading)}>
+                      <div {...stylex.attrs(styles.receiptSection)}>
+                        <div {...stylex.attrs(styles.sectionHeading)}>
                           关联会话记录 ({data().session!.turns.length} 条)
                         </div>
                         <For each={data().session!.turns}>
                           {(turn) => (
-                            <div {...stylex.props(styles.receiptTurnCard)}>
-                              <div {...stylex.props(styles.cardMeta)}>
+                            <div {...stylex.attrs(styles.receiptTurnCard)}>
+                              <div {...stylex.attrs(styles.cardMeta)}>
                                 <span
-                                  {...stylex.props(
+                                  {...stylex.attrs(
                                     styles.badge,
                                     turn.role === 'assistant' && styles.badgeAccent
                                   )}
@@ -2358,7 +2454,7 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                                   <span>调用 {turn.toolCalls!.length} 个工具</span>
                                 </Show>
                                 <Show when={turn.isStreaming}>
-                                  <span {...stylex.props(styles.badge, styles.badgeWarn)}>
+                                  <span {...stylex.attrs(styles.badge, styles.badgeWarn)}>
                                     执行中…
                                   </span>
                                 </Show>

@@ -132,6 +132,8 @@ export type PersonalApprovalStatus =
   | 'pending'
   | 'approved'
   | 'rejected'
+  // The agent received the approved instruction; the external side effect is unconfirmed.
+  | 'dispatched'
   | 'executed'
   | 'failed';
 
@@ -234,6 +236,13 @@ export interface PersonalMemoryItem {
   updatedAt: number;
 }
 
+export interface PersonalPastChatItem {
+  sessionId: string;
+  title: string;
+  updatedAt: number;
+  turnCount: number;
+}
+
 export interface PersonalAgentStatePayload {
   profile: PersonalAgentProfile;
   connectionState: AcpConnectionState;
@@ -246,6 +255,7 @@ export interface PersonalAgentStatePayload {
   memories: PersonalMemoryItem[];
   events: PersonalAgentMilestoneEvent[];
   summaries: PersonalConversationSummary[];
+  pastChats?: PersonalPastChatItem[];
 }
 
 export type DaemonRpcMethod =
@@ -280,6 +290,8 @@ export type DaemonRpcMethod =
   | 'personalAgent/updateProfile'
   | 'personalAgent/send'
   | 'personalAgent/cancel'
+  | 'personalAgent/newChat'
+  | 'personalAgent/switchChat'
   | 'personalAgent/configSetOption'
   | 'personalAgent/tasks/create'
   | 'personalAgent/tasks/update'
@@ -376,6 +388,8 @@ export interface DaemonRpcRequestMap {
     displayPrompt: string;
   };
   'personalAgent/cancel': { personalAgentId?: string };
+  'personalAgent/newChat': { personalAgentId?: string };
+  'personalAgent/switchChat': { personalAgentId?: string; sessionId: string };
   'personalAgent/configSetOption': {
     personalAgentId?: string;
     configId: string;
@@ -442,6 +456,7 @@ export interface DaemonRpcResponseMap {
     sessionConfig: SessionConfigState | null;
     slashCommands: SlashCommandItem[];
     gitBranch: string | null;
+    githubRepo?: string | null;
     keepalivePaused: boolean;
   };
   'sessions/sync': { sessions: PersistedSession[] };
@@ -497,6 +512,14 @@ export interface DaemonRpcResponseMap {
   'personalAgent/updateProfile': { profile: PersonalAgentProfile };
   'personalAgent/send': { ok: true; sessionId: string };
   'personalAgent/cancel': { ok: true };
+  'personalAgent/newChat': {
+    session: PersistedSession;
+    pastChats: PersonalPastChatItem[];
+  };
+  'personalAgent/switchChat': {
+    session: PersistedSession | null;
+    pastChats: PersonalPastChatItem[];
+  };
   'personalAgent/configSetOption': { sessionConfig: SessionConfigState | null };
   'personalAgent/tasks/create': { task: PersonalTaskItem };
   'personalAgent/tasks/update': { task: PersonalTaskItem };
@@ -528,6 +551,192 @@ export interface DaemonRpcResponseMap {
  */
 export const AgentIdSchema = Schema.Literals(['agy', 'pi', 'omp']);
 export const UsageRangeSchema = Schema.Literals(['day', 'week', 'month']);
+export const PersonalTaskStatusSchema = Schema.Literals([
+  'todo',
+  'in_progress',
+  'waiting_approval',
+  'blocked',
+  'done',
+  'cancelled',
+]);
+export const PersonalTaskPrioritySchema = Schema.Literals(['low', 'medium', 'high']);
+export const PersonalApprovalKindSchema = Schema.Literals([
+  'project_session_dispatch',
+  'create_task',
+  'reply_draft',
+  'custom',
+]);
+export const PersonalMemoryCategorySchema = Schema.Literals([
+  'preference',
+  'fact',
+  'rule',
+  'summary',
+]);
+
+const EmptyParamsSchema = Schema.Struct({});
+const CwdParamsSchema = Schema.Struct({ cwd: Schema.String });
+const CwdAgentParamsSchema = Schema.Struct({ cwd: Schema.String, agentId: AgentIdSchema });
+const SessionLocatorParamsSchema = Schema.Struct({
+  cwd: Schema.String,
+  agentId: AgentIdSchema,
+  sessionId: Schema.String,
+});
+const WorkspaceSessionParamsSchema = Schema.Struct({
+  workspaceKey: Schema.String,
+  agentId: AgentIdSchema,
+  sessionId: Schema.String,
+});
+const IdParamsSchema = Schema.Struct({ id: Schema.String });
+const PersonalAgentIdParamsSchema = Schema.Struct({
+  personalAgentId: Schema.optional(Schema.String),
+});
+const PromptPayloadSchema = Schema.Union([
+  Schema.String,
+  Schema.mutable(Schema.Array(Schema.Unknown)),
+]);
+const RecordUnknownSchema = Schema.Record(Schema.String, Schema.Unknown);
+
+export const DaemonRpcRequestSchemas = {
+  'workspace/init': Schema.Struct({
+    cwd: Schema.String,
+    agentId: Schema.optional(AgentIdSchema),
+  }),
+  'sessions/sync': CwdAgentParamsSchema,
+  'sessions/listAll': CwdParamsSchema,
+  'sessions/create': CwdAgentParamsSchema,
+  'sessions/load': SessionLocatorParamsSchema,
+  'sessions/delete': SessionLocatorParamsSchema,
+  'prompt/send': Schema.Struct({
+    cwd: Schema.String,
+    agentId: AgentIdSchema,
+    sessionId: Schema.String,
+    prompt: PromptPayloadSchema,
+    displayPrompt: Schema.String,
+    skillRefs: Schema.optional(Schema.mutable(Schema.Array(Schema.Unknown))),
+    historyRefs: Schema.optional(Schema.mutable(Schema.Array(Schema.Unknown))),
+  }),
+  'prompt/cancel': SessionLocatorParamsSchema,
+  'config/setOption': Schema.Struct({
+    cwd: Schema.String,
+    agentId: AgentIdSchema,
+    sessionId: Schema.String,
+    configId: Schema.String,
+    value: Schema.String,
+  }),
+  'config/update': Schema.Struct({
+    patch: RecordUnknownSchema,
+  }),
+  'keepalive/togglePause': Schema.Struct({
+    cwd: Schema.optional(Schema.String),
+    paused: Schema.optional(Schema.Boolean),
+  }),
+  'keepalive/session': Schema.Struct({
+    workspaceKey: Schema.String,
+    agentId: AgentIdSchema,
+    sessionId: Schema.String,
+    enabled: Schema.Boolean,
+  }),
+  'keepalive/bulk': Schema.Struct({ enabled: Schema.Boolean }),
+  'quota/get': Schema.Struct({
+    cwd: Schema.String,
+    modelId: Schema.optional(Schema.String),
+    force: Schema.optional(Schema.Boolean),
+  }),
+  'quotas/refresh': EmptyParamsSchema,
+  'git/branch': CwdParamsSchema,
+  'slashCommands/get': CwdAgentParamsSchema,
+  'dashboard/get': Schema.Struct({
+    range: Schema.optional(UsageRangeSchema),
+  }),
+  'dashboard/focus': WorkspaceSessionParamsSchema,
+  'dashboard/updateConfig': Schema.Struct({
+    keepaliveAgents: Schema.optional(Schema.mutable(Schema.Array(AgentIdSchema))),
+    keepaliveIntervalSeconds: Schema.optional(Schema.Number),
+    keepaliveMaxDurationMinutes: Schema.optional(Schema.Number),
+  }),
+  'workspaces/list': EmptyParamsSchema,
+  'workspaces/add': CwdParamsSchema,
+  'workspaces/remove': CwdParamsSchema,
+  'pairing/get': EmptyParamsSchema,
+  'pairing/setLan': Schema.Struct({ enabled: Schema.Boolean }),
+  'pairing/createToken': Schema.Struct({ label: Schema.optional(Schema.String) }),
+  'pairing/revokeToken': Schema.Struct({ id: Schema.String.check(Schema.isMinLength(1)) }),
+  'personalAgent/get': PersonalAgentIdParamsSchema,
+  'personalAgent/updateProfile': Schema.Struct({
+    personalAgentId: Schema.optional(Schema.String),
+    name: Schema.optional(Schema.String),
+    persona: Schema.optional(Schema.String),
+    backendAgentId: Schema.optional(AgentIdSchema),
+    autoApproveProjectDispatch: Schema.optional(Schema.Boolean),
+    autoApproveWorkspaces: Schema.optional(Schema.mutable(Schema.Array(Schema.String))),
+    maxAutoTurnsPerTask: Schema.optional(Schema.Number),
+    dispatchCooldownSeconds: Schema.optional(Schema.Number),
+  }),
+  'personalAgent/send': Schema.Struct({
+    personalAgentId: Schema.optional(Schema.String),
+    prompt: PromptPayloadSchema,
+    displayPrompt: Schema.String,
+  }),
+  'personalAgent/cancel': PersonalAgentIdParamsSchema,
+  'personalAgent/newChat': PersonalAgentIdParamsSchema,
+  'personalAgent/switchChat': Schema.Struct({
+    personalAgentId: Schema.optional(Schema.String),
+    sessionId: Schema.String.check(Schema.isMinLength(1)),
+  }),
+  'personalAgent/configSetOption': Schema.Struct({
+    personalAgentId: Schema.optional(Schema.String),
+    configId: Schema.String,
+    value: Schema.String,
+  }),
+  'personalAgent/tasks/create': Schema.Struct({
+    personalAgentId: Schema.optional(Schema.String),
+    title: Schema.String,
+    description: Schema.optional(Schema.String),
+    status: Schema.optional(PersonalTaskStatusSchema),
+    priority: Schema.optional(PersonalTaskPrioritySchema),
+    workspaceCwd: Schema.optional(Schema.NullOr(Schema.String)),
+    dueAt: Schema.optional(Schema.NullOr(Schema.Number)),
+  }),
+  'personalAgent/tasks/update': Schema.Struct({
+    id: Schema.String,
+    title: Schema.optional(Schema.String),
+    description: Schema.optional(Schema.String),
+    status: Schema.optional(PersonalTaskStatusSchema),
+    priority: Schema.optional(PersonalTaskPrioritySchema),
+    workspaceCwd: Schema.optional(Schema.NullOr(Schema.String)),
+    sessionId: Schema.optional(Schema.NullOr(Schema.String)),
+    backendAgentId: Schema.optional(Schema.NullOr(AgentIdSchema)),
+    dueAt: Schema.optional(Schema.NullOr(Schema.Number)),
+  }),
+  'personalAgent/tasks/delete': IdParamsSchema,
+  'personalAgent/tasks/control': Schema.Struct({
+    id: Schema.String,
+    action: Schema.Literals(['pause', 'resume', 'takeover', 'stop']),
+  }),
+  'personalAgent/tasks/getReceipt': IdParamsSchema,
+  'personalAgent/approvals/create': Schema.Struct({
+    personalAgentId: Schema.optional(Schema.String),
+    kind: PersonalApprovalKindSchema,
+    title: Schema.String,
+    summary: Schema.optional(Schema.String),
+    payload: Schema.optional(RecordUnknownSchema),
+  }),
+  'personalAgent/approvals/decide': Schema.Struct({
+    id: Schema.String,
+    decision: Schema.Literals(['approve', 'reject']),
+    decisionNote: Schema.optional(Schema.String),
+    editedPayload: Schema.optional(RecordUnknownSchema),
+    force: Schema.optional(Schema.Boolean),
+  }),
+  'personalAgent/memories/create': Schema.Struct({
+    personalAgentId: Schema.optional(Schema.String),
+    category: Schema.optional(PersonalMemoryCategorySchema),
+    content: Schema.String,
+    pinned: Schema.optional(Schema.Boolean),
+  }),
+  'personalAgent/memories/delete': IdParamsSchema,
+  'personalAgent/summaries/compact': PersonalAgentIdParamsSchema,
+} as const satisfies Record<DaemonRpcMethod, Schema.Top>;
 export const DaemonRpcMethodSchema = Schema.Literals([
   'workspace/init',
   'sessions/sync',
@@ -560,6 +769,8 @@ export const DaemonRpcMethodSchema = Schema.Literals([
   'personalAgent/updateProfile',
   'personalAgent/send',
   'personalAgent/cancel',
+  'personalAgent/newChat',
+  'personalAgent/switchChat',
   'personalAgent/configSetOption',
   'personalAgent/tasks/create',
   'personalAgent/tasks/update',

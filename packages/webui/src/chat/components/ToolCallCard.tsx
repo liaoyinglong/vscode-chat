@@ -235,23 +235,23 @@ export function ToolCallCard(props: {
       case 'completed':
         return (
           <span
-            {...stylex.props(styles.groupDot, styles.dotDone)}
+            {...stylex.attrs(styles.groupDot, styles.dotDone)}
             title="completed"
             aria-label="completed"
           />
         );
       case 'failed':
         return (
-          <span {...stylex.props(styles.statusBadge, styles.statusFailed)}>failed</span>
+          <span {...stylex.attrs(styles.statusBadge, styles.statusFailed)}>failed</span>
         );
       case 'in_progress':
       case 'pending':
         return (
-          <span {...stylex.props(styles.statusBadge, styles.statusRunning)}>running</span>
+          <span {...stylex.attrs(styles.statusBadge, styles.statusRunning)}>running</span>
         );
       default:
         return (
-          <span {...stylex.props(styles.statusBadge)}>
+          <span {...stylex.attrs(styles.statusBadge)}>
             {props.item.status ?? props.item.kind ?? 'tool'}
           </span>
         );
@@ -260,7 +260,7 @@ export function ToolCallCard(props: {
 
   return (
     <div
-      {...stylex.props(
+      {...stylex.attrs(
         styles.card,
         props.embedded && styles.cardEmbedded,
         props.showDivider && styles.cardDivider,
@@ -268,38 +268,38 @@ export function ToolCallCard(props: {
       )}
     >
       <div
-        {...stylex.props(styles.header)}
+        {...stylex.attrs(styles.header)}
         onClick={() => props.onOpenDetails?.()}
       >
-        <div {...stylex.props(styles.left)}>
+        <div {...stylex.attrs(styles.left)}>
           <Show when={props.isChild}>
-            <span {...stylex.props(styles.childGuide)} aria-hidden="true" />
+            <span {...stylex.attrs(styles.childGuide)} aria-hidden="true" />
           </Show>
           {renderStatus()}
           <Show when={formatted().badge}>
-            {(badge) => <span {...stylex.props(styles.toolBadge)}>{badge()}</span>}
+            {(badge) => <span {...stylex.attrs(styles.toolBadge)}>{badge()}</span>}
           </Show>
           <span
-            {...stylex.props(styles.title)}
+            {...stylex.attrs(styles.title)}
             title={formatted().fullTitle ?? props.item.title}
           >
             {formatted().title}
           </span>
         </div>
-        <div {...stylex.props(styles.actions)}>
+        <div {...stylex.attrs(styles.actions)}>
           <Show when={props.childCount && props.childCount > 0}>
             <button
               type="button"
-              aria-expanded={props.childrenOpen}
+              aria-expanded={props.childrenOpen ? 'true' : 'false'}
               title={props.childrenOpen ? 'Collapse sub-calls' : 'Expand sub-calls'}
-              {...stylex.props(styles.actionBtn, styles.subCallsBtn)}
+              {...stylex.attrs(styles.actionBtn, styles.subCallsBtn)}
               onClick={(e) => {
                 e.stopPropagation();
                 props.onToggleChildren?.();
               }}
             >
               <span>{props.childCount}</span>
-              <span {...stylex.props(styles.chevron, props.childrenOpen && styles.chevronOpen)}>
+              <span {...stylex.attrs(styles.chevron, props.childrenOpen && styles.chevronOpen)}>
                 <ChevronDownIcon size={11} />
               </span>
             </button>
@@ -308,7 +308,7 @@ export function ToolCallCard(props: {
             {(diff) => (
               <button
                 type="button"
-                {...stylex.props(styles.actionBtn)}
+                {...stylex.attrs(styles.actionBtn)}
                 onClick={(e) => {
                   e.stopPropagation();
                   host.openDiff?.({
@@ -326,7 +326,7 @@ export function ToolCallCard(props: {
           <Show when={!props.item.diff && fileRef() && host.openFile}>
             <button
               type="button"
-              {...stylex.props(styles.actionBtn)}
+              {...stylex.attrs(styles.actionBtn)}
               onClick={(e) => {
                 e.stopPropagation();
                 const ref = fileRef();
@@ -338,7 +338,7 @@ export function ToolCallCard(props: {
               Open
             </button>
           </Show>
-          <span {...stylex.props(styles.detailsHint)}>Details</span>
+          <span {...stylex.attrs(styles.detailsHint)}>Details</span>
         </div>
       </div>
     </div>
@@ -360,13 +360,19 @@ function GroupedToolEntryRow(props: {
 
   const [childrenOpen, setChildrenOpen] = createSignal(isActiveOrFailed());
 
-  createEffect(() => {
-    if (isActiveOrFailed()) {
-      setChildrenOpen(true);
-    } else if (props.entry.item.status === 'completed') {
-      setChildrenOpen(false);
+  createEffect(
+    () => ({
+      activeOrFailed: isActiveOrFailed(),
+      status: props.entry.item.status,
+    }),
+    ({ activeOrFailed, status }) => {
+      if (activeOrFailed) {
+        setChildrenOpen(true);
+      } else if (status === 'completed') {
+        setChildrenOpen(false);
+      }
     }
-  });
+  );
 
   return (
     <>
@@ -405,9 +411,12 @@ export function ToolCallGroup(props: {
 }) {
   const [open, setOpen] = createSignal(Boolean(props.defaultExpanded));
 
-  createEffect(() => {
-    setOpen(Boolean(props.defaultExpanded));
-  });
+  createEffect(
+    () => Boolean(props.defaultExpanded),
+    (expanded) => {
+      setOpen(expanded);
+    }
+  );
 
   const groupedEntries = createMemo(() => groupCodemodeToolCalls(props.items));
 
@@ -455,34 +464,34 @@ export function ToolCallGroup(props: {
   };
 
   return (
-    <div {...stylex.props(styles.group)}>
+    <div {...stylex.attrs(styles.group)}>
       <button
         type="button"
-        aria-expanded={open()}
-        {...stylex.props(styles.groupToggle)}
+        aria-expanded={open() ? 'true' : 'false'}
+        {...stylex.attrs(styles.groupToggle)}
         onClick={() => {
           const next = !open();
           setOpen(next);
           props.onToggleOpen?.(next);
         }}
       >
-        <div {...stylex.props(styles.groupLeft)}>
-          <span {...stylex.props(styles.groupDot, dotStyle())} />
-          <span {...stylex.props(styles.groupTitle)}>{summaryTitle()}</span>
+        <div {...stylex.attrs(styles.groupLeft)}>
+          <span {...stylex.attrs(styles.groupDot, dotStyle())} />
+          <span {...stylex.attrs(styles.groupTitle)}>{summaryTitle()}</span>
           <Show when={summaryMeta()}>
-            <span {...stylex.props(styles.groupMeta)}>{summaryMeta()}</span>
+            <span {...stylex.attrs(styles.groupMeta)}>{summaryMeta()}</span>
           </Show>
         </div>
-        <span {...stylex.props(styles.groupRight)}>
+        <span {...stylex.attrs(styles.groupRight)}>
           <span>{open() ? 'Hide' : 'Show'}</span>
-          <span {...stylex.props(styles.chevron, open() && styles.chevronOpen)}>
+          <span {...stylex.attrs(styles.chevron, open() && styles.chevronOpen)}>
             <ChevronDownIcon size={12} />
           </span>
         </span>
       </button>
 
       <Show when={open()}>
-        <div {...stylex.props(styles.groupList)}>
+        <div {...stylex.attrs(styles.groupList)}>
           <For each={groupedEntries()}>
             {(entry, idx) => (
               <GroupedToolEntryRow

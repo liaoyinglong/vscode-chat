@@ -223,26 +223,31 @@ export function ActiveStepsBar(props: { turns: readonly ChatTurn[] }) {
     return `${current.turnId}:${current.toolCallId}:${signature}`;
   });
 
-  createEffect(() => {
-    const current = activeSteps();
-    const key = stepsKey();
-    if (!current || !key) {
-      lastSeenKey = null;
-      lastStreaming = false;
-      return;
+  createEffect(
+    () => ({
+      current: activeSteps(),
+      key: stepsKey(),
+      mobile: isMobile(),
+    }),
+    ({ current, key, mobile }) => {
+      if (!current || !key) {
+        lastSeenKey = null;
+        lastStreaming = false;
+        return;
+      }
+      const streaming = current.isTurnStreaming;
+      if (key !== lastSeenKey) {
+        lastSeenKey = key;
+        // On mobile always start collapsed; on desktop only auto-expand while actively streaming.
+        setExpanded(streaming && !mobile);
+        setDismissedKey(null);
+      } else if (lastStreaming && !streaming) {
+        // Auto-collapse once the turn finishes so stale in_progress steps don't linger expanded.
+        setExpanded(false);
+      }
+      lastStreaming = streaming;
     }
-    const streaming = current.isTurnStreaming;
-    if (key !== lastSeenKey) {
-      lastSeenKey = key;
-      // On mobile always start collapsed; on desktop only auto-expand while actively streaming.
-      setExpanded(streaming && !isMobile());
-      setDismissedKey(null);
-    } else if (lastStreaming && !streaming) {
-      // Auto-collapse once the turn finishes so stale in_progress steps don't linger expanded.
-      setExpanded(false);
-    }
-    lastStreaming = streaming;
-  });
+  );
 
   const visibleSteps = createMemo(() => {
     const current = activeSteps();
@@ -284,32 +289,32 @@ export function ActiveStepsBar(props: { turns: readonly ChatTurn[] }) {
   return (
     <Show when={visibleSteps()}>
       {(current) => (
-        <div {...stylex.props(styles.wrapper)} data-active-steps-bar="">
-          <div {...stylex.props(styles.box)}>
-            <div {...stylex.props(styles.header)}>
+        <div {...stylex.attrs(styles.wrapper)} data-active-steps-bar="">
+          <div {...stylex.attrs(styles.box)}>
+            <div {...stylex.attrs(styles.header)}>
               <button
                 type="button"
-                {...stylex.props(styles.headerToggle)}
+                {...stylex.attrs(styles.headerToggle)}
                 onClick={() => setExpanded((prev) => !prev)}
-                aria-expanded={expanded()}
+                aria-expanded={expanded() ? 'true' : 'false'}
                 title={expanded() ? 'Collapse steps' : 'Expand steps'}
               >
-                <span {...stylex.props(styles.headerLeft)}>
-                  <span {...stylex.props(styles.headerTitle)}>Steps</span>
-                  <span {...stylex.props(styles.progressBadge)}>
+                <span {...stylex.attrs(styles.headerLeft)}>
+                  <span {...stylex.attrs(styles.headerTitle)}>Steps</span>
+                  <span {...stylex.attrs(styles.progressBadge)}>
                     {doneCount()}/{current().data.steps.length}
                   </span>
                   <Show when={!expanded() && currentSummary()}>
-                    <span {...stylex.props(styles.currentStepSummary)}>{currentSummary()}</span>
+                    <span {...stylex.attrs(styles.currentStepSummary)}>{currentSummary()}</span>
                   </Show>
                 </span>
-                <span {...stylex.props(styles.chevron, expanded() && styles.chevronOpen)}>
+                <span {...stylex.attrs(styles.chevron, expanded() && styles.chevronOpen)}>
                   <ChevronDownIcon size={12} />
                 </span>
               </button>
               <button
                 type="button"
-                {...stylex.props(styles.dismissBtn)}
+                {...stylex.attrs(styles.dismissBtn)}
                 onClick={() => setDismissedKey(stepsKey())}
                 title="Hide steps"
                 aria-label="Hide steps"
@@ -319,12 +324,12 @@ export function ActiveStepsBar(props: { turns: readonly ChatTurn[] }) {
             </div>
 
             <Show when={expanded()}>
-              <div {...stylex.props(styles.list)}>
+              <div {...stylex.attrs(styles.list)}>
                 <For each={current().data.steps}>
                   {(step, idx) => (
-                    <div {...stylex.props(styles.row, idx() === 0 && styles.rowFirst)}>
+                    <div {...stylex.attrs(styles.row, idx() === 0 && styles.rowFirst)}>
                       <span
-                        {...stylex.props(
+                        {...stylex.attrs(
                           styles.stepTitle,
                           step.status === 'done' && styles.stepTitleDone,
                           (step.status === 'pending' || step.status === 'skipped') &&
@@ -338,16 +343,16 @@ export function ActiveStepsBar(props: { turns: readonly ChatTurn[] }) {
                         fallback={
                           <Show
                             when={step.status === 'done'}
-                            fallback={<span {...stylex.props(styles.statusPendingDot)} aria-label={step.status} />}
+                            fallback={<span {...stylex.attrs(styles.statusPendingDot)} aria-label={step.status} />}
                           >
-                            <span {...stylex.props(styles.statusDoneIcon)} aria-label="done">
+                            <span {...stylex.attrs(styles.statusDoneIcon)} aria-label="done">
                               <CheckIcon size={12} />
                             </span>
                           </Show>
                         }
                       >
                         <span
-                          {...stylex.props(
+                          {...stylex.attrs(
                             styles.statusBadge,
                             stepBadgeStyle(step.status, current().isTurnStreaming)
                           )}

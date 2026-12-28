@@ -372,14 +372,14 @@ export function AskQuestionCard(props: {
 
   return (
     <div
-      {...stylex.props(
+      {...stylex.attrs(
         styles.card,
         (props.answered || submitted()) && !hasAnyDisplayChoice() && styles.cardMuted
       )}
     >
-      <div {...stylex.props(styles.header)}>
-        <div {...stylex.props(styles.headerLeft)}>
-          <span {...stylex.props(styles.badge)}>Question</span>
+      <div {...stylex.attrs(styles.header)}>
+        <div {...stylex.attrs(styles.headerLeft)}>
+          <span {...stylex.attrs(styles.badge)}>Question</span>
           <span>
             {props.data.questions.length === 1
               ? 'Choose an option'
@@ -387,26 +387,26 @@ export function AskQuestionCard(props: {
           </span>
         </div>
         <Show when={isLocked()}>
-          <span {...stylex.props(styles.answeredBadge)}>Answered</span>
+          <span {...stylex.attrs(styles.answeredBadge)}>Answered</span>
         </Show>
       </div>
 
       <For each={props.data.questions}>
         {(q, qIdx) => (
-          <div {...stylex.props(styles.questionBlock)}>
-            <div {...stylex.props(styles.questionTitleRow)}>
-              <span {...stylex.props(styles.questionTitle)}>
+          <div {...stylex.attrs(styles.questionBlock)}>
+            <div {...stylex.attrs(styles.questionTitleRow)}>
+              <span {...stylex.attrs(styles.questionTitle)}>
                 <Show when={props.data.questions.length > 1}>
                   <span>{qIdx() + 1}. </span>
                 </Show>
                 {q.question}
               </span>
               <Show when={q.isMultiSelect}>
-                <span {...stylex.props(styles.questionMeta)}>Multi-select</span>
+                <span {...stylex.attrs(styles.questionMeta)}>Multi-select</span>
               </Show>
             </div>
 
-            <div {...stylex.props(styles.optionList)}>
+            <div {...stylex.attrs(styles.optionList)}>
               <For each={q.options}>
                 {(opt, optIdx) => {
                   const parsed = () => splitRecommended(opt);
@@ -415,8 +415,8 @@ export function AskQuestionCard(props: {
                     <button
                       type="button"
                       disabled={isLocked()}
-                      aria-pressed={isSelected()}
-                      {...stylex.props(
+                      aria-pressed={isSelected() ? 'true' : 'false'}
+                      {...stylex.attrs(
                         styles.optionBtn,
                         (displayedSelections()[qIdx()] ?? []).includes(opt) &&
                           styles.optionBtnSelected,
@@ -429,7 +429,7 @@ export function AskQuestionCard(props: {
                       onClick={() => toggleOption(qIdx(), q, opt)}
                     >
                       <span
-                        {...stylex.props(
+                        {...stylex.attrs(
                           styles.optionIndex,
                           (displayedSelections()[qIdx()] ?? []).includes(opt) &&
                             styles.optionIndexSelected
@@ -437,16 +437,16 @@ export function AskQuestionCard(props: {
                       >
                         [{optIdx() + 1}]
                       </span>
-                      <span {...stylex.props(styles.optionLabel)}>{parsed().label}</span>
+                      <span {...stylex.attrs(styles.optionLabel)}>{parsed().label}</span>
                       <Show
                         when={isLocked() && (displayedSelections()[qIdx()] ?? []).includes(opt)}
                         fallback={
                           <Show when={parsed().recommended}>
-                            <span {...stylex.props(styles.recommendedTag)}>Recommended</span>
+                            <span {...stylex.attrs(styles.recommendedTag)}>Recommended</span>
                           </Show>
                         }
                       >
-                        <span {...stylex.props(styles.selectedTag)}>Selected</span>
+                        <span {...stylex.attrs(styles.selectedTag)}>Selected</span>
                       </Show>
                     </button>
                   );
@@ -454,13 +454,13 @@ export function AskQuestionCard(props: {
               </For>
               <Show when={!isLocked() || (displayedOthers()[qIdx()] ?? '').trim().length > 0}>
                 <div
-                  {...stylex.props(
+                  {...stylex.attrs(
                     styles.otherRow,
                     (displayedOthers()[qIdx()] ?? '').trim().length > 0 && styles.otherRowActive
                   )}
                 >
                   <span
-                    {...stylex.props(
+                    {...stylex.attrs(
                       styles.optionIndex,
                       (displayedOthers()[qIdx()] ?? '').trim().length > 0 &&
                         styles.optionIndexSelected
@@ -473,7 +473,7 @@ export function AskQuestionCard(props: {
                     disabled={isLocked()}
                     placeholder="Type a custom answer..."
                     value={displayedOthers()[qIdx()] ?? ''}
-                    {...stylex.props(styles.otherInput)}
+                    {...stylex.attrs(styles.otherInput)}
                     onInput={(e) => updateOtherText(qIdx(), q, e.currentTarget.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.isComposing && canSubmit()) {
@@ -483,7 +483,7 @@ export function AskQuestionCard(props: {
                     }}
                   />
                   <Show when={isLocked() && (displayedOthers()[qIdx()] ?? '').trim().length > 0}>
-                    <span {...stylex.props(styles.selectedTag)}>Selected</span>
+                    <span {...stylex.attrs(styles.selectedTag)}>Selected</span>
                   </Show>
                 </div>
               </Show>
@@ -493,8 +493,8 @@ export function AskQuestionCard(props: {
       </For>
 
       <Show when={!isLocked()}>
-        <div {...stylex.props(styles.footer)}>
-          <span {...stylex.props(styles.footerHint)}>
+        <div {...stylex.attrs(styles.footer)}>
+          <span {...stylex.attrs(styles.footerHint)}>
             {answeredCount() > 0
               ? `${answeredCount()}/${props.data.questions.length} selected`
               : 'Select an option to reply'}
@@ -502,7 +502,7 @@ export function AskQuestionCard(props: {
           <button
             type="button"
             disabled={!canSubmit()}
-            {...stylex.props(
+            {...stylex.attrs(
               styles.sendBtn,
               (props.answered || submitted() || answeredCount() === 0 || !props.onSubmit) &&
                 styles.sendBtnDisabled
@@ -515,7 +515,7 @@ export function AskQuestionCard(props: {
       </Show>
 
       <Show when={isLocked() && props.data.output}>
-        {(output) => <pre {...stylex.props(styles.answerOutput)}>{output()}</pre>}
+        {(output) => <pre {...stylex.attrs(styles.answerOutput)}>{output()}</pre>}
       </Show>
     </div>
   );

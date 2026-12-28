@@ -93,6 +93,7 @@ export interface ChatRootState {
   historySessions: HistorySessionSummary[];
   slashItems: SlashCommandItem[];
   gitBranch: string | null;
+  githubRepo: string | null;
   quota: UsageQuotaState | null;
   sessionConfig: SessionConfigState | null;
   contextUsage: ContextUsageState | null;
@@ -116,14 +117,20 @@ export interface OpenDiffPayload {
 export interface ChatHostBridge {
   /** Current workspace name used to hide redundant cwd labels in tool details. */
   workspaceName?: () => string | null;
+  /** GitHub `owner/repo` slug derived from the workspace origin remote, when available. */
+  githubRepo?: () => string | null;
   /** Open a workspace or local file reference (optional in browser SPA). */
   openFile?: (payload: OpenFilePayload) => void;
   /** Open a file diff view (optional in browser SPA). */
   openDiff?: (payload: OpenDiffPayload) => void;
   /** Search workspace files for @ mentions. */
   searchFiles?: (query: string) => void;
-  /** Resolve dropped file URIs (or file names on macOS) into workspace-relative mention paths. */
-  resolveDroppedFiles?: (payload: { uris: string[]; fileNames?: string[] }) => void;
+  /** Resolve dropped or pasted file URIs (or file names on macOS) into workspace-relative mention paths. */
+  resolveDroppedFiles?: (payload: {
+    uris: string[];
+    fileNames?: string[];
+    source?: 'drag' | 'clipboard';
+  }) => void;
   /** Subscribe to resolved dropped file mention paths. */
   onDroppedFilesResolved?: (
     handler: (result: { files: string[]; error?: string }) => void

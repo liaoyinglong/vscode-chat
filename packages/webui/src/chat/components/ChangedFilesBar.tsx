@@ -277,39 +277,39 @@ export function ChangedFilesBar(props: { toolCalls: ToolCallItem[] }) {
 
   return (
     <Show when={files().length > 0}>
-      <div {...stylex.props(styles.box)}>
+      <div {...stylex.attrs(styles.box)}>
         <button
           type="button"
-          aria-expanded={expanded()}
-          {...stylex.props(styles.header)}
+          aria-expanded={expanded() ? 'true' : 'false'}
+          {...stylex.attrs(styles.header)}
           onClick={() => setExpanded((prev) => !prev)}
         >
-          <span {...stylex.props(styles.headerLeft)}>
-            <span {...stylex.props(styles.headerTitle)}>
+          <span {...stylex.attrs(styles.headerLeft)}>
+            <span {...stylex.attrs(styles.headerTitle)}>
               {files().length === 1 ? '1 file changed' : `${files().length} files changed`}
             </span>
-            <span {...stylex.props(styles.stats)}>
-              <span {...stylex.props(styles.added)}>+{totals().added}</span>
-              <span {...stylex.props(styles.removed)}>-{totals().removed}</span>
+            <span {...stylex.attrs(styles.stats)}>
+              <span {...stylex.attrs(styles.added)}>+{totals().added}</span>
+              <span {...stylex.attrs(styles.removed)}>-{totals().removed}</span>
             </span>
           </span>
-          <span {...stylex.props(styles.headerRight)}>
+          <span {...stylex.attrs(styles.headerRight)}>
             <span>{expanded() ? 'Hide' : 'Review'}</span>
-            <span {...stylex.props(styles.chevron, expanded() && styles.chevronOpen)}>
+            <span {...stylex.attrs(styles.chevron, expanded() && styles.chevronOpen)}>
               <ChevronDownIcon size={12} />
             </span>
           </span>
         </button>
 
         <Show when={expanded()}>
-          <div {...stylex.props(styles.list)}>
+          <div {...stylex.attrs(styles.list)}>
             <For each={files()}>
               {(file, idx) => (
-                <div {...stylex.props(styles.row, idx() === 0 && styles.rowFirst)}>
+                <div {...stylex.attrs(styles.row, idx() === 0 && styles.rowFirst)}>
                   <button
                     type="button"
                     title={`Open Diff: ${file.path}`}
-                    {...stylex.props(styles.rowMain)}
+                    {...stylex.attrs(styles.rowMain)}
                     onClick={() =>
                       host.openDiff?.({
                         path: file.path,
@@ -318,20 +318,20 @@ export function ChangedFilesBar(props: { toolCalls: ToolCallItem[] }) {
                       })
                     }
                   >
-                    <span {...stylex.props(styles.fileName)}>{file.fileName}</span>
+                    <span {...stylex.attrs(styles.fileName)}>{file.fileName}</span>
                     <Show when={file.dirName}>
-                      <span {...stylex.props(styles.dirName)}>{file.dirName}</span>
+                      <span {...stylex.attrs(styles.dirName)}>{file.dirName}</span>
                     </Show>
                   </button>
-                  <div {...stylex.props(styles.rowActions)}>
-                    <span {...stylex.props(styles.stats)}>
-                      <span {...stylex.props(styles.added)}>+{file.added}</span>
-                      <span {...stylex.props(styles.removed)}>-{file.removed}</span>
+                  <div {...stylex.attrs(styles.rowActions)}>
+                    <span {...stylex.attrs(styles.stats)}>
+                      <span {...stylex.attrs(styles.added)}>+{file.added}</span>
+                      <span {...stylex.attrs(styles.removed)}>-{file.removed}</span>
                     </span>
                     <button
                       type="button"
                       title={`Open file: ${file.path}`}
-                      {...stylex.props(styles.openBtn)}
+                      {...stylex.attrs(styles.openBtn)}
                       onClick={() =>
                         host.openFile?.({
                           path: file.path,

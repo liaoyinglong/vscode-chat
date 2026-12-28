@@ -4,14 +4,14 @@ Current baseline uses **Vitest** (`vitest run`) to cover pure helpers, storage, 
 
 ## Done (Unit / Integration)
 
-- `packages/shared` (20 tests): `fileLink`, `protocol`
-- `packages/daemon` (117+ tests): `sqliteStore`, `sessionStore`, `config`, `skillScanner`, `keepalive`, `workspaceRuntime`, `server`, `acpClient`, `piBackend`, `usageService`, `lifecycle`, `historyContext`, `modelConfigCache`, `modelPricingService`, `pairing`, `sessionRead`, `sessionSend`, `telemetry`, `m2Services`, `m3Runtime`, `m4Orchestration`, `m5aTransport`, `m5bWsRpc`, `mainRuntime`
-- `packages/webui` (11 tests): `activeSteps`, `sessionCopy`, `wsClient`
-- `apps/vscode` extension (62+ tests): `workspaceContext`, `daemonClient`, `chatStore`, `slashTrigger`, `inlineImages`, `toolCallFormat`, `composerDnd`, `dragPasteboard`, `diffProvider`, `reviewComments`
+- `packages/shared`: `fileLink`, `protocol`
+- `packages/daemon`: `acpClient`, `config`, `daemonIntegration`, `historyContext`, `httpApp`, `keepalive`, `keepaliveRuntime`, `lifecycle`, `mainRuntime`, `modelConfigCache`, `modelPricingService`, `pairing`, `personalAgent`, `piBackend`, `server`, `sessionRead`, `sessionSend`, `sessionStore`, `skillScanner`, `sqliteStore`, `telemetry`, `tokenSpeed`, `usageService`, `workspaceRuntime`, `wsGateway`
+- `packages/webui`: `activeSteps`, `composerDnd`, `inlineImages`, `slashTrigger`, `toolCallFormat`, `wsClient`
+- `apps/vscode`: `chatStore`, `daemonClient`, `diffProvider`, `dragPasteboard`, `reviewComments`, `workspaceContext`
 
 ## Remaining Unit / Integration
 
-- `apps/vscode` components: `Composer.tsx`, `ChatTimeline.tsx`, `ToolCallDetailModal.tsx` (requires DOM / component test harness)
+- `packages/webui` chat components: `Composer.tsx`, `ChatTimeline.tsx`, `ToolCallDetailModal.tsx` (requires DOM / component test harness)
 
 ## Deferred: E2E Smoke Tests
 

@@ -4,12 +4,6 @@ import * as path from 'node:path';
 import { afterEach, describe, expect, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import {
-  DaemonSessionMessagingError,
-  fromSendSessionError,
-  toSendSessionError,
-} from '../src/errors.js';
-import { SendSessionError } from '../src/sessionMessaging.js';
-import {
   makeDaemonFileLoggerLayer,
   makeMemoryLoggerLayer,
   withDaemonLogContext,
@@ -108,21 +102,5 @@ describe('telemetry logger', () => {
       const parsed = allLines.map((line) => JSON.parse(line) as DaemonLogEntry);
       expect(parsed.every((e) => typeof e.ts === 'string' && e.annotations.traceId)).toBe(true);
     });
-  });
-});
-
-describe('daemon tagged errors', () => {
-  it('maps SendSessionError to and from DaemonSessionMessagingError cleanly', () => {
-    const original = new SendSessionError('busy', 409);
-    const tagged = fromSendSessionError(original, 'sess-9');
-    expect(tagged).toBeInstanceOf(DaemonSessionMessagingError);
-    expect(tagged._tag).toBe('DaemonSessionMessagingError');
-    expect(tagged.statusCode).toBe(409);
-    expect(tagged.sessionId).toBe('sess-9');
-
-    const restored = toSendSessionError(tagged);
-    expect(restored).toBeInstanceOf(SendSessionError);
-    expect(restored.message).toBe('busy');
-    expect(restored.statusCode).toBe(409);
   });
 });

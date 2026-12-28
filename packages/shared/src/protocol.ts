@@ -229,6 +229,20 @@ export function detectCacheDrop(params: {
   };
 }
 
+export function isSameCacheDrop(
+  a: CacheDropInfo | null | undefined,
+  b: CacheDropInfo | null | undefined
+): boolean {
+  if (!a || !b) return false;
+  return (
+    a.prevHitPercent === b.prevHitPercent &&
+    a.hitPercent === b.hitPercent &&
+    a.missedTokens === b.missedTokens &&
+    a.promptTokens === b.promptTokens &&
+    a.severity === b.severity
+  );
+}
+
 export interface ContextUsageState {
   usedTokens: number;
   contextWindow: number;
@@ -300,6 +314,7 @@ export interface HostInitPayload {
   sessions: PersistedSession[];
   reviewComments: ReviewCommentItem[];
   gitBranch?: string | null;
+  githubRepo?: string | null;
   quota?: UsageQuotaState | null;
   sessionConfig?: SessionConfigState | null;
   contextUsage?: ContextUsageState | null;
@@ -331,7 +346,14 @@ export type ExtensionToWebviewMessage =
   | { type: 'host/reviewCommentsUpdated'; payload: { comments: ReviewCommentItem[] } }
   | { type: 'host/workspaceFiles'; payload: { query: string; files: WorkspaceFileItem[] } }
   | { type: 'host/droppedFilesResolved'; payload: { files: string[]; error?: string } }
-  | { type: 'host/telemetry'; payload: { gitBranch?: string | null; quota?: UsageQuotaState | null } }
+  | {
+      type: 'host/telemetry';
+      payload: {
+        gitBranch?: string | null;
+        githubRepo?: string | null;
+        quota?: UsageQuotaState | null;
+      };
+    }
   | { type: 'host/keepaliveStatus'; payload: { status: KeepaliveSessionStatus | null } }
   | { type: 'host/slashItemsUpdated'; payload: { agentId?: AgentId; items: SlashCommandItem[] } }
   | { type: 'host/settingsUpdated'; payload: { settings: ChatUiSettings } }
@@ -355,7 +377,10 @@ export type WebviewToExtensionMessage =
   | { type: 'webview/openDiff'; payload: { path: string; oldText?: string | null; newText: string; title?: string } }
   | { type: 'webview/openFile'; payload: { path: string; line?: number | null; endLine?: number | null } }
   | { type: 'webview/searchFiles'; payload: { query: string } }
-  | { type: 'webview/resolveDroppedFiles'; payload: { uris: string[]; fileNames?: string[] } }
+  | {
+      type: 'webview/resolveDroppedFiles';
+      payload: { uris: string[]; fileNames?: string[]; source?: 'drag' | 'clipboard' };
+    }
   | { type: 'webview/removeReviewComment'; payload: { id: string } }
   | { type: 'webview/clearReviewComments' }
   | { type: 'webview/revealReviewComment'; payload: { id: string } }

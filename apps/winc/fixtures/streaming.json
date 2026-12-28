@@ -1,0 +1,247 @@
+{
+  "nodes": [
+    {
+      "type": "box",
+      "direction": "row",
+      "gap": 6,
+      "children": [
+        {
+          "type": "button",
+          "id": "session-menu",
+          "text": "▾ Refactor greeting",
+          "primary": false,
+          "disabled": true,
+          "fill": true,
+          "quiet": true,
+          "tooltip": "Refactor greeting · Switch session"
+        },
+        {
+          "type": "button",
+          "id": "new",
+          "text": "New chat",
+          "primary": false,
+          "disabled": true,
+          "icon": "winc:add",
+          "compact": true,
+          "quiet": true,
+          "tooltip": "New chat"
+        },
+        {
+          "type": "button",
+          "id": "review-center",
+          "text": "Review Center · 0 pending",
+          "primary": false,
+          "disabled": false,
+          "icon": "winc:checklist",
+          "compact": true,
+          "quiet": true,
+          "tooltip": "Review Center · 0 pending"
+        },
+        {
+          "type": "button",
+          "id": "more",
+          "text": "Chat actions · Context 4%",
+          "primary": false,
+          "disabled": false,
+          "icon": "winc:settings",
+          "compact": true,
+          "quiet": true,
+          "tooltip": "Chat actions · Context 4%"
+        }
+      ]
+    },
+    {
+      "type": "box",
+      "id": "transcript",
+      "grow": true,
+      "anchor": "end",
+      "gap": 16,
+      "drop": true,
+      "children": [
+        {
+          "type": "box",
+          "gap": 6,
+          "style": "card",
+          "children": [
+            {
+              "type": "text",
+              "text": "You",
+              "muted": true,
+              "role": "metadata"
+            },
+            {
+              "type": "markdown",
+              "role": "reading",
+              "source": "Can you extract the greeting into a small function and add a unit test?"
+            }
+          ]
+        },
+        {
+          "type": "box",
+          "gap": 6,
+          "children": [
+            {
+              "type": "text",
+              "text": "Pi",
+              "muted": true,
+              "role": "metadata"
+            },
+            {
+              "type": "box",
+              "direction": "row",
+              "gap": 6,
+              "children": [
+                {
+                  "type": "button",
+                  "id": "thought:939dccc4aabf9c06b703",
+                  "text": "▸ Thinking",
+                  "primary": false,
+                  "disabled": false,
+                  "quiet": true,
+                  "tooltip": "▸ Thinking"
+                },
+                {
+                  "type": "button",
+                  "id": "tools:939dccc4aabf9c06b703",
+                  "text": "▸ Used 1 tool",
+                  "primary": false,
+                  "disabled": false,
+                  "quiet": true,
+                  "tooltip": "▸ Used 1 tool"
+                }
+              ]
+            },
+            {
+              "type": "markdown",
+              "role": "reading",
+              "source": "The entry point only prints a greeting. I’d keep the change small:\n\n- Extract a pure function.\n- Call it from `main`.\n- Add a test for the return value.\n\n```rust\nfn greeting() -> &'static str {\n    \"hello\"\n}\n```\n\nThe result is easy to test without running the entire program."
+            }
+          ]
+        },
+        {
+          "type": "box",
+          "gap": 6,
+          "style": "card",
+          "children": [
+            {
+              "type": "text",
+              "text": "You",
+              "muted": true,
+              "role": "metadata"
+            },
+            {
+              "type": "markdown",
+              "role": "reading",
+              "source": "Could you implement the test too?"
+            }
+          ]
+        },
+        {
+          "type": "box",
+          "gap": 6,
+          "children": [
+            {
+              "type": "text",
+              "text": "Pi",
+              "muted": true,
+              "role": "metadata"
+            },
+            {
+              "type": "button",
+              "id": "thought:80aca218481caf0a950b",
+              "text": "▸ Thinking",
+              "primary": false,
+              "disabled": false,
+              "quiet": true,
+              "tooltip": "▸ Thinking"
+            },
+            {
+              "type": "markdown",
+              "role": "reading",
+              "source": "I’ll add a focused unit test inside the same module. This will check the return value directly, without launching the executable."
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "Working…",
+          "muted": true,
+          "role": "metadata"
+        }
+      ]
+    },
+    {
+      "type": "box",
+      "id": "attachment-drop",
+      "drop": true,
+      "style": "card",
+      "gap": 6,
+      "children": [
+        {
+          "type": "input",
+          "id": "prompt-2",
+          "multiline": true,
+          "images": true,
+          "files": true,
+          "submit": "enter",
+          "placeholder": "Ask anything…",
+          "value": "",
+          "disabled": false
+        },
+        {
+          "type": "box",
+          "direction": "row",
+          "gap": 6,
+          "children": [
+            {
+              "type": "button",
+              "id": "attach",
+              "text": "Attach files or images",
+              "primary": false,
+              "disabled": false,
+              "icon": "winc:add",
+              "compact": true,
+              "quiet": true,
+              "tooltip": "Attach files or images"
+            },
+            {
+              "type": "button",
+              "id": "model-menu",
+              "text": "▾ Pi · Example Model · Medium",
+              "primary": false,
+              "disabled": true,
+              "fill": true,
+              "quiet": true,
+              "tooltip": "Pi · Example Model · Medium · Choose agent, model or reasoning"
+            },
+            {
+              "type": "button",
+              "id": "stop",
+              "text": "Stop generation",
+              "primary": true,
+              "disabled": false,
+              "icon": "winc:stop",
+              "compact": true,
+              "quiet": false,
+              "tooltip": "Stop generation"
+            },
+            {
+              "type": "button",
+              "id": "send",
+              "text": "Queue prompt",
+              "primary": false,
+              "disabled": false,
+              "icon": "winc:send",
+              "compact": true,
+              "quiet": true,
+              "tooltip": "Queue prompt"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "width": "normal",
+  "inlineHeader": true,
+  "assets": []
+}

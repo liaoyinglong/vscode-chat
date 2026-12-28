@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_PRICING_TTL_MS,
   ModelPricingService,
@@ -97,21 +97,23 @@ describe('modelPricingService', () => {
 
   it('fetches once, caches to disk, and skips refetch within 24h TTL', async () => {
     const homeDir = makeTempDir();
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(JSON.stringify(SAMPLE_MODELS_DEV), { status: 200 })
-    );
+    let fetchCalls = 0;
+    const fetchMock: typeof fetch = async () => {
+      fetchCalls += 1;
+      return new Response(JSON.stringify(SAMPLE_MODELS_DEV), { status: 200 });
+    };
     const t0 = 1_700_000_000_000;
     const svc = new ModelPricingService({ homeDir, fetchImpl: fetchMock });
 
     expect(await svc.refreshNow(t0)).toBe(true);
     expect(svc.getUpdatedAt()).toBe(t0);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchCalls).toBe(1);
 
     // Within 24h TTL: new instance loads from disk and does not refetch
     const svc2 = new ModelPricingService({ homeDir, fetchImpl: fetchMock });
     expect(svc2.getUpdatedAt()).toBe(t0);
     svc2.maybeRefresh(t0 + DEFAULT_PRICING_TTL_MS - 1_000);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchCalls).toBe(1);
     expect(svc2.findPrice('anthropic/claude-sonnet-4-thinking')).toEqual({
       input: 3,
       output: 15,
@@ -122,13 +124,16 @@ describe('modelPricingService', () => {
   it('keeps stale cache when refresh fails and respects retry backoff', async () => {
     const homeDir = makeTempDir();
     const t0 = 1_700_000_000_000;
-    const okFetch = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(JSON.stringify(SAMPLE_MODELS_DEV), { status: 200 })
-    );
+    const okFetch: typeof fetch = async () =>
+      new Response(JSON.stringify(SAMPLE_MODELS_DEV), { status: 200 });
     const svc = new ModelPricingService({ homeDir, fetchImpl: okFetch });
     expect(await svc.refreshNow(t0)).toBe(true);
 
-    const failFetch = vi.fn<typeof fetch>().mockRejectedValue(new Error('offline'));
+    let failCalls = 0;
+    const failFetch: typeof fetch = async () => {
+      failCalls += 1;
+      throw new Error('offline');
+    };
     const logs: string[] = [];
     const svc2 = new ModelPricingService({
       homeDir,
@@ -147,14 +152,13 @@ describe('modelPricingService', () => {
 
     // Backoff prevents immediate retry loop
     svc2.maybeRefresh(staleTime + 5_000);
-    expect(failFetch).toHaveBeenCalledTimes(1);
+    expect(failCalls).toBe(1);
   });
 
   it('returns null for unmatched short or unknown model IDs', async () => {
     const homeDir = makeTempDir();
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(JSON.stringify(SAMPLE_MODELS_DEV), { status: 200 })
-    );
+    const fetchMock: typeof fetch = async () =>
+      new Response(JSON.stringify(SAMPLE_MODELS_DEV), { status: 200 });
     const svc = new ModelPricingService({ homeDir, fetchImpl: fetchMock });
     await svc.refreshNow();
 

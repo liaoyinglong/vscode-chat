@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { onCleanup, onMount, Show } from 'solid-js';
+import { onSettled, Show } from 'solid-js';
 import { CloseIcon } from './Icons';
 
 export interface PreviewImageItem {
@@ -133,7 +133,7 @@ export function ImagePreviewModal(props: {
     props.onChangeIndex((props.index + 1) % props.images.length);
   };
 
-  onMount(() => {
+  onSettled(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -147,7 +147,7 @@ export function ImagePreviewModal(props: {
       }
     };
     document.addEventListener('keydown', onKeyDown);
-    onCleanup(() => document.removeEventListener('keydown', onKeyDown));
+    return () => document.removeEventListener('keydown', onKeyDown);
   });
 
   return (
@@ -157,27 +157,27 @@ export function ImagePreviewModal(props: {
           role="dialog"
           aria-modal="true"
           aria-label={`Preview ${img().token}`}
-          {...stylex.props(styles.backdrop)}
+          {...stylex.attrs(styles.backdrop)}
           onClick={() => props.onClose()}
         >
-          <div {...stylex.props(styles.topBar)} onClick={(e) => e.stopPropagation()}>
-            <div {...stylex.props(styles.meta)}>
-              <span {...stylex.props(styles.tokenBadge)}>{img().token}</span>
+          <div {...stylex.attrs(styles.topBar)} onClick={(e) => e.stopPropagation()}>
+            <div {...stylex.attrs(styles.meta)}>
+              <span {...stylex.attrs(styles.tokenBadge)}>{img().token}</span>
               <Show when={img().name}>
-                <span {...stylex.props(styles.fileName)}>{img().name}</span>
+                <span {...stylex.attrs(styles.fileName)}>{img().name}</span>
               </Show>
               <Show when={hasMultiple()}>
-                <span {...stylex.props(styles.fileName)}>
+                <span {...stylex.attrs(styles.fileName)}>
                   {props.index + 1} / {props.images.length}
                 </span>
               </Show>
             </div>
-            <div {...stylex.props(styles.controls)}>
+            <div {...stylex.attrs(styles.controls)}>
               <Show when={hasMultiple()}>
-                <button type="button" {...stylex.props(styles.navBtn)} onClick={goPrev}>
+                <button type="button" {...stylex.attrs(styles.navBtn)} onClick={goPrev}>
                   Prev
                 </button>
-                <button type="button" {...stylex.props(styles.navBtn)} onClick={goNext}>
+                <button type="button" {...stylex.attrs(styles.navBtn)} onClick={goNext}>
                   Next
                 </button>
               </Show>
@@ -185,7 +185,7 @@ export function ImagePreviewModal(props: {
                 type="button"
                 aria-label="Close preview"
                 title="Close (Esc)"
-                {...stylex.props(styles.closeBtn)}
+                {...stylex.attrs(styles.closeBtn)}
                 onClick={() => props.onClose()}
               >
                 <CloseIcon size={13} />
@@ -193,8 +193,8 @@ export function ImagePreviewModal(props: {
             </div>
           </div>
 
-          <div {...stylex.props(styles.stage)} onClick={(e) => e.stopPropagation()}>
-            <img src={img().dataUrl} alt={img().token} {...stylex.props(styles.img)} />
+          <div {...stylex.attrs(styles.stage)} onClick={(e) => e.stopPropagation()}>
+            <img src={img().dataUrl} alt={img().token} {...stylex.attrs(styles.img)} />
           </div>
         </div>
       )}

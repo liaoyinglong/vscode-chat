@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   normalizeFileUriPath,
   parseFileReference,
+  parseGitHubRepoSlug,
   rewriteFileLinksToRelative,
+  splitGitHubRefSegments,
 } from '../src/fileLink.js';
 
 describe('normalizeFileUriPath', () => {
@@ -143,5 +145,56 @@ describe('rewriteFileLinksToRelative', () => {
   it('avoids false prefix matches on sibling directories', () => {
     const md = '[a.ts](file:///Users/me/repo-extra/src/a.ts)';
     expect(rewriteFileLinksToRelative(md, '/Users/me/repo')).toBe(md);
+  });
+});
+
+describe('parseGitHubRepoSlug', () => {
+  it('parses HTTPS and SSH GitHub remote URLs', () => {
+    expect(parseGitHubRepoSlug('https://github.com/octocat/hello-world.git')).toBe(
+      'octocat/hello-world'
+    );
+    expect(parseGitHubRepoSlug('https://github.com/octocat/hello-world/')).toBe(
+      'octocat/hello-world'
+    );
+    expect(parseGitHubRepoSlug('git@github.com:octocat/hello-world.git')).toBe(
+      'octocat/hello-world'
+    );
+    expect(parseGitHubRepoSlug('ssh://git@github.com/octocat/hello-world.git')).toBe(
+      'octocat/hello-world'
+    );
+  });
+
+  it('returns null for non-GitHub remotes or empty strings', () => {
+    expect(parseGitHubRepoSlug('https://gitlab.com/org/repo.git')).toBeNull();
+    expect(parseGitHubRepoSlug('git@bitbucket.org:org/repo.git')).toBeNull();
+    expect(parseGitHubRepoSlug('')).toBeNull();
+  });
+});
+
+describe('splitGitHubRefSegments', () => {
+  it('splits standalone #number references and preserves surrounding text', () => {
+    expect(splitGitHubRefSegments('#3899 — update image')).toEqual([
+      { type: 'ref', raw: '#3899', number: '3899' },
+      { type: 'text', value: ' — update image' },
+    ]);
+    expect(splitGitHubRefSegments('see (#3846) and #3898.')).toEqual([
+      { type: 'text', value: 'see (' },
+      { type: 'ref', raw: '#3846', number: '3846' },
+      { type: 'text', value: ') and ' },
+      { type: 'ref', raw: '#3898', number: '3898' },
+      { type: 'text', value: '.' },
+    ]);
+  });
+
+  it('ignores non-reference # tokens such as line anchors, entities, headings, and #0', () => {
+    expect(splitGitHubRefSegments('file.ts#17')).toEqual([
+      { type: 'text', value: 'file.ts#17' },
+    ]);
+    expect(splitGitHubRefSegments('file.ts#L17')).toEqual([
+      { type: 'text', value: 'file.ts#L17' },
+    ]);
+    expect(splitGitHubRefSegments('&#39;')).toEqual([{ type: 'text', value: '&#39;' }]);
+    expect(splitGitHubRefSegments('##123')).toEqual([{ type: 'text', value: '##123' }]);
+    expect(splitGitHubRefSegments('issue #0')).toEqual([{ type: 'text', value: 'issue #0' }]);
   });
 });

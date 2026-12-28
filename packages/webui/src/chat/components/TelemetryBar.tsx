@@ -1,5 +1,5 @@
 import * as stylex from '@stylexjs/stylex';
-import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js';
+import { createEffect, createSignal, For, onSettled, Show } from 'solid-js';
 import type {
   CacheDropInfo,
   ContextUsageState,
@@ -237,7 +237,7 @@ function RingGauge(props: { percent: number }) {
       height={RING_SIZE}
       viewBox={`0 0 ${RING_SIZE} ${RING_SIZE}`}
       aria-hidden="true"
-      {...stylex.props(styles.ringSvg)}
+      {...stylex.attrs(styles.ringSvg)}
     >
       <circle
         cx={RING_SIZE / 2}
@@ -245,7 +245,7 @@ function RingGauge(props: { percent: number }) {
         r={RING_RADIUS}
         fill="none"
         stroke-width={RING_STROKE}
-        {...stylex.props(styles.ringTrack)}
+        {...stylex.attrs(styles.ringTrack)}
       />
       <Show when={clamped() > 0}>
         <circle
@@ -257,7 +257,7 @@ function RingGauge(props: { percent: number }) {
           stroke-linecap="round"
           stroke-dasharray={`${RING_CIRCUMFERENCE}`}
           stroke-dashoffset={`${dashOffset()}`}
-          {...stylex.props(ringFillStyle(clamped()))}
+          {...stylex.attrs(ringFillStyle(clamped()))}
         />
       </Show>
     </svg>
@@ -283,38 +283,40 @@ export function TelemetryBar(props: {
     setRetainedDrop(null);
   };
 
-  createEffect(() => {
-    const usage = props.contextUsage;
-    if (!usage) {
-      prevInputTokens = null;
-      clearRetainedDrop();
-      return;
-    }
-    // Cumulative inputTokens decreases when switching to another session.
-    if (prevInputTokens !== null && usage.inputTokens < prevInputTokens) {
-      clearRetainedDrop();
-    }
-    prevInputTokens = usage.inputTokens;
-
-    const incoming = usage.lastCacheDrop ?? null;
-    if (incoming) {
-      setRetainedDrop(incoming);
-      if (dropTimer !== undefined) {
-        clearTimeout(dropTimer);
+  createEffect(
+    () => props.contextUsage,
+    (usage) => {
+      if (!usage) {
+        prevInputTokens = null;
+        clearRetainedDrop();
+        return;
       }
-      dropTimer = setTimeout(() => {
-        dropTimer = undefined;
-        setRetainedDrop(null);
-      }, CACHE_DROP_RETENTION_MS);
-    }
-  });
+      // Cumulative inputTokens decreases when switching to another session.
+      if (prevInputTokens !== null && usage.inputTokens < prevInputTokens) {
+        clearRetainedDrop();
+      }
+      prevInputTokens = usage.inputTokens;
 
-  onMount(() => {
+      const incoming = usage.lastCacheDrop ?? null;
+      if (incoming) {
+        setRetainedDrop(incoming);
+        if (dropTimer !== undefined) {
+          clearTimeout(dropTimer);
+        }
+        dropTimer = setTimeout(() => {
+          dropTimer = undefined;
+          setRetainedDrop(null);
+        }, CACHE_DROP_RETENTION_MS);
+      }
+    }
+  );
+
+  onSettled(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 1_000);
-    onCleanup(() => {
+    return () => {
       clearInterval(timer);
       clearRetainedDrop();
-    });
+    };
   });
 
   const keepaliveLabel = () => {
@@ -400,16 +402,16 @@ export function TelemetryBar(props: {
       : fallbackWindows;
 
   return (
-    <div {...stylex.props(styles.root)}>
-      <div {...stylex.props(styles.row, styles.rowPrimary)}>
+    <div {...stylex.attrs(styles.root)}>
+      <div {...stylex.attrs(styles.row, styles.rowPrimary)}>
         <span
-          {...stylex.props(styles.metric)}
+          {...stylex.attrs(styles.metric)}
           title={`Context window: ${formatCompactTokens(ctxUsed())} / ${formatCompactTokens(ctxWindow())} (${ctxPercent()}%)`}
         >
           <RingGauge percent={ctxPercent()} />
-          <span {...stylex.props(styles.label)}>Ctx</span>
-          <span {...stylex.props(valueStyleForPercent(ctxPercent()))}>{ctxPercent()}%</span>
-          <span {...stylex.props(styles.meta)}>
+          <span {...stylex.attrs(styles.label)}>Ctx</span>
+          <span {...stylex.attrs(valueStyleForPercent(ctxPercent()))}>{ctxPercent()}%</span>
+          <span {...stylex.attrs(styles.meta)}>
             {formatCompactTokens(ctxUsed())}/{formatCompactTokens(ctxWindow())}
           </span>
         </span>
@@ -419,7 +421,7 @@ export function TelemetryBar(props: {
             const countdown = () => formatResetCountdown(win.resetsAt, nowMs());
             return (
               <span
-                {...stylex.props(styles.metric)}
+                {...stylex.attrs(styles.metric)}
                 title={
                   props.quota?.groupName
                     ? `${props.quota.groupName} · ${win.label}`
@@ -427,12 +429,12 @@ export function TelemetryBar(props: {
                 }
               >
                 <RingGauge percent={win.usedPercent} />
-                <span {...stylex.props(styles.label)}>{win.label}</span>
-                <span {...stylex.props(valueStyleForPercent(win.usedPercent))}>
+                <span {...stylex.attrs(styles.label)}>{win.label}</span>
+                <span {...stylex.attrs(valueStyleForPercent(win.usedPercent))}>
                   {win.usedPercent}%
                 </span>
                 <Show when={countdown()}>
-                  <span {...stylex.props(styles.meta)}>{countdown()}</span>
+                  <span {...stylex.attrs(styles.meta)}>{countdown()}</span>
                 </Show>
               </span>
             );
@@ -440,46 +442,46 @@ export function TelemetryBar(props: {
         </For>
       </div>
 
-      <div {...stylex.props(styles.row, styles.rowSecondary)}>
-        <div {...stylex.props(styles.metricsGroup)}>
-          <span {...stylex.props(styles.tokenPair)} title="Session uncached input / output tokens">
-            <span {...stylex.props(styles.tokenStat)}>
-              <span {...stylex.props(styles.label)}>↑</span>
-              <span {...stylex.props(styles.value)}>{formatCompactTokens(inTokens())}</span>
+      <div {...stylex.attrs(styles.row, styles.rowSecondary)}>
+        <div {...stylex.attrs(styles.metricsGroup)}>
+          <span {...stylex.attrs(styles.tokenPair)} title="Session uncached input / output tokens">
+            <span {...stylex.attrs(styles.tokenStat)}>
+              <span {...stylex.attrs(styles.label)}>↑</span>
+              <span {...stylex.attrs(styles.value)}>{formatCompactTokens(inTokens())}</span>
             </span>
-            <span {...stylex.props(styles.tokenStat)}>
-              <span {...stylex.props(styles.label)}>↓</span>
-              <span {...stylex.props(styles.value)}>{formatCompactTokens(outTokens())}</span>
+            <span {...stylex.attrs(styles.tokenStat)}>
+              <span {...stylex.attrs(styles.label)}>↓</span>
+              <span {...stylex.attrs(styles.value)}>{formatCompactTokens(outTokens())}</span>
             </span>
           </span>
 
           <Show when={lastCachePct() !== null || lastCacheTokens() !== null}>
             <span
-              {...stylex.props(styles.metric)}
+              {...stylex.attrs(styles.metric)}
               title={cacheTitle()}
               data-cache-drop={lastCacheDrop()?.severity ?? undefined}
             >
-              <span {...stylex.props(lastCacheDrop() ? cacheDropStyle() : styles.label)}>
+              <span {...stylex.attrs(lastCacheDrop() ? cacheDropStyle() : styles.label)}>
                 {lastCacheDrop() ? '⚠ ⚡' : '⚡'}
               </span>
               <Show when={lastCachePct() !== null}>
-                <span {...stylex.props(cacheDropStyle())}>{lastCachePct()}%</span>
+                <span {...stylex.attrs(cacheDropStyle())}>{lastCachePct()}%</span>
               </Show>
               <Show when={lastCacheTokens() !== null}>
-                <span {...stylex.props(styles.meta)}>
+                <span {...stylex.attrs(styles.meta)}>
                   {formatCompactTokens(lastCacheTokens()!)}
                 </span>
               </Show>
               <Show when={avgCachePct() !== null && avgCachePct() !== lastCachePct()}>
-                <span {...stylex.props(styles.meta)}>avg {avgCachePct()}%</span>
+                <span {...stylex.attrs(styles.meta)}>avg {avgCachePct()}%</span>
               </Show>
             </span>
           </Show>
 
           <Show when={tokensPerSec() !== null && tokensPerSec()! > 0}>
-            <span {...stylex.props(styles.metric)} title="Latest turn output speed">
-              <span {...stylex.props(styles.value)}>{tokensPerSec()}</span>
-              <span {...stylex.props(styles.meta)}>t/s</span>
+            <span {...stylex.attrs(styles.metric)} title="Latest turn output speed">
+              <span {...stylex.attrs(styles.value)}>{tokensPerSec()}</span>
+              <span {...stylex.attrs(styles.meta)}>t/s</span>
             </span>
           </Show>
         </div>
@@ -489,14 +491,14 @@ export function TelemetryBar(props: {
             <button
               type="button"
               title={keepaliveTitle()}
-              {...stylex.props(
+              {...stylex.attrs(
                 styles.keepalivePill,
                 ka().paused && styles.keepalivePaused,
                 ka().capped && styles.keepaliveCapped
               )}
               onClick={() => props.onToggleKeepalivePause?.()}
             >
-              <span {...stylex.props(styles.statusDot, keepaliveDotStyle())} />
+              <span {...stylex.attrs(styles.statusDot, keepaliveDotStyle())} />
               <span>{keepaliveLabel()}</span>
             </button>
           )}

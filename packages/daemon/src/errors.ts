@@ -1,6 +1,5 @@
 import { Data } from 'effect';
 import type { AgentId } from '@vscode-chat/shared/protocol';
-import { SendSessionError } from './sessionMessaging.js';
 
 export class DaemonConfigError extends Data.TaggedError('DaemonConfigError')<{
   readonly message: string;
@@ -47,19 +46,3 @@ export type DaemonError =
   | DaemonAuthError
   | DaemonRpcError
   | DaemonSessionMessagingError;
-
-export function fromSendSessionError(
-  err: SendSessionError,
-  sessionId?: string
-): DaemonSessionMessagingError {
-  return new DaemonSessionMessagingError({
-    message: err.message,
-    statusCode: err.statusCode,
-    sessionId,
-    cause: err,
-  });
-}
-
-export function toSendSessionError(err: DaemonSessionMessagingError): SendSessionError {
-  return new SendSessionError(err.message, err.statusCode);
-}

@@ -8,8 +8,12 @@
     "build:daemon": "turbo run build --filter=@vscode-chat/daemon",
     "build:webui": "turbo run build --filter=@vscode-chat/webui",
     "build:vscode": "turbo run build --filter=vscode-chat",
+    "build:winc": "turbo run build --filter=@vscode-chat/winc",
+    "build:nsh": "turbo run build --filter=@vscode-chat/nsh",
+    "dev:nsh": "pnpm --filter @vscode-chat/nsh run dev",
     "build": "turbo run build",
     "install:cli": "node scripts/install-cli.mjs",
+    "install:winc-plugin": "node apps/winc/scripts/install-plugin.mjs",
     "uninstall:cli": "node scripts/uninstall-cli.mjs",
     "typecheck": "turbo run typecheck",
     "lint:ast": "ast-grep scan",
@@ -17,6 +21,8 @@
     "test:shared": "vitest run packages/shared/test",
     "test:daemon": "vitest run packages/daemon/test",
     "test:vscode": "vitest run apps/vscode/test",
+    "test:winc": "pnpm --filter @vscode-chat/winc run test",
+    "test:nsh": "pnpm --filter @vscode-chat/nsh run test",
     "test:affected": "vitest run --since-last-run",
     "test:watch": "vitest",
     "test": "vitest run",
@@ -26,10 +32,10 @@
   },
   "devDependencies": {
     "@ast-grep/cli": "^0.51.4",
-    "@types/node": "^26.6.12",
+    "@types/node": "catalog:",
     "lefthook": "^2.3.2",
     "turbo": "^2.11.14",
-    "typescript": "^7.0.2",
+    "typescript": "catalog:",
     "vitest": "^5.1.2"
   }
 }

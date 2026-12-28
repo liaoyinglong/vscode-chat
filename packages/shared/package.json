@@ -29,6 +29,6 @@
     "test": "vitest run test"
   },
   "dependencies": {
-    "effect": "4.2.1"
+    "effect": "catalog:"
   }
 }

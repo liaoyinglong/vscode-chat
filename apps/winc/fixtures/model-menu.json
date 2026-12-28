@@ -1,0 +1,30 @@
+{
+  "title": "Agent, model and reasoning",
+  "selected": 2,
+  "items": [
+    {
+      "label": "Antigravity",
+      "detail": "Switch agent"
+    },
+    {
+      "label": "Pi",
+      "detail": "Agent · current"
+    },
+    {
+      "label": "Example Model",
+      "detail": "Model · current"
+    },
+    {
+      "label": "Low",
+      "detail": "Reasoning"
+    },
+    {
+      "label": "Medium",
+      "detail": "Reasoning · current"
+    },
+    {
+      "label": "High",
+      "detail": "Reasoning"
+    }
+  ]
+}

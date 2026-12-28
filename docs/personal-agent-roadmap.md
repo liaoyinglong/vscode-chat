@@ -1,131 +1,82 @@
-# Personal Agent & 跨平台客户端 Roadmap
+# Personal Agent & NSH 原生客户端 Roadmap
 
-> 状态：草稿（规划持续演进中，暂不涉及具体技术实现细节）  
-> 目标：在现有 `vscode-chat`（以 `packages/daemon` 为核心控制面）的基础上，从“单项目代码对话工具”演进为一个**长期陪伴的 Personal Agent（个人助理）**——既能处理个人日常事务与信息跟进，也能跨项目编排、管理多个编码会话。  
-> 推进策略：**先在现有 `packages/daemon` + `packages/webui` 中快速跑通 Personal Agent 核心闭环并验证体验，再推进 NSH (Native Shell) 原生桌面端与手机端伴侣。**
+> 状态：已对齐定位（NSH Spike 已通过，准备进入实施）  
+> 目标：以 `packages/daemon` 为统一后台控制面，打造**原生优先（NSH）的桌面/移动伴侣应用**，整合 **Dashboard 概览** 与 **轻量级 Personal Agent（个人工作助理）**；WebUI 退居最后的 fallback。  
+> 核心边界：**Personal Agent 只管个人日常工作流与信息收尾，不管“项目怎么实现”**；具体仓库内的编码对话统一留在 VS Code 扩展（`apps/vscode`）中完成。
 
 ---
 
 ## 1. 背景与现状
 
-目前仓库已经具备很好的底层基础，非常适合向 Personal Agent 演进：
+仓库已具备“统一 Daemon 控制面 + 多客户端”的底层基础：
 
-- **`packages/daemon`**：独立的后台控制面进程，已具备 HTTP/WS 通信、多工作区运行时、会话消息通道、持久化存储、配对鉴权、多 Agent 后端接入等基础能力。
-- **`packages/shared`**：集中维护前后端共享协议。
-- **`packages/webui`**：结构清晰，已将聊天核心组件（时间线、输入框、Markdown、工具调用卡片、确认卡片等）与 Dashboard 视图模块化拆分，可直接复用。
-- **`apps/vscode`**：VS Code 扩展客户端。
-
-核心优势在于：**已经有了“统一 Daemon 控制面 + 多客户端”的雏形**。无论是先在 WebUI 里快速验证，还是后续接入 NSH 桌面端/手机端，都可以共享同一套 Daemon 能力与状态。
+- **`packages/daemon`**：独立后台控制面进程，具备 HTTP/WS RPC、多工作区运行时、会话持久化、配对鉴权、Personal Agent 存储与 `reply_draft` 审批流等能力。
+- **`packages/shared`**：集中维护前后端共享协议（`daemonProtocol.ts`、`protocol.ts`）。
+- **`apps/vscode`**：VS Code 扩展客户端，负责各项目仓库内的 coding 对话。
+- **`packages/webui`**：Web 版 Dashboard + Personal Agent，后续定位转为**最后 fallback**，不再作为主交互载体。
 
 ---
 
-## 2. 核心产品形态：单一长久主对话
+## 2. 产品定位与边界（已对齐）
 
-经过讨论，产品形态明确**不从“一堆互相割裂的 BOT 窗口”开始**，而是聚焦于**一个长期存在、懂你全局上下文的 Personal Agent**：
+### 客户端分工
+- **NSH 原生 App（`apps/nsh`，主客户端）**：纯 TSX（零 Rust 扩展），承载：
+  1. **Personal Agent**：单一长久主对话 + 轻量记忆 + Approval Inbox（草稿审批）+ 每日工作巡检 + 系统托盘与原生通知。
+  2. **Dashboard 概览**：Quota 配额、Usage 用量统计、各项目活跃 Sessions 列表（只读概览与跳转）、Daemon 连接/配对与设置。
+  3. **明确不做 `Chats` 页面**：项目内的编码会话留在 VS Code 中操作。
+- **WebUI（`packages/webui`，fallback）**：仅在无原生客户端的环境下作为临时备选入口，保持基础可用即可。
+- **外部 IM（如公司 Teams）**：受企业租户 Sideloading / 建群 / Webhook 权限限制，不做双向 Bot 入口；原生系统通知与托盘直接承担提醒职责。
 
-### 前台：单一长久主对话（Continuous Thread）
-- 像置顶的专属助理一样，永远只有这一个主对话入口，持续聊下去，不需要频繁新建会话或手动决定“该找哪个 BOT”。
-- 随时可以在同一个入口提出任意类型的需求：记待办、整理信息、跟进外部消息、或让它去某个项目里开发新功能/修 Bug。
-- 主对话负责**接收指令、日常沟通、呈现关键汇报与摘要**，而不是把所有后台执行日志都堆在聊天流里。
-
-### 中台：结构化状态面（Approval Inbox + Active Tasks）
-为了让“单一长久对话”在同时跟进多件事情时不混乱、不被刷屏，主对话旁（或顶部区域）配合两块结构化状态：
-- **Approval Inbox（统一审批收件箱）**：所有需要用户拍板的动作都汇聚于此——无论是“准备在项目 A 新建会话实现某功能”，还是后续“草拟了一条外部消息回复等待发送”，本质上都是同一个**“Agent 异步准备 → 产出待确认动作 → 用户几秒内批准/修改/拒绝”**的交互模型。
-- **Active Tasks（活跃事项面板）**：清晰列出当前正在并行推进的项目任务、持续监听事项与状态进度，支持一键查看详情、暂停、取消或直接接管。
-
-### 后台：两层分离与独立执行单元
-- **Personal Agent 层（上层，不绑定单一仓库）**：持有个人偏好、长期记忆、日常事务视图与跨项目编排能力，作为 `packages/daemon` 的内置模块运行，可直接调用现有服务。
-- **独立执行单元（下层）**：
-  - **轻事务**：待办、备忘、日常问答与汇总，由 Personal Agent 在主对话内直接完成。
-  - **项目开发（Project Session）**：涉及具体仓库的读代码、改代码、跑测试等重任务，派生或复用绑定该仓库的 Project Session 执行，与主对话上下文隔离。
-  - **持续跟进（Watcher / Trigger）**：定时巡检、后续的外部消息监听等在后台持续运行，仅在触发重要事件或需要决策时通知 Personal Agent。
-
-> 面向未来：交互上先全力把**单一主 Personal Agent** 打磨顺手，数据与概念模型上预留多 Agent / BOT 分工的扩展空间，未来有需要时再自然拆出专职分身。
+### Personal Agent 核心形态（做减法，保持极轻）
+- **单一长久主对话 + 轻量文件记忆**：`USER.md` + `MEMORY.md` + `memory/YYYY-MM-DD.md`，极简 System Prompt（避免 Alma 式的重型人设、几十个内置工具与大体积 Skills 列表）。
+- **确定性只读巡检（Autopilot 思路）**：定时或按需执行白名单 Jira MCP（3~4 个核心工具）+ 本机 repo / worktree 只读扫描，直接产出结构化事实（进行中 ticket、已部署但未留言的 commit 对应 Jira、待跟进事项）。
+- **Approval Inbox（统一草稿确认）**：所有外部写操作（如发送 Jira / Confluence 留言、流转状态）先草拟并进入 Approval Inbox，经用户确认后再派发执行。
+  - 状态约定：`approved` 表示已批准、派发尚未确认；`dispatched` 表示指令已交给 Agent；`failed` 表示校验或派发失败。派发成功不等于外部写操作已成功，以实际工具结果为准。
+- **不做多项目 coding 编排**：不把 Personal Agent 做成管理代码实现细节的“多项目包工头”，不做群聊 War Room（Eta 模式），不再造本地 Kanban 看板（Multica 模式）。
 
 ---
 
-## 3. 关键体验原则与演进重点
+## 3. 架构分层（避免双端重复维护）
 
-围绕“长期可用、并行不乱、可控可信”，规划阶段重点明确以下几条原则：
-
-1. **“永不新建”的体感 + 清爽的底层上下文**
-   - 界面上是长期连续的一条主对话，但底层不靠无限拼接历史消息维持记忆。
-   - 通过**长期偏好/记忆 + 当前活跃工作台快照（进行中任务、待审批项、今日待办）+ 近期对话与历史归档摘要**的组合，让 Agent 既记得你的背景和当前全局，又不会因上下文膨胀变慢或跑偏。
-
-2. **Approval Inbox 作为核心交互枢纽，而不是再造一个 Todo App**
-   - 个人日常能力不局限于静态待办清单，而是以“**代办 + 汇总 + 待审批动作**”为核心，减少用户切换工具的负担，并为后续手机端 3 秒审批打好基础。
-
-3. **子会话编排的可见性与边界感**
-   - **摘要汇报，不倒日志**：Project Session 执行完几十步操作后，只向主对话回报关键里程碑（完成、卡住、需要决策、报错），想看细节时点击直达子会话。
-   - **人工接管（Handoff）感知**：当用户中途直接进入某个 Project Session 手动干预时，Personal Agent 应立刻感知并暂停自动推进，避免和用户指令冲突。
-   - **安全护栏与并发保护**：
-     - 默认**确认后再执行**（先草拟并进入 Approval Inbox 等待批准），同时支持按项目或场景配置为自动运行模式。
-     - 限制自动推进轮次与频率，防止 Agent 与子会话无限互发消息；支持随时暂停、接管或终止。
-     - 关注同一仓库的并发改动冲突（例如用户在 IDE 手动修改与 Agent 派发任务同时发生时的隔离或提示）。
+1. **`packages/daemon`**（单一控制面）：负责所有状态持久化、巡检、记忆、审批流与 WS/HTTP RPC。
+2. **`packages/client-core`**（无 DOM / 无 Node 依赖）：抽离协议适配、WS RPC 连接、重连与核心状态归约，供 `apps/nsh`（QuickJS）与 `packages/webui`（fallback）共用。
+3. **`apps/nsh`**（纯 TSX 原生 UI）：基于 NSH 0.11+ 内置原生能力（`fetch`、`websocket`、`Tray`、`Notifications`、`Window`、`nsh/base` 组件）渲染原生界面，不引入 Rust crate，避免公司网络环境下 Cargo/crates.io 构建阻塞。
 
 ---
 
-## 4. 客户端推进策略：先 WebUI，再 NSH
+## 4. 分阶段 Roadmap
 
-### 为什么先在现有 WebUI 落地
-- **验证成本最低、最快看到效果**：现有 `packages/webui` 模块划分清晰，已经具备聊天基础组件、认证配对与实时通信能力。在其中新增一个独立的 Personal Agent 视图入口，不会把现有单项目界面搞复杂，可以最快把真实体验跑起来。
-- **避免节奏倒置**：Personal Agent 的核心复杂度在 Daemon 侧（长久记忆、状态面、审批流、子会话编排）。先在 WebUI 把这套闭环和交互打磨稳定，能避免过早陷入原生客户端 UI 细节而导致协议和设计反复返工。
+### Phase 1 & 2：Daemon 底座与 WebUI 闭环（已完成）
+- [x] `packages/daemon` 建立 Personal Agent 模块、Approval Inbox（含 `reply_draft`）、Active Tasks、Memories 与长期摘要
+- [x] `packages/webui` 跑通 Dashboard 概览与 Personal Agent 交互闭环
 
-### 后续接入 NSH (Native Shell) 的定位与注意事项
-- **适合的原因**：一套代码覆盖 Windows / macOS / Linux / iOS / Android，原生渲染、低内存、启动快，且 TSX 体系便于衔接现有 TypeScript 生态。
-- **需要提前留心的边界**：
-  - UI 层无法直接照搬基于 DOM/CSS 的 WebUI，需要按 NSH 原生视图重新实现。
-  - 届时应将**纯协议、实时连接与状态管理**抽离为无 DOM / 无 Node 依赖的轻量客户端核心层，供 WebUI、VS Code 和 NSH 共用，避免多端各写一套状态同步逻辑。
-  - 进入 NSH 阶段前，需先验证流式输出、Markdown/代码块、长列表性能、系统托盘与原生通知等核心体验。
+### Phase 3：NSH 原生桌面端（Spike 已通过 → Desktop MVP）
+> 目标：把 Dashboard 概览与 Personal Agent 搬到纯 TSX 的 NSH 原生 App，替代网页成为日常主入口。
+- [x] **技术验证（Spike）**：在纯 TSX 环境下跑通 NSH 0.11.0 直连本机 `duneagent` Daemon（`fetch` + `websocket` RPC）、轻量流式 Markdown 渲染、macOS 真实窗口、菜单栏 `Tray` 与原生 `Notifications`；确认纯 TSX 路线 0 Rust 依赖、毫秒级打包，类型检查沿用仓库 `tsc` 绕开企业证书对 TS7 下载的拦截
+- [ ] 抽离无 DOM / 无 Node 依赖的 `packages/client-core`（WS RPC 客户端、健康检查、Dashboard 与 Personal Agent 数据/状态模型）
+- [ ] 在仓库中创建 `apps/nsh`（纯 TSX），交付 Desktop MVP：
+  - Personal Agent 视图（主对话 + 流式 Markdown + Approval Inbox 草稿编辑/批准/拒绝 + 记忆面板）
+  - Dashboard 概览视图（QuotaHero / UsageHero / Sessions 概览 / Daemon 连接与设置）
+  - 系统托盘 `Tray`（显示待审批计数与快捷菜单）+ 原生 `Notifications`（点击直达待审批项）
+- [ ] 将 `packages/webui` 切换为 fallback 维护模式
 
----
+### Phase 4：Personal Agent 瘦身与每日工作巡检
+> 目标：让 Personal Agent 回归“轻量个人工作助理”本质，真正解决日常 Jira + worktree 查漏与收尾。
+- [ ] 剥离/默认关闭重型“跨项目 coding 会话编排”工具与提示词，大幅精简 System Prompt
+- [ ] 落地轻量文件记忆模型（`USER.md`、`MEMORY.md`、每日笔记）
+- [ ] 接入确定性本机 repo / worktree 只读扫描 + 白名单 Jira MCP 巡检（定时 / 按需），自动发现“处理中 ticket”与“已部署未留言 commit”，产出简报与待确认留言草稿并通过 NSH 原生通知提醒
 
-## 5. 分阶段 Roadmap
-
-### Phase 1：Personal Agent 最小闭环（Daemon + 现有 WebUI）
-> 目标：最快用上“单一长久主对话 + 审批收件箱 + 活跃事项面板”，验证整体交互是否顺手。
-- [x] 在 `packages/daemon` 中建立内置 Personal Agent 模块与单一长久主对话模型
-- [x] 建立 **Approval Inbox（审批收件箱）** 与 **Active Tasks（活跃事项）** 的核心概念与状态流转
-- [x] 支持首批个人日常事务能力（如待办/备忘记录、信息整理、长期偏好记忆与结构化动作提取）
-- [x] 在现有 `packages/webui` 中新增独立的 Personal Agent 视图入口（主对话 + 审批/活跃事项/记忆面板），复用现有聊天基础组件
-
-### Phase 2：跨项目会话编排与长期记忆（Daemon + WebUI）
-> 目标：让 Personal Agent 真正成为多项目“包工头”，既能派活盯进度，又可控、不打架。
-- [x] Personal Agent 可受控地查看项目、创建/复用 Project Session、派发明确任务并持续跟踪进度
-- [x] 建立子会话关键事件/里程碑摘要回传机制，主对话简洁汇报，支持一键跳转子会话查看详情或接管
-- [x] 补齐安全护栏：默认确认后执行 + 按项目/场景可配置自动模式、人工接管感知、轮次/频率限制、随时暂停与终止、同仓库并发冲突保护
-- [x] 完善长期记忆与历史对话滚动摘要机制，支撑真正长期、清爽的单主对话体验
-
-### Phase 3：NSH 跨平台原生桌面端（Spike → Desktop MVP）
-> 目标：在 Daemon 能力与交互闭环跑稳后，打造低占用、原生体验的桌面客户端（优先 Windows，兼顾 macOS）。
-- [ ] **技术验证（Spike）**：跑通最小 NSH 桌面壳子连接本地 Daemon，验证纯协议/状态核心层在 QuickJS 下的复用方式，以及流式渲染、Markdown/代码块、托盘与原生通知体验
-- [ ] 抽离无 DOM / 无 Node 依赖的共享客户端核心层
-- [ ] 交付 NSH Desktop MVP：Personal Agent 主界面（主对话 + Approval Inbox + Active Tasks）、多项目与子会话视图、便捷的 Daemon 连接与配对管理
-
-### Phase 4：手机端伴侣（NSH iOS / Android）
-> 目标：复用 NSH 体系，把移动端打造成随时随地的“指令入口 + 审批终端”。
-- [ ] 支持移动端安全连接桌面端 Daemon（明确远程接入方式）
-- [ ] 聚焦移动端高频轻量场景：随时向 Personal Agent 发需求、在 Approval Inbox 几秒内审批任务/草稿、接收完成或卡点推送、查看活跃任务进度
-- [ ] 不追求在手机端复刻桌面端重度代码编辑或复杂 Diff 审查
-
-### Phase 5：外部生态接入与主动工作流（远期）
-> 目标：把 Personal Agent 延伸到更完整的个人日常工作流中。
-- [ ] 接入外部信息与日常工具（如企业 IM/Teams、邮件、日历、笔记等），统一走“后台感知/草拟 → Approval Inbox 确认后执行”的模式
-- [ ] 沉淀更丰富的定时巡检与主动工作流（Proactive routines）
-- [ ] 按需开放多 Agent / BOT 分工（例如：主个人助理 + 专职项目巡检 + 专职信息整理）
+### Phase 5：NSH 手机端伴侣（iOS / Android）
+> 目标：复用 `apps/nsh` + `packages/client-core`，打造随时随地的“指令入口 + 3 秒审批终端”。
+- [ ] 支持移动端安全远程连接桌面端 Daemon（如 Tailscale / 配对 Token）
+- [ ] 适配移动端单栏布局，聚焦发指令、看巡检简报与 Approval Inbox 快速审批
 
 ---
 
-## 6. 已确认决策与后续待细化方向
+## 5. 已确认决策
 
-### 已确认决策
-1. **核心形态**：先做**单一长久主对话的 Personal Agent**，通过「主对话 + Approval Inbox + Active Tasks + 后台独立执行单元」管理并行事项；底层预留多 BOT 扩展位。
-2. **运行位置**：作为 `packages/daemon` 内的**内置模块**，直接调用现有项目运行时与会话消息能力。
-3. **推进顺序**：优先在 **Daemon + 现有 WebUI** 跑通最小闭环并验证体感，再推进 NSH 原生桌面端与手机端。
-4. **首批场景**：同时覆盖个人日常事务（待办/汇总/跟进）与跨项目创建/跟踪编码会话。
-5. **默认安全策略**：涉及项目操作或外部动作时，默认**先草拟、进 Approval Inbox 确认后再执行**；支持按配置切换为自动运行模式。
-
-### 后续待继续细化（技术设计前）
-1. **首批最高频的 1–2 个真实场景**：Phase 1 启动时，最想先跑通哪几个具体日常/项目场景来检验体验？
-2. **Approval Inbox 的交互形态**：审批卡片更希望内嵌在主对话流里、固定在右侧/顶部面板，还是“面板汇总 + 对话流同步提醒”？
-3. **长久对话的记忆边界**：哪些信息希望 Agent 自动长期记住，哪些只作为短期任务上下文随任务结束归档？
+1. **客户端优先级**：**NSH 原生 App 为主客户端**，WebUI 仅作最后 fallback。
+2. **NSH 页面范围**：包含 **Personal Agent** 与 **Dashboard 概览**；**不做 `Chats` 页面**（项目内 coding 对话在 VS Code 中进行）。
+3. **Personal Agent 定位**：轻量个人工作助理（巡检 + 记忆 + 草稿审批 + 原生提醒），不管“项目怎么实现”。
+4. **NSH 技术路线**：纯 TSX（零 Rust crate），复用仓库 `tsc` 做类型检查，`nsh test` + `nsh build` 做无头测试与字节码构建。
+5. **外部写操作安全策略**：默认先草拟、进 Approval Inbox 确认后再执行。

@@ -12,11 +12,19 @@ import type {
   PersonalConversationSummary,
   PersonalMemoryCategory,
   PersonalMemoryItem,
+  PersonalPastChatItem,
   PersonalTaskItem,
   PersonalTaskPriority,
   PersonalTaskStatus,
 } from '@vscode-chat/shared/daemonProtocol';
-import { AGENT_IDS, isAgentId, type AgentId, type PersistedTurn, type SessionConfigState } from '@vscode-chat/shared/protocol';
+import {
+  AGENT_IDS,
+  isAgentId,
+  type AgentId,
+  type PersistedSession,
+  type PersistedTurn,
+  type SessionConfigState,
+} from '@vscode-chat/shared/protocol';
 import { getDaemonHomeDir, normalizeWorkspacePath } from './config.js';
 import { DEFAULT_PERSONAL_AGENT_ID, PersonalAgentStore } from './personalAgentStore.js';
 import type { DuneSqliteStore } from './sqliteStore.js';
@@ -24,6 +32,54 @@ import type { WorkspaceRuntime, WorkspaceRuntimeManager } from './workspaceRunti
 
 export const ROLLING_SUMMARY_KEEP_RECENT_TURNS = 12;
 export const ROLLING_SUMMARY_CHUNK_SIZE = 10;
+export const PERSONAL_PAST_CHATS_MAX = 20;
+const MEMORY_FILE_MAX_CHARS = 4000;
+
+export interface PersonalMemoryFileContext {
+  userMd: string | null;
+  memoryMd: string | null;
+  dailyNotes: Array<{ date: string; content: string }>;
+}
+
+function readOptionalTrimmedFile(filePath: string, maxChars = MEMORY_FILE_MAX_CHARS): string | null {
+  try {
+    if (!fs.existsSync(filePath)) {
+      return null;
+    }
+    const raw = fs.readFileSync(filePath, 'utf8').trim();
+    if (!raw) {
+      return null;
+    }
+    return raw.length > maxChars ? `${raw.slice(0, maxChars)}\n... (truncated)` : raw;
+  } catch {
+    return null;
+  }
+}
+
+function formatLocalDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function readPersonalMemoryFiles(
+  workspaceCwd: string,
+  now = new Date()
+): PersonalMemoryFileContext {
+  const userMd = readOptionalTrimmedFile(path.join(workspaceCwd, 'USER.md'));
+  const memoryMd = readOptionalTrimmedFile(path.join(workspaceCwd, 'MEMORY.md'));
+  const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  const dates = [formatLocalDate(yesterday), formatLocalDate(now)];
+  const dailyNotes: Array<{ date: string; content: string }> = [];
+  for (const date of dates) {
+    const content = readOptionalTrimmedFile(path.join(workspaceCwd, 'memory', `${date}.md`), 2500);
+    if (content) {
+      dailyNotes.push({ date, content });
+    }
+  }
+  return { userMd, memoryMd, dailyNotes };
+}
 
 export type ExtractedPersonalAgentAction =
   | {
@@ -62,6 +118,51 @@ const VALID_MEMORY_CATEGORIES = new Set<PersonalMemoryCategory>([
   'rule',
   'summary',
 ]);
+
+const EXECUTABLE_REPLY_TARGETS = new Set([
+  'jira_comment',
+  'jira_transition',
+  'confluence_update',
+  'confluence_comment',
+]);
+
+export function buildApprovedReplyDraftExecutionPrompt(input: {
+  target: string;
+  issueKey?: string;
+  pageId?: string;
+  url?: string;
+  transitionName?: string;
+  draftText: string;
+  title: string;
+}): string {
+  const targetRef = input.issueKey
+    ? `Jira issue ${input.issueKey}`
+    : input.pageId
+      ? `Confluence page ${input.pageId}`
+      : input.target;
+  const lines = [
+    '[Approved External Action — Execute Now]',
+    `The user explicitly approved the following "${input.target}" action from the Approval Inbox: ${input.title}.`,
+    `Target: ${targetRef}`,
+  ];
+  if (input.url) {
+    lines.push(`URL: ${input.url}`);
+  }
+  if (input.transitionName) {
+    lines.push(`Transition: ${input.transitionName}`);
+  }
+  lines.push(
+    'Instructions:',
+    '- Follow the `atlassian-mcp` skill workflow and use the mounted Atlassian MCP tools to execute this action now.',
+    '- Use the exact approved content below without rewriting or adding extra fluff.',
+    '- Do NOT emit another `personal-agent-action` / `propose_approval` block for this action.',
+    '- When finished, reply briefly with the execution status and link.'
+  );
+  if (input.draftText) {
+    lines.push('\n[Approved Content]', input.draftText, '[End Approved Content]');
+  }
+  return lines.join('\n');
+}
 
 /**
  * Extracts structured `personal-agent-action` JSON blocks emitted by the Personal Agent.
@@ -252,11 +353,25 @@ export function buildPersonalAgentContextPreamble(input: {
   events?: PersonalAgentMilestoneEvent[];
   summaries?: PersonalConversationSummary[];
   sessionConfig?: SessionConfigState | null;
+  memoryFiles?: PersonalMemoryFileContext;
 }): string {
   const lines: string[] = [];
   lines.push('[Personal Agent System Context]');
   lines.push(`Name: ${input.profile.name}`);
   lines.push(`Persona:\n${input.profile.persona}`);
+
+  if (input.memoryFiles?.userMd) {
+    lines.push(`\n[User Profile (USER.md)]\n${input.memoryFiles.userMd}`);
+  }
+  if (input.memoryFiles?.memoryMd) {
+    lines.push(`\n[Long-Term Memory (MEMORY.md)]\n${input.memoryFiles.memoryMd}`);
+  }
+  if (input.memoryFiles && input.memoryFiles.dailyNotes.length > 0) {
+    lines.push('\n[Recent Daily Notes]');
+    for (const note of input.memoryFiles.dailyNotes) {
+      lines.push(`### ${note.date}\n${note.content}`);
+    }
+  }
 
   const pinnedMemories = input.memories.filter((m) => m.pinned).slice(0, 15);
   if (pinnedMemories.length > 0) {
@@ -325,6 +440,13 @@ export function buildPersonalAgentContextPreamble(input: {
     '```personal-agent-action',
     '{"type":"propose_approval","kind":"project_session_dispatch","title":"在项目 X 中实现 XX","summary":"简述计划","payload":{"workspaceCwd":"/path/to/repo","tier":"fast","modelId":"可选，按难度选轻量/中档/高档模型","prompt":"具体给项目会话的指令"}}',
     '```',
+    'Jira / Confluence（Atlassian MCP）护栏与草稿格式：',
+    '- 读取 Jira Ticket 或 Confluence 页面时，可以直接调用已挂载的 Atlassian MCP 工具（并按需结合对应代码仓库上下文查证）。',
+    '- 涉及任何 Jira / Confluence 写操作（发评论、流转状态、更新页面）时，必须先主动调用/遵循 `atlassian-mcp` skill 的评论与格式规范，并产出 `kind:"reply_draft"` 的 Approval 卡片等待用户批准；未收到 `[Approved External Action — Execute Now]` 指令前，不得直接调用 Atlassian MCP 写工具。',
+    '```personal-agent-action',
+    '{"type":"propose_approval","kind":"reply_draft","title":"回复 Jira XXX-123","summary":"简述回复目的","payload":{"target":"jira_comment","issueKey":"XXX-123","url":"https://...","draftText":"最终要发送的正文"}}',
+    '```',
+    '支持的 `target`：`jira_comment`、`jira_transition`（可附 `transitionName`）、`confluence_update`（用 `pageId`）、`confluence_comment`（用 `pageId`）。',
     '选型原则：简单的 git 提交、跑测试、查状态、改文案等任务请优先指定 tier="fast" 或列表中的轻量/低档模型；常规功能开发用 tier="balanced"；复杂架构设计或疑难排查再选 tier="deep"。',
     '若只需直接记录一条待办或记住用户偏好，可使用 {"type":"create_task","title":"...","priority":"medium"} 或 {"type":"save_memory","category":"preference","content":"..."}。',
     '[End Personal Agent System Context]'
@@ -442,6 +564,66 @@ export class PersonalAgentService {
       memories: this.store.listMemories(profile.id),
       events: this.store.listEvents(profile.id, 30),
       summaries: this.store.listSummaries(profile.id, profile.sessionId),
+      pastChats: this.listPastChats(profile, ws),
+    };
+  }
+
+  private listPastChats(
+    profile: PersonalAgentProfile,
+    ws: WorkspaceRuntime
+  ): PersonalPastChatItem[] {
+    const rt = ws.getRuntime(profile.backendAgentId);
+    return rt.store
+      .getSessions()
+      .filter((s) => s.id !== profile.sessionId && (s.turns.length > 0 || s.title.trim().length > 0))
+      .sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0))
+      .slice(0, PERSONAL_PAST_CHATS_MAX)
+      .map((s) => {
+        const firstUserTurn = s.turns.find((t) => t.role === 'user')?.text?.trim();
+        const fallbackTitle = firstUserTurn
+          ? firstUserTurn.slice(0, 60)
+          : s.title?.trim() || 'Untitled chat';
+        return {
+          sessionId: s.id,
+          title: s.title?.trim() && s.title !== 'New Chat' ? s.title.trim() : fallbackTitle,
+          updatedAt: s.updatedAt ?? s.createdAt ?? 0,
+          turnCount: s.turns.length,
+        };
+      });
+  }
+
+  public async newChat(
+    personalAgentId = DEFAULT_PERSONAL_AGENT_ID
+  ): Promise<{ session: PersistedSession; pastChats: PersonalPastChatItem[] }> {
+    let profile = this.getProfile(personalAgentId);
+    const ws = this.ensureWorkspaceRuntime(profile);
+    const created = await ws.createSession(profile.backendAgentId);
+    const updated = this.store.updateProfile(profile.id, { sessionId: created.id });
+    if (updated) {
+      profile = updated;
+    }
+    this.notifyUpdated(profile, 'session');
+    return {
+      session: created,
+      pastChats: this.listPastChats(profile, ws),
+    };
+  }
+
+  public async switchChat(
+    sessionId: string,
+    personalAgentId = DEFAULT_PERSONAL_AGENT_ID
+  ): Promise<{ session: PersistedSession | null; pastChats: PersonalPastChatItem[] }> {
+    let profile = this.getProfile(personalAgentId);
+    const ws = this.ensureWorkspaceRuntime(profile);
+    const loaded = await ws.ensureSessionLoaded(profile.backendAgentId, sessionId);
+    const updated = this.store.updateProfile(profile.id, { sessionId });
+    if (updated) {
+      profile = updated;
+    }
+    this.notifyUpdated(profile, 'session');
+    return {
+      session: loaded,
+      pastChats: this.listPastChats(profile, ws),
     };
   }
 
@@ -504,6 +686,7 @@ export class PersonalAgentService {
       sessionConfig:
         ws.getSessionConfig(profile.backendAgentId, sessionId) ??
         ws.getInitialSessionConfig(profile.backendAgentId),
+      memoryFiles: readPersonalMemoryFiles(profile.workspaceCwd),
     });
 
     const finalPrompt = prependContextToPrompt(input.prompt, preamble);
@@ -1392,6 +1575,127 @@ export class PersonalAgentService {
         })!;
         this.notifyUpdated(profile, 'approvals');
         return { approval: failed };
+      }
+    }
+
+    if (existing.kind === 'reply_draft') {
+      const target =
+        typeof mergedPayload.target === 'string' ? mergedPayload.target.trim() : '';
+      if (EXECUTABLE_REPLY_TARGETS.has(target)) {
+        const issueKey =
+          typeof mergedPayload.issueKey === 'string' ? mergedPayload.issueKey.trim() : '';
+        const pageId =
+          typeof mergedPayload.pageId === 'string' ? mergedPayload.pageId.trim() : '';
+        const url = typeof mergedPayload.url === 'string' ? mergedPayload.url.trim() : '';
+        const transitionName =
+          typeof mergedPayload.transitionName === 'string'
+            ? mergedPayload.transitionName.trim()
+            : '';
+        const draftText =
+          typeof mergedPayload.draftText === 'string' ? mergedPayload.draftText.trim() : '';
+
+        if ((target === 'jira_comment' || target === 'jira_transition') && !issueKey) {
+          const failed = this.store.updateApprovalDecision(existing.id, {
+            status: 'failed',
+            payload: mergedPayload,
+            decisionNote: input.decisionNote ?? null,
+            result: { error: `issueKey is required for ${target}` },
+          })!;
+          this.notifyUpdated(profile, 'approvals');
+          return { approval: failed };
+        }
+        if ((target === 'confluence_update' || target === 'confluence_comment') && !pageId) {
+          const failed = this.store.updateApprovalDecision(existing.id, {
+            status: 'failed',
+            payload: mergedPayload,
+            decisionNote: input.decisionNote ?? null,
+            result: { error: `pageId is required for ${target}` },
+          })!;
+          this.notifyUpdated(profile, 'approvals');
+          return { approval: failed };
+        }
+        if (!draftText && !(target === 'jira_transition' && transitionName)) {
+          const failed = this.store.updateApprovalDecision(existing.id, {
+            status: 'failed',
+            payload: mergedPayload,
+            decisionNote: input.decisionNote ?? null,
+            result: { error: `draftText is required for ${target}` },
+          })!;
+          this.notifyUpdated(profile, 'approvals');
+          return { approval: failed };
+        }
+
+        const refLabel = issueKey || pageId || target;
+        const executionPrompt = buildApprovedReplyDraftExecutionPrompt({
+          target,
+          issueKey: issueKey || undefined,
+          pageId: pageId || undefined,
+          url: url || undefined,
+          transitionName: transitionName || undefined,
+          draftText,
+          title: existing.title,
+        });
+        const displayPrompt = `已批准执行 ${target}（${refLabel}）：${existing.title}`;
+
+        // Persist the user's decision before asynchronous dispatch so the same approval
+        // cannot be approved twice. Dispatch is not evidence of an external write.
+        const result = {
+          target,
+          ...(issueKey ? { issueKey } : {}),
+          ...(pageId ? { pageId } : {}),
+          ...(url ? { url } : {}),
+        };
+        const approved = this.store.updateApprovalDecision(existing.id, {
+          status: 'approved',
+          payload: mergedPayload,
+          decisionNote: input.decisionNote ?? null,
+          result,
+        })!;
+
+        this.notifyUpdated(profile, 'approvals');
+        void this.sendMessage({
+          personalAgentId: profile.id,
+          prompt: executionPrompt,
+          displayPrompt,
+        }).then(
+          ({ sessionId }) => {
+            this.store.updateApprovalDecision(existing.id, {
+              status: 'dispatched',
+              result: { ...result, sessionId, dispatchedVia: 'personal_agent_session' },
+            });
+            this.store.recordEvent({
+              personalAgentId: profile.id,
+              workspaceCwd: profile.workspaceCwd,
+              sessionId,
+              backendAgentId: profile.backendAgentId,
+              kind: 'dispatched',
+              summary: `[${existing.title}] 已派发 ${target}（${refLabel}），外部结果未确认`,
+            });
+            this.notifyUpdated(profile, 'approvals');
+          },
+          (sendErr: unknown) => {
+            const errorMessage = sendErr instanceof Error ? sendErr.message : String(sendErr);
+            this.log(
+              `[personal-agent] failed to dispatch approved reply_draft ${existing.id}: ${errorMessage}`
+            );
+            this.store.updateApprovalDecision(existing.id, {
+              status: 'failed',
+              result: { ...result, error: errorMessage },
+            });
+            this.store.recordEvent({
+              personalAgentId: profile.id,
+              workspaceCwd: profile.workspaceCwd,
+              sessionId: profile.sessionId,
+              backendAgentId: profile.backendAgentId,
+              kind: 'milestone_error',
+              summary: `[${existing.title}] 派发 ${target} 失败：${errorMessage}`,
+            });
+            this.notifyUpdated(profile, 'approvals');
+            this.notifyUpdated(profile, 'tasks');
+          }
+        );
+
+        return { approval: approved };
       }
     }
 

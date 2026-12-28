@@ -1,10 +1,12 @@
-import { createStore, produce } from 'solid-js/store';
-import type {
-  AgentId,
-  ExtensionToWebviewMessage,
-  HistorySessionRef,
-  ImageAttachment,
-  PersistedSession,
+import { createStore } from 'solid-js';
+import {
+  isSameCacheDrop,
+  type AgentId,
+  type CacheDropInfo,
+  type ExtensionToWebviewMessage,
+  type HistorySessionRef,
+  type ImageAttachment,
+  type PersistedSession,
 } from '@vscode-chat/shared/protocol';
 import type {
   ChatRootState,
@@ -36,6 +38,7 @@ const [state, setState] = createStore<ChatRootState>({
   historySessions: [],
   slashItems: [],
   gitBranch: null,
+  githubRepo: null,
   quota: null,
   sessionConfig: null,
   contextUsage: null,
@@ -64,14 +67,12 @@ function takeNextQueuedPrompt(sessionId: string): QueuedPromptItem | null {
     return null;
   }
   const nextItem = state.queuedPrompts[idx];
-  setState(
-    produce((draft) => {
-      const targetIdx = draft.queuedPrompts.findIndex((item) => item.id === nextItem.id);
-      if (targetIdx !== -1) {
-        draft.queuedPrompts.splice(targetIdx, 1);
-      }
-    })
-  );
+  setState((draft) => {
+    const targetIdx = draft.queuedPrompts.findIndex((item) => item.id === nextItem.id);
+    if (targetIdx !== -1) {
+      draft.queuedPrompts.splice(targetIdx, 1);
+    }
+  });
   return nextItem;
 }
 
@@ -277,11 +278,12 @@ function findMatchingToolCall(
   return undefined;
 }
 
+const lastAttachedCacheDrop = new Map<string, CacheDropInfo>();
+
 export function handleExtensionMessage(message: ExtensionToWebviewMessage): void {
   let finishedSessionIdToFlush: string | null = null;
-  setState(
-    produce((draft) => {
-      switch (message.type) {
+  setState((draft) => {
+    switch (message.type) {
         case 'host/init': {
           draft.placement = message.payload.placement;
           draft.workspaceName = message.payload.workspaceName;
@@ -293,9 +295,17 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
           draft.connectionState = message.payload.connectionState;
           draft.reviewComments = message.payload.reviewComments ?? [];
           draft.gitBranch = message.payload.gitBranch ?? null;
+          draft.githubRepo = message.payload.githubRepo ?? null;
           draft.quota = message.payload.quota ?? null;
           draft.sessionConfig = message.payload.sessionConfig ?? null;
           draft.contextUsage = message.payload.contextUsage ?? null;
+          lastAttachedCacheDrop.clear();
+          if (message.payload.activeSessionId && message.payload.contextUsage?.lastCacheDrop) {
+            lastAttachedCacheDrop.set(
+              `${draft.agentId}:${message.payload.activeSessionId}`,
+              message.payload.contextUsage.lastCacheDrop
+            );
+          }
           draft.keepaliveStatus = message.payload.keepaliveStatus ?? null;
           draft.slashItems = message.payload.slashItems ?? [];
           draft.historySessions = message.payload.historySessions ?? [];
@@ -360,6 +370,14 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
             draft.sessionConfig = config;
           }
           draft.contextUsage = usage ?? null;
+          if (sessionId && usage !== undefined) {
+            const key = `${draft.agentId}:${sessionId}`;
+            if (usage?.lastCacheDrop) {
+              lastAttachedCacheDrop.set(key, usage.lastCacheDrop);
+            } else {
+              lastAttachedCacheDrop.delete(key);
+            }
+          }
           draft.keepaliveStatus = keepaliveStatus ?? null;
           if (slashItems !== undefined) {
             draft.slashItems = slashItems;
@@ -377,6 +395,9 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
         case 'host/telemetry': {
           if (message.payload.gitBranch !== undefined) {
             draft.gitBranch = message.payload.gitBranch;
+          }
+          if (message.payload.githubRepo !== undefined) {
+            draft.githubRepo = message.payload.githubRepo;
           }
           if (message.payload.quota !== undefined) {
             draft.quota = message.payload.quota;
@@ -410,8 +431,12 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
         case 'acp/usageUpdate': {
           if (draft.activeSessionId === message.payload.sessionId) {
             draft.contextUsage = message.payload.usage;
-            const drop = message.payload.usage.lastCacheDrop;
-            if (drop) {
+            const key = `${draft.agentId}:${message.payload.sessionId}`;
+            const drop = message.payload.usage.lastCacheDrop ?? null;
+            if (!drop) {
+              lastAttachedCacheDrop.delete(key);
+            } else if (!isSameCacheDrop(lastAttachedCacheDrop.get(key), drop)) {
+              lastAttachedCacheDrop.set(key, drop);
               const session = draft.sessions[message.payload.sessionId];
               if (session) {
                 for (let i = session.turns.length - 1; i >= 0; i -= 1) {
@@ -527,8 +552,7 @@ export function handleExtensionMessage(message: ExtensionToWebviewMessage): void
         default:
           break;
       }
-    })
-  );
+  });
   if (finishedSessionIdToFlush) {
     flushNextQueuedForSession(finishedSessionIdToFlush);
   }
@@ -568,8 +592,7 @@ export function sendUserPrompt(
       : undefined;
 
   let sessionIdForSend: string | undefined;
-  setState(
-    produce((draft) => {
+  setState((draft) => {
       let sid = explicitSessionId ?? draft.activeSessionId;
       if (!sid) {
         sid = `pending-${++localDraftCounter}`;
@@ -598,8 +621,7 @@ export function sendUserPrompt(
       });
       session.updatedAt = Date.now();
       sessionIdForSend = sid.startsWith('pending-') ? undefined : sid;
-    })
-  );
+  });
 
   postToExtension({
     type: 'acp/sendPrompt',
@@ -651,38 +673,32 @@ export function enqueueUserPrompt(
     images: attachedImages.length > 0 ? [...attachedImages] : undefined,
     createdAt: Date.now(),
   };
-  setState(
-    produce((draft) => {
-      if (front) {
-        draft.queuedPrompts.unshift(item);
-      } else {
-        draft.queuedPrompts.push(item);
-      }
-    })
-  );
+  setState((draft) => {
+    if (front) {
+      draft.queuedPrompts.unshift(item);
+    } else {
+      draft.queuedPrompts.push(item);
+    }
+  });
 }
 
 export function removeQueuedPrompt(id: string): void {
-  setState(
-    produce((draft) => {
-      const idx = draft.queuedPrompts.findIndex((item) => item.id === id);
-      if (idx !== -1) {
-        draft.queuedPrompts.splice(idx, 1);
-      }
-    })
-  );
+  setState((draft) => {
+    const idx = draft.queuedPrompts.findIndex((item) => item.id === id);
+    if (idx !== -1) {
+      draft.queuedPrompts.splice(idx, 1);
+    }
+  });
 }
 
 export function steerQueuedPrompt(id: string): void {
-  setState(
-    produce((draft) => {
-      const idx = draft.queuedPrompts.findIndex((item) => item.id === id);
-      if (idx > 0) {
-        const [item] = draft.queuedPrompts.splice(idx, 1);
-        draft.queuedPrompts.unshift(item);
-      }
-    })
-  );
+  setState((draft) => {
+    const idx = draft.queuedPrompts.findIndex((item) => item.id === id);
+    if (idx > 0) {
+      const [item] = draft.queuedPrompts.splice(idx, 1);
+      draft.queuedPrompts.unshift(item);
+    }
+  });
   requestCancelTurn();
 }
 

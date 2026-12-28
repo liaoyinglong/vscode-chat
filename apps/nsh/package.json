@@ -1,0 +1,16 @@
+{
+  "name": "@vscode-chat/nsh",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "nsh dev",
+    "build": "nsh build",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "nsh test"
+  },
+  "dependencies": {
+    "@vscode-chat/client-core": "workspace:*",
+    "@vscode-chat/shared": "workspace:*"
+  }
+}

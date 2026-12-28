@@ -33,11 +33,17 @@ export function matchPasteboardPathsByFileNames(
   return matched;
 }
 
+export type MacPasteboardSource = 'drag' | 'clipboard';
+
 /**
- * Reads file paths from macOS `NSPasteboard.Name.drag` via the precompiled
- * native helper. Returns `[]` on non-macOS platforms or if unavailable.
+ * Reads file paths from macOS `NSPasteboard.Name.drag` (default) or
+ * `NSPasteboard.general` (`'clipboard'`) via the precompiled native helper.
+ * Returns `[]` on non-macOS platforms or if unavailable.
  */
-export async function readMacDragPasteboardPaths(extensionPath: string): Promise<string[]> {
+export async function readMacDragPasteboardPaths(
+  extensionPath: string,
+  source: MacPasteboardSource = 'drag'
+): Promise<string[]> {
   if (process.platform !== 'darwin') {
     return [];
   }
@@ -47,7 +53,8 @@ export async function readMacDragPasteboardPaths(extensionPath: string): Promise
   }
 
   try {
-    const { stdout } = await execFileAsync(binPath, [], { timeout: 1500 });
+    const args = source === 'clipboard' ? ['general'] : [];
+    const { stdout } = await execFileAsync(binPath, args, { timeout: 1500 });
     const parsed: unknown = JSON.parse(stdout.trim() || '[]');
     if (!Array.isArray(parsed)) {
       return [];
