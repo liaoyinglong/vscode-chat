@@ -16,4 +16,55 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Install NSH 0.11.1
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o nsh-linux-x86_64.tar.gz https://github.com/longbridge/nsh/releases/download/v0.11.1/nsh-linux-x86_64.tar.gz
+          echo '2458511b198e31e2c561a5ca4ac34bc84d0f4bcf3359eff6980d3c23385087b5  nsh-linux-x86_64.tar.gz' | sha256sum -c -
+          tar -xzf nsh-linux-x86_64.tar.gz
+          echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
+      - name: Generate NSH declarations and run native interaction tests
+        run: |
+          pnpm run build:shared
+          pnpm --filter @vscode-chat/client-core build
+          pnpm run test:nsh
+          test -s apps/nsh/.nsh/tsconfig.json
+          test -s apps/nsh/.nsh/types/nsh/index.d.ts
       - run: pnpm run check
+
+  native-visual:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install NSH 0.11.1
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o nsh-linux-x86_64.tar.gz https://github.com/longbridge/nsh/releases/download/v0.11.1/nsh-linux-x86_64.tar.gz
+          echo '2458511b198e31e2c561a5ca4ac34bc84d0f4bcf3359eff6980d3c23385087b5  nsh-linux-x86_64.tar.gz' | sha256sum -c -
+          tar -xzf nsh-linux-x86_64.tar.gz
+          echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
+      - run: pnpm run build:shared && pnpm --filter @vscode-chat/client-core build
+      - name: Install headless GTK runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-1 libgraphene-1.0-0 xvfb xauth
+      - name: Render native Personal Agent UI
+        working-directory: apps/nsh
+        run: |
+          mkdir -p .nsh/evidence
+          nsh test App.test.tsx --filter 'captures native chat evidence' --target linux --headless
+          for image in 01-thread 02-quote-and-compose 03-streaming; do
+            test -s ".nsh/evidence/$image.png"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: personal-agent-nsh-linux
+          path: apps/nsh/.nsh/evidence/*.png
+          if-no-files-found: error

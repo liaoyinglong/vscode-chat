@@ -1,23 +1,20 @@
-import { Scroll, signal, Text, View } from 'nsh';
-import { Button, Input, Select, TextView, TitleBar } from 'nsh/base';
-import {
-  parseNewChatCommand,
-  summarizePersonalAgent,
-  type DashboardPayload,
-  type PersonalAgentStatePayload,
-} from '@vscode-chat/client-core';
-import type { AgentId } from '@vscode-chat/shared/protocol';
+import { Image, List, Scroll, signal, Text, View, type ListRef } from 'nsh';
+import { Button, TitleBar } from 'nsh/base';
+import { NativeChatComposer, type NativeImageAttachment } from './NativeChatComposer';
+import { splitReferencedSkillsSuffix, type AgentId, type PersistedTurn } from '@vscode-chat/shared/protocol';
+import { NativeChatTurn } from './NativeChatTurn';
+import { parseNewChatCommand, type DashboardPayload, type PersonalAgentStatePayload } from '@vscode-chat/client-core';
 
 export interface PersonalAgentNativeViewProps {
   state: () => PersonalAgentStatePayload | null;
   dashboard: () => DashboardPayload | null;
+  onSwitchBackend: (id: AgentId) => Promise<void>;
   busy: () => boolean;
-  onSend: (prompt: string) => Promise<void>;
+  onSend: (prompt: string, images?: NativeImageAttachment[]) => Promise<void>;
   onCancel: () => Promise<void>;
-  onNewChat: (initialPrompt?: string) => Promise<void>;
+  onNewChat: (initialPrompt?: string, images?: NativeImageAttachment[]) => Promise<void>;
+  onConfig: (id: string, value: string) => Promise<void>;
   onSwitchChat: (sessionId: string) => Promise<void>;
-  onSetConfigOption: (configId: string, value: string) => Promise<void>;
-  onSwitchBackend: (agentId: AgentId) => Promise<void>;
 }
 
 const QUICK_PROMPTS = [
@@ -38,177 +35,85 @@ function formatShortDate(ts: number): string {
   return `${m}-${day} ${hh}:${mm}`;
 }
 
-function formatCompactToolTitle(rawTitle: string): { short: string; isLong: boolean } {
-  const normalized = rawTitle.trim();
-  const mcpMatch = /^MCP Tool\s+([a-zA-Z0-9_-]+)__([a-zA-Z0-9_-]+)(.*)$/s.exec(normalized);
-  if (mcpMatch) {
-    const server = mcpMatch[1]!.replace(/^atlassian-.*/, 'Atlassian');
-    const tool = mcpMatch[2]!;
-    const suffix = mcpMatch[3]!.replace(/\s+/g, ' ').trim();
-    const label = suffix ? `${server} · ${tool} ${suffix}` : `${server} · ${tool}`;
-    const short = label.length > 68 ? `${label.slice(0, 68)}…` : label;
-    return { short, isLong: normalized.includes('\n') || label.length > 68 };
-  }
-
-  const firstLine = (normalized.split('\n').find((l) => l.trim().length > 0) ?? normalized)
-    .replace(/\s+/g, ' ')
-    .trim();
-  const isLong = normalized.includes('\n') || firstLine.length > 68;
-  const short = firstLine.length > 68 ? `${firstLine.slice(0, 68)}…` : firstLine;
-  return { short: short || 'Tool call', isLong };
-}
-
-function ThoughtDisclosure(props: { text: string; isLive: boolean }) {
-  const expanded = signal(false);
-  const oneLine = () => {
-    const lines = props.text
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean);
-    const tail = lines[lines.length - 1] ?? '';
-    return tail.length > 88 ? `${tail.slice(0, 88)}…` : tail;
-  };
-
-  return (
-    <View class="gap-1.5">
-      <View
-        role="button"
-        onPress={() => expanded.update((v) => !v)}
-        class="flex-row items-center gap-1.5 py-0.5"
-      >
-        <Text class="text-[11px] text-muted-foreground">{expanded() ? '▾' : '▸'}</Text>
-        <Text class="text-xs text-muted-foreground">
-          {props.isLive ? `Thinking · ${oneLine()}` : 'Thought process'}
-        </Text>
-      </View>
-      {expanded() ? (
-        <View class="border-l-2 border-border pl-3 ml-1">
-          <Text class="text-xs text-muted-foreground">{props.text}</Text>
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
-interface ToolCallLike {
-  toolCallId: string;
-  title?: string;
-  status?: string;
-}
-
-function ToolCallsGroup(props: { calls: readonly ToolCallLike[]; isLive: boolean }) {
-  const expanded = signal(false);
-  const expandedItemId = signal<string | null>(null);
-
-  const runningCall = () =>
-    props.calls.find((c) => c.status !== 'completed' && c.status !== 'failed');
-  const failedCount = () => props.calls.filter((c) => c.status === 'failed').length;
-  const completedCount = () => props.calls.filter((c) => c.status === 'completed').length;
-
-  const summaryLine = () => {
-    const active = runningCall();
-    if (active) {
-      const { short } = formatCompactToolTitle(active.title || active.toolCallId);
-      return `Running ${short} (${completedCount()}/${props.calls.length})`;
-    }
-    if (failedCount() > 0) {
-      return `Used ${props.calls.length} tools (${failedCount()} failed)`;
-    }
-    const last = props.calls[props.calls.length - 1];
-    const lastLabel = last ? formatCompactToolTitle(last.title || last.toolCallId).short : '';
-    return props.calls.length === 1
-      ? lastLabel
-      : `Used ${props.calls.length} tools · ${lastLabel}`;
-  };
-
-  return (
-    <View class="gap-1.5">
-      <View
-        role="button"
-        onPress={() => expanded.update((v) => !v)}
-        class="flex-row items-center gap-2 py-0.5"
-      >
-        <Text class="text-[11px] text-muted-foreground">{expanded() ? '▾' : '▸'}</Text>
-        <View
-          class={`h-1.5 w-1.5 rounded-full ${
-            runningCall()
-              ? 'bg-amber-500'
-              : failedCount() > 0
-                ? 'bg-red-500'
-                : 'bg-green-500'
-          }`}
-        />
-        <Text class="text-xs font-medium text-muted-foreground">{summaryLine()}</Text>
-      </View>
-
-      {expanded() ? (
-        <View class="border-l border-border pl-3 ml-1.5 gap-1.5 py-0.5">
-          {props.calls.map((tc) => {
-            const raw = tc.title || tc.toolCallId;
-            const { short, isLong } = formatCompactToolTitle(raw);
-            const done = tc.status === 'completed';
-            const failed = tc.status === 'failed';
-            const isItemOpen = expandedItemId() === tc.toolCallId;
-            return (
-              <View class="gap-1">
-                <View
-                  role={isLong ? 'button' : undefined}
-                  onPress={
-                    isLong
-                      ? () =>
-                          expandedItemId.set(isItemOpen ? null : tc.toolCallId)
-                      : undefined
-                  }
-                  class="flex-row items-center justify-between gap-2 py-0.5"
-                >
-                  <View class="flex-row items-center gap-2 flex-1">
-                    <View
-                      class={`h-1.5 w-1.5 rounded-full ${
-                        failed ? 'bg-red-500' : done ? 'bg-green-500' : 'bg-amber-500'
-                      }`}
-                    />
-                    <Text class="flex-1 text-xs text-foreground">{short}</Text>
-                  </View>
-                  <Text class="text-[11px] text-muted-foreground">
-                    {isLong ? (isItemOpen ? 'Hide' : 'Details') : (tc.status ?? 'running')}
-                  </Text>
-                </View>
-                {isLong && isItemOpen ? (
-                  <View class="rounded-md bg-muted/60 p-2 ml-3.5">
-                    <Text class="font-mono text-[11px] text-foreground">{raw}</Text>
-                  </View>
-                ) : null}
-              </View>
-            );
-          })}
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
 export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
   const promptInput = signal('');
+  const images = signal<NativeImageAttachment[]>([]);
+  const preview = signal<string | null>(null);
   const showPastChats = signal(false);
+  const nearEnd = signal(true);
+  const localSending = signal(false);
+  let list: ListRef | undefined;
+  let restoredId = -1;
+  const streaming = () => Boolean(props.state()?.isStreaming);
+  const busy = () => props.busy() || localSending() || !props.state();
+  const turns = () => props.state()?.session?.turns ?? [];
 
-  async function handleSend(overrideText?: string) {
+  async function handleSend(overrideText?: string, overrideImages: NativeImageAttachment[] = []) {
+    if (busy() || streaming()) return;
     const text = (overrideText ?? promptInput()).trim();
-    if (!text) {
-      return;
-    }
-    if (!overrideText) {
-      promptInput.set('');
-    }
+    const attachments = overrideText === undefined ? images() : overrideImages;
+    if (!text && !attachments.length) return;
     const newCmd = parseNewChatCommand(text);
-    if (newCmd.matched) {
-      showPastChats.set(false);
-      await props.onNewChat(newCmd.rest || undefined);
-      return;
+    localSending.set(true);
+    if (overrideText === undefined) {
+      promptInput.set('');
+      images.set([]);
     }
-    await props.onSend(text);
+    nearEnd.set(true);
+    list?.scrollToEnd({ animated: false });
+    try {
+      if (newCmd.matched) {
+        showPastChats.set(false);
+        await props.onNewChat(newCmd.rest || undefined, attachments);
+      } else {
+        await props.onSend(text, attachments);
+      }
+    } catch {
+      // Preserve content on RPC failure; do not clobber a new draft typed in the meantime.
+      if (overrideText === undefined) {
+        promptInput.update((draft) => [text, draft].filter(Boolean).join('\n\n'));
+        images.update((current) => [...attachments, ...current]);
+      }
+    } finally {
+      localSending.set(false);
+    }
   }
 
-  const summary = () => summarizePersonalAgent(props.state());
+  function getTurnDraft(turn: PersistedTurn) {
+    const text = splitReferencedSkillsSuffix(turn.text)
+      .text.replace(/\[#image\d+\]/g, (token) =>
+        turn.images?.some((img) => img.token === token) ? '' : token
+      )
+      .trim();
+    return {
+      text,
+      images: (turn.images ?? []).map((img) => ({
+        id: restoredId--,
+        name: img.name ?? img.token,
+        mimeType: img.mimeType,
+        data: img.dataUrl.slice(img.dataUrl.indexOf(',') + 1),
+      })),
+    };
+  }
+
+  function editTurn(turn: PersistedTurn) {
+    const draft = getTurnDraft(turn);
+    promptInput.set(draft.text);
+    images.set(draft.images);
+  }
+
+  function quote(text: string, instruction = '') {
+    const block = text
+      .trim()
+      .split('\n')
+      .map((line) => `> ${line}`)
+      .join('\n');
+    if (block === '> ') return;
+    promptInput.update(
+      (draft) => [draft.trimEnd(), block, instruction].filter(Boolean).join('\n\n') + '\n\n'
+    );
+  }
+
   const pastChats = () => props.state()?.pastChats ?? [];
 
   return (
@@ -241,10 +146,10 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
           ) : null}
           <Button
             class="rounded-lg border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground active:bg-accent"
-            disabled={props.busy()}
+            disabled={busy() || streaming()}
             onPress={() => {
               showPastChats.set(false);
-              void props.onNewChat();
+              void props.onNewChat().catch(() => {});
             }}
           >
             New Chat
@@ -256,9 +161,7 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
       {showPastChats() && pastChats().length > 0 ? (
         <View class="border-b border-border bg-muted/25 px-5 py-3 gap-2">
           <View class="flex-row items-center justify-between">
-            <Text class="text-xs font-semibold text-muted-foreground">
-              Archived Past Chats
-            </Text>
+            <Text class="text-xs font-semibold text-muted-foreground">Archived Past Chats</Text>
             <View role="button" onPress={() => showPastChats.set(false)}>
               <Text class="text-xs text-muted-foreground">Close</Text>
             </View>
@@ -269,7 +172,7 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
                 role="button"
                 onPress={() => {
                   showPastChats.set(false);
-                  void props.onSwitchChat(chat.sessionId);
+                  void props.onSwitchChat(chat.sessionId).catch(() => {});
                 }}
                 class="flex-row items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 active:bg-accent"
               >
@@ -283,66 +186,65 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
         </View>
       ) : null}
 
-      {/* Thread Scroll */}
-      <Scroll class="flex-1">
-        {summary().recentTurns.length ? (
-          <View class="mx-auto w-full max-w-[780px] gap-4 px-6 py-5">
-            {(() => {
-              const turns = summary().recentTurns;
-              const lastIdx = turns.length - 1;
-              return turns.map((turn, idx) => {
-                const isLiveStreaming =
-                  Boolean(props.state()?.isStreaming) &&
-                  idx === lastIdx &&
-                  turn.role === 'assistant';
-                if (turn.role === 'user') {
-                  return (
-                    <View class="items-end">
-                      <View class="max-w-[82%] rounded-2xl bg-primary px-4 py-2.5">
-                        <Text class="text-sm text-primary-foreground">{turn.text}</Text>
-                      </View>
-                    </View>
-                  );
+      {/* Native keyed list retains rows and follows the stream only near the bottom. */}
+      {turns().length ? (
+        <View class="flex-1 min-h-0">
+          <List
+            testID="chat-timeline"
+            class="flex-1"
+            each={turns()}
+            keyExtractor={(turn) => turn.id}
+            initialScrollAtEnd
+            maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 80 }}
+            ref={(ref) => {
+              list = ref;
+            }}
+            onScroll={({ offset, contentSize, size }) =>
+              nearEnd.set(contentSize.height - size.height - offset.y < 80)
+            }
+            contentClass="gap-5 pb-4 pt-5"
+          >
+            {(turn, index) => (
+              <NativeChatTurn
+                turn={turn}
+                onQuote={quote}
+                onEdit={editTurn}
+                workspaceRoot={() => props.state()?.profile.workspaceCwd ?? null}
+                onInsertReference={(ref) =>
+                  promptInput.update((draft) => [draft.trimEnd(), ref].filter(Boolean).join(' '))
                 }
-                const toolCalls = turn.toolCalls ?? [];
-                const hasText = turn.text.trim().length > 0;
-                const thoughtText = turn.thought?.trim() ?? '';
-                return (
-                  <View class="gap-2 py-1">
-                    <Text class="text-xs font-medium text-muted-foreground">
-                      {props.state()?.profile.name ?? 'Personal Agent'}
-                    </Text>
-                    <View class="gap-2">
-                      {thoughtText ? (
-                        <ThoughtDisclosure
-                          text={thoughtText}
-                          isLive={isLiveStreaming && !hasText}
-                        />
-                      ) : null}
-
-                      {toolCalls.length > 0 ? (
-                        <ToolCallsGroup calls={toolCalls} isLive={isLiveStreaming} />
-                      ) : null}
-
-                      {hasText ? (
-                        <TextView
-                          markdown={turn.text}
-                          options={{ streaming: isLiveStreaming }}
-                          selectable
-                          links="open"
-                          codeBlockActions={[{ id: 'copy' }]}
-                        />
-                      ) : isLiveStreaming && !thoughtText && toolCalls.length === 0 ? (
-                        <Text class="text-xs text-muted-foreground">Thinking…</Text>
-                      ) : null}
-                    </View>
-                  </View>
-                );
-              });
-            })()}
-          </View>
-        ) : (
-          <View class="flex-1 items-center justify-center px-8 py-20 gap-5">
+                onPreview={(url) => preview.set(url)}
+                canRetry={() => !busy() && !streaming() && index() === turns().length - 1}
+                onRetry={() => {
+                  const previous = turns()
+                    .slice(0, index())
+                    .reverse()
+                    .find((t) => t.role === 'user');
+                  if (previous) {
+                    const draft = getTurnDraft(previous);
+                    void handleSend(draft.text, draft.images);
+                  }
+                }}
+              />
+            )}
+          </List>
+          {!nearEnd() ? (
+            <View class="items-center">
+              <Button
+                class="rounded-full border border-border bg-card px-4 py-1.5 text-xs text-foreground"
+                onPress={() => {
+                  nearEnd.set(true);
+                  list?.scrollToEnd({ animated: true });
+                }}
+              >
+                ↓ Latest
+              </Button>
+            </View>
+          ) : null}
+        </View>
+      ) : (
+        <Scroll class="flex-1">
+          <View class="items-center justify-center px-8 py-20 gap-5">
             <View class="items-center gap-1.5">
               <Text class="text-lg font-semibold text-foreground">
                 {props.state()?.profile.name ?? 'Personal Agent'}
@@ -353,149 +255,64 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
             </View>
             <View class="w-full max-w-[440px] gap-2">
               {QUICK_PROMPTS.map((q) => (
-                <View
-                  role="button"
+                <Button
+                  disabled={busy() || streaming()}
                   onPress={() => void handleSend(q)}
-                  class="rounded-xl border border-border bg-card px-3.5 py-2.5 active:bg-accent"
+                  class="rounded-lg border border-border bg-card px-3.5 py-2.5 text-xs text-foreground active:bg-accent"
                 >
-                  <Text class="text-xs text-foreground">{q}</Text>
-                </View>
+                  {q}
+                </Button>
               ))}
             </View>
           </View>
-        )}
-      </Scroll>
-
-      {/* VS Code Chat-style Composer */}
-      <View class="mx-auto w-full max-w-[780px] px-5 pb-4 pt-2">
-        <View class="rounded-2xl border border-border bg-card px-3.5 pt-2.5 pb-2 gap-2">
-          <Input
-            class="min-h-[44px] max-h-[140px] bg-transparent px-0.5 py-0.5 text-sm text-foreground"
-            multiline
-            submitBehavior="submit"
-            value={promptInput()}
-            onChange={(e) => promptInput.set(e.value)}
-            onSubmit={() => void handleSend()}
-            placeholder="Ask anything, or type /new to start a fresh context..."
-          />
-
-          <View class="flex-row flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
-            {/* Left controls: Agent backend + Model / Effort pickers */}
-            <View class="flex-row flex-wrap items-center gap-1.5">
-              {(() => {
-                const backend = props.state()?.profile.backendAgentId ?? 'agy';
-                const sessionConfig = props.state()?.sessionConfig;
-                const models = sessionConfig?.availableModels ?? [];
-                const efforts = sessionConfig?.availableEfforts ?? [];
-                const activeSessionId =
-                  props.state()?.session?.id ?? props.state()?.profile.sessionId;
-                const dashSession = props
-                  .dashboard()
-                  ?.sessions.find((s) => s.sessionId === activeSessionId);
-
-                return (
-                  <View class="flex-row flex-wrap items-center gap-1.5">
-                    <View class="flex-row rounded-lg bg-muted p-0.5 gap-0.5">
-                      {(['agy', 'pi'] as const).map((id) => (
-                        <Button
-                          class={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                            backend === id
-                              ? 'bg-card text-foreground'
-                              : 'bg-transparent text-muted-foreground'
-                          }`}
-                          disabled={props.busy()}
-                          onPress={() => {
-                            if (backend !== id) {
-                              void props.onSwitchBackend(id);
-                            }
-                          }}
-                        >
-                          {id.toUpperCase()}
-                        </Button>
-                      ))}
-                    </View>
-
-                    {models.length > 0 && sessionConfig?.modelConfigId ? (
-                      <Select
-                        class="rounded-lg border border-border bg-background px-2 py-0.5 text-[11px] text-foreground"
-                        value={sessionConfig.modelId ?? null}
-                        placeholder={sessionConfig.modelName ?? 'Model'}
-                        items={models.map((item) => ({
-                          value: item.value,
-                          title: item.name,
-                        }))}
-                        onChange={(e) => {
-                          if (
-                            e.value &&
-                            sessionConfig.modelConfigId &&
-                            e.value !== sessionConfig.modelId
-                          ) {
-                            void props.onSetConfigOption(sessionConfig.modelConfigId, e.value);
-                          }
-                        }}
-                      />
-                    ) : dashSession?.modelName ? (
-                      <View class="rounded-lg border border-border/70 bg-muted/40 px-2 py-0.5">
-                        <Text class="text-[11px] text-muted-foreground">
-                          {dashSession.modelName}
-                        </Text>
-                      </View>
-                    ) : null}
-
-                    {efforts.length > 0 && sessionConfig?.effortConfigId ? (
-                      <Select
-                        class="rounded-lg border border-border bg-background px-2 py-0.5 text-[11px] text-foreground"
-                        value={sessionConfig.effortId ?? null}
-                        placeholder={sessionConfig.effortLabel ?? 'Effort'}
-                        items={efforts.map((item) => ({
-                          value: item.value,
-                          title: item.name,
-                        }))}
-                        onChange={(e) => {
-                          if (
-                            e.value &&
-                            sessionConfig.effortConfigId &&
-                            e.value !== sessionConfig.effortId
-                          ) {
-                            void props.onSetConfigOption(sessionConfig.effortConfigId, e.value);
-                          }
-                        }}
-                      />
-                    ) : dashSession?.effortLabel ? (
-                      <View class="rounded-lg border border-border/70 bg-muted/40 px-2 py-0.5">
-                        <Text class="text-[11px] text-muted-foreground">
-                          {dashSession.effortLabel}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-                );
-              })()}
-            </View>
-
-            {/* Right controls: Shortcut hint + Send/Stop */}
-            <View class="flex-row items-center gap-2">
-              <Text class="text-[11px] text-muted-foreground">↵ Send · ⇧↵ Newline</Text>
-              {props.state()?.isStreaming ? (
-                <Button
-                  class="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-1 text-xs font-medium text-destructive active:bg-destructive/20"
-                  onPress={() => void props.onCancel()}
-                >
-                  Stop
-                </Button>
-              ) : (
-                <Button
-                  class="rounded-lg bg-primary px-3.5 py-1 text-xs font-medium text-primary-foreground active:bg-primary/90"
-                  disabled={props.busy() || !promptInput().trim()}
-                  onPress={() => void handleSend()}
-                >
-                  Send
-                </Button>
-              )}
-            </View>
-          </View>
+        </Scroll>
+      )}
+      {streaming() ? (
+        <View class="mx-auto w-full max-w-[780px] px-7 py-1">
+          <Text class="text-xs text-muted-foreground">
+            {(() => {
+              const latest = turns().at(-1);
+              const active = latest?.toolCalls?.filter(
+                (call) => call.status === 'in_progress' || call.status === 'pending'
+              );
+              return active?.length
+                ? `Working · ${active.map((call) => call.title).join(', ')}`
+                : 'Responding…';
+            })()}
+          </Text>
         </View>
-      </View>
+      ) : null}
+      <NativeChatComposer
+        draft={promptInput}
+        setDraft={(text) => promptInput.set(text)}
+        images={images}
+        addImages={(added) => images.update((current) => [...current, ...added])}
+        removeImage={(id) => images.update((current) => current.filter((img) => img.id !== id))}
+        busy={busy}
+        streaming={streaming}
+        config={() => props.state()?.sessionConfig ?? null}
+        backend={() => props.state()?.profile.backendAgentId ?? 'agy'}
+        onSwitchBackend={props.onSwitchBackend}
+        fallbackConfig={() => {
+          const id = props.state()?.session?.id ?? props.state()?.profile.sessionId;
+          return props.dashboard()?.sessions.find((s) => s.sessionId === id) ?? null;
+        }}
+        onConfig={props.onConfig}
+        onSend={handleSend}
+        onCancel={props.onCancel}
+        onPreview={(url) => preview.set(url)}
+      />
+      {preview() ? (
+        <View class="absolute inset-0 items-center justify-center bg-background/95 p-6 gap-3">
+          <Image src={preview()!} class="flex-1 w-full" style={{ objectFit: 'contain' }} />
+          <Button
+            class="rounded-lg border border-border bg-card px-4 py-2 text-sm text-foreground"
+            onPress={() => preview.set(null)}
+          >
+            Close preview
+          </Button>
+        </View>
+      ) : null}
     </View>
   );
 }

@@ -3,6 +3,7 @@ import {
   CACHE_DROP_MIN_PROMPT_TOKENS,
   detectCacheDrop,
   formatReferencedSkillsBlock,
+  formatPersonalAgentTurnText,
   splitReferencedSkillsSuffix,
 } from '../src/protocol.js';
 
@@ -141,5 +142,15 @@ describe('splitReferencedSkillsSuffix', () => {
       text: '/skill:upskill\n\nReferenced skills (read the SKILL.md file and follow its instructions):\nnot a bullet',
       skillRefs: [],
     });
+  });
+});
+
+describe('personal-agent action display', () => {
+  it('keeps unfinished action JSON out of streaming Markdown and renders the completed reference', () => {
+    const partial = 'Answer\n\n```personal-agent-action\n{"type":"propose_approval"';
+    expect(formatPersonalAgentTurnText(partial, true)).toBe('Answer\n\n\n> 正在生成待确认动作…');
+    const complete = 'Answer\n\n```personal-agent-action\n{"type":"propose_approval","title":"Review"}\n```';
+    expect(formatPersonalAgentTurnText(complete)).toContain('**已提交至审批收件箱**：Review');
+    expect(formatPersonalAgentTurnText(complete)).not.toContain('personal-agent-action');
   });
 });

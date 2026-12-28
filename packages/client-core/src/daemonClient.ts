@@ -412,14 +412,20 @@ export class DaemonRpcClient {
   }
 
   public sendPersonalMessage(
-    prompt: string,
+    prompt: string | unknown[],
     personalAgentId?: string,
     displayPrompt?: string
   ): Promise<DaemonRpcResponseMap['personalAgent/send']> {
     return this.rpc('personalAgent/send', {
       prompt,
-      displayPrompt: displayPrompt ?? prompt,
+      displayPrompt: displayPrompt ?? (typeof prompt === 'string' ? prompt : ''),
       ...(personalAgentId ? { personalAgentId } : {}),
+    }, 30 * 60_000); // ACP prompt resolves after the streamed turn, not when accepted.
+  }
+
+  public setPersonalConfigOption(configId: string, value: string, personalAgentId?: string) {
+    return this.rpc('personalAgent/configSetOption', {
+      configId, value, ...(personalAgentId ? { personalAgentId } : {}),
     });
   }
 
@@ -441,18 +447,6 @@ export class DaemonRpcClient {
   ): Promise<DaemonRpcResponseMap['personalAgent/switchChat']> {
     return this.rpc('personalAgent/switchChat', {
       sessionId,
-      ...(personalAgentId ? { personalAgentId } : {}),
-    });
-  }
-
-  public setPersonalConfigOption(
-    configId: string,
-    value: string,
-    personalAgentId?: string
-  ): Promise<DaemonRpcResponseMap['personalAgent/configSetOption']> {
-    return this.rpc('personalAgent/configSetOption', {
-      configId,
-      value,
       ...(personalAgentId ? { personalAgentId } : {}),
     });
   }

@@ -359,8 +359,13 @@ describe('RpcBackend protocol parsing', () => {
 
 describe('encodeRpcSessionDirName', () => {
   it('pi wraps the absolute path in double dashes', () => {
-    expect(encodeRpcSessionDirName('pi', 'C:\\Users\\long8\\Documents\\work\\vscode-chat')).toBe(
-      '--C--Users-long8-Documents-work-vscode-chat--'
+    const cwd = process.platform === 'win32'
+      ? 'C:\\Users\\long8\\Documents\\work\\vscode-chat'
+      : '/home/long8/Documents/work/vscode-chat';
+    expect(encodeRpcSessionDirName('pi', cwd)).toBe(
+      process.platform === 'win32'
+        ? '--C--Users-long8-Documents-work-vscode-chat--'
+        : '--home-long8-Documents-work-vscode-chat--'
     );
   });
 
@@ -371,7 +376,10 @@ describe('encodeRpcSessionDirName', () => {
   });
 
   it('omp falls back to the absolute encoding outside the home directory', () => {
-    expect(encodeRpcSessionDirName('omp', 'C:\\Windows\\System32')).toBe('--C--Windows-System32--');
+    const cwd = process.platform === 'win32' ? 'C:\\Windows\\System32' : '/var/tmp/omp-workspace';
+    expect(encodeRpcSessionDirName('omp', cwd)).toBe(
+      process.platform === 'win32' ? '--C--Windows-System32--' : '--var-tmp-omp-workspace--'
+    );
   });
 
   it('lists omp sessions from ~/.omp/agent/sessions', async () => {

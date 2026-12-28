@@ -792,6 +792,25 @@ describe('Personal Agent Daemon WS integration', () => {
     })
   );
 
+  it.live('persists personal chat image blocks and passes them to the backend', () =>
+    withPersonalAgentWs(async (ws) => {
+      const initial = await sendRpc<PersonalAgentStatePayload>(ws, 'start-image', 'personalAgent/get');
+      const data = 'aGVsbG8=';
+      const image = { type: 'image', mimeType: 'image/png', data };
+      await sendRpc(ws, 'with-image', 'personalAgent/send', {
+        prompt: [{ type: 'text', text: 'Inspect this' }, image],
+        displayPrompt: 'Inspect this [#image1]',
+      });
+      const backend = registry.find('agy', initial.profile.workspaceCwd)!;
+      expect(backend.sendPrompt.mock.calls[0]?.[1]).toEqual(expect.arrayContaining([image]));
+      const state = await sendRpc<PersonalAgentStatePayload>(ws, 'image-state', 'personalAgent/get');
+      expect(state.session?.turns.find((turn) => turn.role === 'user')).toMatchObject({
+        text: 'Inspect this [#image1]',
+        images: [{ token: '[#image1]', mimeType: 'image/png', dataUrl: `data:image/png;base64,${data}` }],
+      });
+    })
+  );
+
   it.live('rotates to a fresh chat with newChat, archives the previous one in pastChats, and switches back', () =>
     withPersonalAgentWs(async (ws) => {
       const sent = await sendRpc<{ ok: true; sessionId: string }>(

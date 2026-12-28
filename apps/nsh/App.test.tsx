@@ -14,3 +14,144 @@ test('renders Personal Agent without Approval Inbox and switches to Dashboard ov
   expect(dashTexts).toContain('Quotas');
   expect(dashTexts).toContain('Project Sessions');
 });
+
+test('quotes an existing reply into a multiline draft, sends it, renders streamed thought/tool/text, and stops', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', {
+    width: 1000,
+    height: 840,
+    platform: 'macos',
+  });
+  await app.waitFor('text:Review complete');
+  expect(app.texts().join('\n')).toContain('Check the migration before release.');
+  // Quote action on the assistant turn uses the same composer as a fresh prompt.
+  await app.press('id:quote-response-1');
+  expect(app.value('id:chat-input') ?? '').toContain('> ');
+  await app.type('id:chat-input', 'Explain this');
+  await app.submit('id:chat-input');
+  await app.waitFor('id:stop');
+  expect(app.texts('id:sent-prompt').join('')).toContain('Explain this');
+  expect(app.value('id:chat-input')).toBe('');
+  await app.press('Emit tool');
+  await app.press('Emit chunk');
+  await app.waitFor('text:Streaming reply');
+  expect(app.texts().join('\n')).toContain('Quoted result.');
+  await app.press('id:stop');
+  await app.waitFor('id:send');
+});
+
+test('drops a file path into the native composer and submits using Return', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', {
+    width: 1000,
+    height: 840,
+    platform: 'macos',
+  });
+  await app.type('id:chat-input', 'Check ');
+  await app.dropFiles('id:chat-composer', ['file:///repo/my%20notes.md']);
+  expect(app.value('id:chat-input')).toContain('/repo/my notes.md');
+  await app.submit('id:chat-input');
+  await app.waitFor('id:stop');
+  expect(app.texts('id:sent-prompt').join('')).toContain('/repo/my notes.md');
+});
+
+test('pastes an image attachment and sends it as a separate content block', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', {
+    width: 1000,
+    height: 840,
+    platform: 'macos',
+  });
+  await app.paste('id:chat-input', { files: ['test-fixtures/sample.png'], text: 'Inspect image' });
+  await app.waitFor('text:sample.png');
+  expect(app.value('id:chat-input')).toBe('Inspect image');
+  await app.submit('id:chat-input');
+  await app.waitFor('id:stop');
+  expect(app.texts('id:sent-images').join('')).toBe('1');
+});
+
+test('uses real model selector and preserves an unsent multiline draft', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', {
+    width: 1000,
+    height: 840,
+    platform: 'macos',
+  });
+  await app.type('id:chat-input', 'first');
+  await app.keyboard.press('Shift+Enter');
+  await app.type('id:chat-input', 'second');
+  expect(app.value('id:chat-input')).toBe('first\nsecond');
+  await app.press('text:Demo model ▾');
+  await app.press('text:Other model');
+  expect(app.texts().join(' ')).toContain('Other model');
+  expect(app.value('id:chat-input')).toBe('first\nsecond');
+});
+
+test('quotes only the selected fragment of a streamed Markdown reply', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', {
+    width: 1000,
+    height: 840,
+    platform: 'macos',
+  });
+  const heading = app.layout('text:Review complete')!;
+  await app.drag('text:Review complete', { x: 50 - heading.width / 2, y: 0 });
+  await app.waitFor('text:Quote selection');
+  await app.press('text:Quote selection');
+  const draft = app.value('id:chat-input') ?? '';
+  expect(draft.startsWith('> ')).toBe(true);
+  expect(draft).not.toContain('Check the migration before release.');
+});
+
+test('captures native chat evidence', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', {
+    width: 1040,
+    height: 840,
+    colorScheme: 'dark',
+  });
+  await app.waitFor('text:Review complete');
+  await app.press('text:Thought process');
+  const capture = async (name: string) => {
+    try {
+      await app.screenshot(`.nsh/evidence/${name}.png`);
+    } catch (err) {
+      // Core/headless tests still exercise the interaction. Only a graphical target can draw pixels.
+      if (!String(err).includes('a screenshot needs a real platform')) throw err;
+    }
+  };
+  await capture('01-thread');
+  await app.press('id:quote-response-1');
+  await app.type('id:chat-input', 'Please explain this change.');
+  await capture('02-quote-and-compose');
+  await app.submit('id:chat-input');
+  await app.press('Emit chunk');
+  await app.press('Emit tool');
+  await app.waitFor('text:Streaming reply');
+  await capture('03-streaming');
+});
+
+test('retry resends the previous prompt without deleting a new draft', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', {
+    width: 1000,
+    height: 840,
+    platform: 'macos',
+  });
+  await app.type('id:chat-input', 'unsent draft');
+  await app.press('text:Retry');
+  await app.waitFor('id:stop');
+  expect(app.texts('id:sent-prompt').join('')).toBe('Review today’s changes.');
+  expect(app.value('id:chat-input')).toBe('unsent draft');
+});
+
+test('switches backend without losing the draft and shows compact tool details', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', {
+    width: 1040,
+    height: 840,
+    platform: 'macos',
+  });
+  await app.type('id:chat-input', 'draft');
+  await app.press('id:backend-agy');
+  expect(app.value('id:chat-input')).toBe('draft');
+  await app.press('id:backend-omp');
+  expect(app.value('id:chat-input')).toBe('draft');
+  await app.press('id:backend-pi');
+  expect(app.value('id:chat-input')).toBe('draft');
+  await app.press('id:tools-response-1');
+  await app.press('id:tool-read');
+  expect(app.texts().join(' ')).toContain('CHANGELOG.md');
+});

@@ -16,6 +16,7 @@ import type {
   PersonalTaskStatus,
 } from '@vscode-chat/shared/daemonProtocol';
 import {
+  formatPersonalAgentTurnText,
   isAgentId,
   type AgentId,
   type PersistedSession,
@@ -678,38 +679,6 @@ const styles = stylex.create({
   },
 });
 
-function formatPersonalAgentTurnText(text: string, isStreaming?: boolean): string {
-  if (!text) return '';
-  let formatted = text.replace(/```personal-agent-action\s*([\s\S]*?)```/gi, (_match, rawJson) => {
-    const trimmed = String(rawJson ?? '').trim();
-    if (!trimmed) return '';
-    try {
-      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-      if (parsed.type === 'propose_approval' && typeof parsed.title === 'string') {
-        return `\n> **已提交至右侧审批收件箱**：${parsed.title}\n`;
-      }
-      if (parsed.type === 'create_task' && typeof parsed.title === 'string') {
-        return `\n> **已加入活跃事项**：${parsed.title}\n`;
-      }
-      if (parsed.type === 'save_memory' && typeof parsed.content === 'string') {
-        return `\n> **已写入长期记忆**：${parsed.content}\n`;
-      }
-    } catch {
-      // Ignore malformed JSON blocks in display formatting
-    }
-    return '';
-  });
-
-  if (isStreaming) {
-    formatted = formatted.replace(
-      /```personal-agent-action[\s\S]*$/i,
-      '\n> 正在生成待确认动作…'
-    );
-  }
-
-  return formatted.trim();
-}
-
 function mapPersistedTurns(
   session: PersistedSession | null,
   events: PersonalAgentMilestoneEvent[] = []
@@ -940,6 +909,7 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                 id: `${sessionId}-user-${event.payload.timestamp}`,
                 role: 'user',
                 text: event.payload.prompt,
+                images: event.payload.images,
                 createdAt: event.payload.timestamp,
               },
             ],

@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import type {
+  DaemonBroadcastEvent,
+  PersonalAgentStatePayload,
+} from '@vscode-chat/shared/daemonProtocol';
 import type { PersonalApprovalItem } from '@vscode-chat/shared/daemonProtocol';
 import {
   extractReplyDraft,
+  applyPersonalAgentLiveEvent,
   formatCompactTokens,
   formatUptime,
   formatUsd,
@@ -90,7 +95,10 @@ describe('client-core formatters', () => {
     });
 
     const sorted = sortDashboardSessions([
-      base({ sessionId: 'idle-big', todayUsage: { inputTokens: 9000, outputTokens: 0, cacheReadTokens: 0 } }),
+      base({
+        sessionId: 'idle-big',
+        todayUsage: { inputTokens: 9000, outputTokens: 0, cacheReadTokens: 0 },
+      }),
       base({ sessionId: 'running', replyState: 'responding' }),
       base({ sessionId: 'attention', needsAttention: true }),
     ]);
@@ -106,5 +114,129 @@ describe('client-core formatters', () => {
     });
     expect(parseNewChatCommand('/news update')).toEqual({ matched: false, rest: '' });
     expect(parseNewChatCommand('hello')).toEqual({ matched: false, rest: '' });
+  });
+});
+
+describe('personal chat live events', () => {
+  const state = (): PersonalAgentStatePayload => ({
+    profile: {
+      id: 'main',
+      name: 'Personal',
+      persona: '',
+      backendAgentId: 'pi',
+      sessionId: 's',
+      workspaceCwd: '/repo',
+      workspaceKey: '/repo',
+      autoApproveProjectDispatch: false,
+      autoApproveWorkspaces: [],
+      maxAutoTurnsPerTask: 10,
+      dispatchCooldownSeconds: 0,
+      updatedAt: 1,
+    },
+    connectionState: 'ready',
+    session: { id: 's', title: 'Chat', turns: [], createdAt: 1, updatedAt: 1 },
+    sessionConfig: null,
+    isStreaming: false,
+    tasks: [],
+    approvals: [],
+    memories: [],
+    events: [],
+    summaries: [],
+  });
+
+  const apply = (prev: PersonalAgentStatePayload, event: DaemonBroadcastEvent) =>
+    applyPersonalAgentLiveEvent(prev, {
+      type: 'event',
+      workspaceKey: '/repo',
+      agentId: 'pi',
+      event,
+    }).next!;
+
+  it('keeps images and references, merges tool updates and text into the same live turn', () => {
+    let next = apply(state(), {
+      type: 'daemon/userTurnAppended',
+      payload: {
+        sessionId: 's',
+        prompt: 'check [#image1]',
+        timestamp: 12,
+        images: [
+          { token: '[#image1]', mimeType: 'image/png', dataUrl: 'data:image/png;base64,aGVsbG8=' },
+        ],
+        skillRefs: [{ name: 'review', filePath: '/repo/SKILL.md' }],
+      },
+    });
+    const previous = next;
+    next = apply(next, {
+      type: 'acp/toolCall',
+      payload: {
+        sessionId: 's',
+        toolCallId: 'read',
+        title: 'Read',
+        rawInput: { path: 'a.ts' },
+        status: 'in_progress',
+      },
+    });
+    next = apply(next, {
+      type: 'acp/agentThoughtChunk',
+      payload: { sessionId: 's', text: 'Thinking' },
+    });
+    next = apply(next, {
+      type: 'acp/agentMessageChunk',
+      payload: { sessionId: 's', text: '**hello' },
+    });
+    next = apply(next, {
+      type: 'acp/toolCall',
+      payload: {
+        sessionId: 's',
+        toolCallId: 'read',
+        title: '',
+        rawOutput: 'ok',
+        status: 'completed',
+      },
+    });
+    next = apply(next, { type: 'acp/agentMessageChunk', payload: { sessionId: 's', text: '**' } });
+    expect(previous.session!.turns).toHaveLength(1);
+    expect(next.session!.turns).toHaveLength(2);
+    expect(next.session!.turns[0]).toMatchObject({
+      images: [{ token: '[#image1]' }],
+      skillRefs: [{ name: 'review' }],
+    });
+    expect(next.session!.turns[1]).toMatchObject({
+      text: '**hello**',
+      thought: 'Thinking',
+      toolCalls: [
+        { title: 'Read', status: 'completed', rawInput: { path: 'a.ts' }, rawOutput: 'ok' },
+      ],
+      isStreaming: true,
+    });
+    next = apply(next, {
+      type: 'acp/turnFinished',
+      payload: { sessionId: 's', stopReason: 'end_turn' },
+    });
+    expect(next.isStreaming).toBe(false);
+    expect(next.session!.turns[1]).toMatchObject({ isStreaming: false, stopReason: 'end_turn' });
+  });
+
+  it('does not add chunks from archived sessions and closes an errored assistant row', () => {
+    const initial = apply(state(), {
+      type: 'daemon/userTurnAppended',
+      payload: { sessionId: 's', prompt: 'test', timestamp: 12 },
+    });
+    expect(
+      apply(initial, {
+        type: 'acp/agentMessageChunk',
+        payload: { sessionId: 'old', text: 'wrong chat' },
+      })
+    ).toBe(initial);
+    const next = apply(initial, {
+      type: 'acp/error',
+      payload: { sessionId: 's', message: 'Disconnected' },
+    });
+    expect(next.isStreaming).toBe(false);
+    expect(next.session!.turns.at(-1)).toMatchObject({
+      role: 'assistant',
+      isStreaming: false,
+      error: 'Disconnected',
+    });
   });
 });

@@ -28,7 +28,7 @@ import {
 import { getDaemonHomeDir, normalizeWorkspacePath } from './config.js';
 import { DEFAULT_PERSONAL_AGENT_ID, PersonalAgentStore } from './personalAgentStore.js';
 import type { DuneSqliteStore } from './sqliteStore.js';
-import type { WorkspaceRuntime, WorkspaceRuntimeManager } from './workspaceRuntime.js';
+import { extractPromptImages, type WorkspaceRuntime, type WorkspaceRuntimeManager } from './workspaceRuntime.js';
 
 export const ROLLING_SUMMARY_KEEP_RECENT_TURNS = 12;
 export const ROLLING_SUMMARY_CHUNK_SIZE = 10;
@@ -697,6 +697,9 @@ export class PersonalAgentService {
         sessionId,
         prompt: input.displayPrompt,
         timestamp: Date.now(),
+        images: extractPromptImages(input.prompt, input.displayPrompt).map(({ token, mimeType, data }) => ({
+          token, mimeType, dataUrl: `data:${mimeType};base64,${data}`,
+        })),
       },
     });
 
