@@ -1,23 +1,27 @@
 ### What we're doing
 
-Add a read-only `ActiveStepsBar` panel fixed above the composer in the chat UI so users can track the latest Todo/Steps progress without scrolling back or opening a modal. When new steps arrive during a turn, the panel expands by default to show the current step list and completion count; when the user starts a new turn, it automatically hides or collapses while keeping the original `Steps` tool call cards in the timeline intact.
+Build a pure-TSX native desktop app in `apps/nsh` as the primary client for `duneagent` (replacing WebUI as the daily driver, keeping `packages/webui` as fallback). The NSH app covers **Personal Agent** (continuous thread, streaming Markdown, Approval Inbox with editable reply drafts, memories, macOS menu bar tray, and native notifications) and **Dashboard overview** (quota, usage, active sessions overview, daemon connection/settings). Project-level coding chats stay in `apps/vscode` and are intentionally excluded.
 
 ### Steps
 
-1. ~~**Extract latest active steps helper**: Add a pure helper in `packages/webui/src/chat/utils/` that scans `ChatTurn[]` for the latest `StructuredStepsData` (`kind === 'steps'`) along with its owning turn index/id, so both WebUI and VS Code webview derive the same state.~~ (done)
-2. ~~**Build `ActiveStepsBar` component**: Create `packages/webui/src/chat/components/ActiveStepsBar.tsx` (matching `ChangedFilesBar` styling) to render a read-only header (`Steps · done/total`, current `in_progress` summary, expand/collapse toggle) and the step list with status badges, exported from `packages/webui/src/chat/index.ts`.~~ (done)
-3. ~~**Wire auto-expand and new-turn auto-hide/collapse**: Default the panel to expanded when steps appear or update in the latest turn, allow manual collapse/expand, and automatically hide/collapse it once the user sends a subsequent turn without new steps.~~ (done)
-4. ~~**Mount in WebUI and VS Code webview**: Render `<ActiveStepsBar>` between `<ChatTimeline>` and `<Composer>` in `packages/webui/src/components/ChatsView.tsx` and `apps/vscode/src/webview/App.tsx`, leaving timeline `Steps` cards and `ToolCallDetailModal` unchanged.~~ (done)
-5. ~~**Add unit tests and verify**: Add unit tests for the active-steps selector/lifecycle helper, then run `pnpm run check` (without restarting the running `duneagent` daemon).~~ (done)
+1. ~~**Extract transport-agnostic `packages/client-core`**: Create a zero-DOM, zero-Node package wrapping `duneagent` `/health`, WebSocket RPC (`request`, `onEvent`, `onStatus`, auto-reconnect, optional Bearer token), and shared typed selectors for Dashboard (`dashboard/get`) and Personal Agent (`personalAgent/get`, `personalAgent/send`, `personalAgent/approvals/decide`, `personalAgent/memories/*`). Support both browser `WebSocket` and NSH `websocket` module via a minimal socket adapter.~~ (done)
+2. ~~**Scaffold `apps/nsh` (pure TSX, zero Rust)**: Initialize `apps/nsh` with `nsh.json` (`--template ts`), wire workspace TypeScript checking via repo `tsc` (so corporate TLS interception on `nsh check` TS7 download does not block CI/local checks), and add `nsh test` / `nsh build` scripts.~~ (done)
+3. ~~**Build native shell, Tray, and Notifications**: Implement the main `<Window id="main">` navigation shell (Personal Agent / Dashboard tabs + connection bar), reactive macOS `Tray` title with pending-approval count and quick actions, and `Notifications.show` / `Notifications.on("press")` deep-linking to the Approval Inbox.~~ (done)
+4. ~~**Build Personal Agent native view**: Implement the continuous conversation timeline with lightweight native `MarkdownView` (headings, lists, code blocks, inline code/bold/links, streaming updates), composer, Approval Inbox cards (including editable `reply_draft` textarea, approve/reject actions, and dispatch status), and Memories panel.~~ (done)
+5. ~~**Build Dashboard overview native view**: Port Dashboard overview cards from WebUI — Quota summary, Usage metrics (day/week/month range toggle), active Sessions list across workspaces (status + open/focus actions, no embedded coding chat), and Daemon connection/pairing settings.~~ (done)
+6. **Slim down Personal Agent backend & add daily work patrol (follow-up phase)**: Disable/strip heavy cross-project coding orchestration tools from default Personal Agent prompts, introduce lightweight `USER.md` / `MEMORY.md` / daily-note memory files, and add deterministic read-only local repo/worktree scanning paired with whitelisted Jira MCP tools to detect deployed-but-uncommented tickets and surface draft replies in the Approval Inbox.
 
 ### What we're NOT doing
 
-- No interactive step actions (no clicking steps to jump/scroll to timeline tool calls, no editing or toggling step status).
-- No removal or hiding of existing `Steps` tool call cards or `StructuredStepsView` in `ToolCallDetailModal`.
-- No daemon or shared protocol changes — this is purely a frontend state projection over existing `toolCalls`.
+- No `Chats` coding-session view in `apps/nsh` — project coding conversations stay in `apps/vscode`.
+- No Rust crate / `nshm` extensions in `apps/nsh` — keep it 100% pure TSX using NSH 0.11+ built-in APIs.
+- No Microsoft Teams Bot or Kanban/War-Room multi-agent orchestration (Eta / Multica style).
+- No removal of `packages/webui` — keep it intact as the fallback web client.
+- Do not restart the running `duneagent` daemon during development/testing unless explicitly requested.
 
 ### How we'll know it works
 
-1. Trigger a turn that emits `update_steps` / `TodoWrite`: the bottom `ActiveStepsBar` appears above the composer expanded by default, showing `Progress: done / total` and each step's status badge, and updates live as steps change.
-2. Click the header toggle to collapse/expand the panel, and confirm the original `Steps` card in the timeline still opens `ToolCallDetailModal` normally.
-3. Send a new user message in the next turn (without emitting new steps) and confirm the bottom `ActiveStepsBar` automatically collapses/hides, and `pnpm run check` passes.
+1. `pnpm run check` passes in `vscode-chat` (including `packages/client-core` typecheck/tests and `apps/nsh` `tsc` check), and `nsh test && nsh build` passes in `apps/nsh`.
+2. Running `nsh dev apps/nsh` opens the native macOS window, connects to the running local `duneagent` daemon over WebSocket RPC, renders real Dashboard quota/usage/sessions and Personal Agent turns/approvals/memories, and updates live on WS events.
+3. Menu bar `Tray` reflects pending approval count; triggering a notification and clicking it focuses the main window on the Approval Inbox.
+4. Approving or rejecting a `reply_draft` in `apps/nsh` dispatches through `personalAgent/approvals/decide` and updates status identically to WebUI.
