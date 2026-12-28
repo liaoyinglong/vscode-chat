@@ -37,6 +37,7 @@ export interface DaemonConfigPayload {
   defaultAgent: AgentId;
   agyCommand: string;
   piCommand: string;
+  ompCommand: string;
   defaultModel: string;
   defaultEffort: string;
   keepaliveAgents: AgentId[];
@@ -525,7 +526,7 @@ export interface DaemonRpcResponseMap {
  * Shared platform-independent `effect/Schema` definitions for WS RPC envelopes
  * consumed across `packages/daemon`, `packages/webui`, and `apps/vscode`.
  */
-export const AgentIdSchema = Schema.Literals(['agy', 'pi']);
+export const AgentIdSchema = Schema.Literals(['agy', 'pi', 'omp']);
 export const UsageRangeSchema = Schema.Literals(['day', 'week', 'month']);
 export const DaemonRpcMethodSchema = Schema.Literals([
   'workspace/init',

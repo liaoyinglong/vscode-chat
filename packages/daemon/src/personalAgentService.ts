@@ -16,7 +16,7 @@ import type {
   PersonalTaskPriority,
   PersonalTaskStatus,
 } from '@vscode-chat/shared/daemonProtocol';
-import type { AgentId, PersistedTurn, SessionConfigState } from '@vscode-chat/shared/protocol';
+import { AGENT_IDS, isAgentId, type AgentId, type PersistedTurn, type SessionConfigState } from '@vscode-chat/shared/protocol';
 import { getDaemonHomeDir, normalizeWorkspacePath } from './config.js';
 import { DEFAULT_PERSONAL_AGENT_ID, PersonalAgentStore } from './personalAgentStore.js';
 import type { DuneSqliteStore } from './sqliteStore.js';
@@ -574,7 +574,7 @@ export class PersonalAgentService {
 
     const ws = this.workspaceManager.get(workspaceCwd);
     if (ws) {
-      for (const agentId of ['agy', 'pi'] as const) {
+      for (const agentId of AGENT_IDS) {
         for (const sess of ws.getRuntime(agentId).store.getSessions()) {
           if (targetSessionId && sess.id === targetSessionId) {
             continue;
@@ -1174,7 +1174,7 @@ export class PersonalAgentService {
       const promptText =
         typeof mergedPayload.prompt === 'string' ? mergedPayload.prompt.trim() : '';
       const targetAgentId: AgentId =
-        mergedPayload.backendAgentId === 'pi' ? 'pi' : profile.backendAgentId;
+        isAgentId(mergedPayload.backendAgentId) ? mergedPayload.backendAgentId : profile.backendAgentId;
       const existingSessionId =
         typeof mergedPayload.sessionId === 'string' && mergedPayload.sessionId.trim()
           ? mergedPayload.sessionId.trim()

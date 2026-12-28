@@ -11,6 +11,7 @@ import {
   saveDaemonConfig,
 } from '@vscode-chat/daemon/client';
 import type { DaemonConfigPayload } from '@vscode-chat/shared/daemonProtocol';
+import { AGENT_IDS } from '@vscode-chat/shared/protocol';
 import type {
   AcpConnectionState,
   AgentDescriptor,
@@ -51,6 +52,7 @@ import {
 const AVAILABLE_AGENTS: AgentDescriptor[] = [
   { id: 'agy', name: 'Antigravity', shortName: 'agy' },
   { id: 'pi', name: 'Pi', shortName: 'pi' },
+  { id: 'omp', name: 'OMP', shortName: 'omp' },
 ];
 
 function parseSectionMode(value: unknown): SectionDisplayMode {
@@ -186,11 +188,13 @@ export function activate(context: vscode.ExtensionContext): void {
   const mirrors: Record<AgentId, AgentMirrorState> = {
     agy: createAgentMirror(),
     pi: createAgentMirror(),
+    omp: createAgentMirror(),
   };
 
   const getCombinedSettings = (): ChatUiSettings => ({
     defaultAgent: daemonConfig.defaultAgent,
     piCommand: daemonConfig.piCommand,
+    ompCommand: daemonConfig.ompCommand ?? 'omp',
     defaultModel: daemonConfig.defaultModel,
     defaultEffort: daemonConfig.defaultEffort,
     toolCallsDefaultState: uiSettings.toolCallsDefaultState,
@@ -375,7 +379,7 @@ export function activate(context: vscode.ExtensionContext): void {
     log: (msg) => output.appendLine(`[daemon] ${msg}`),
     onConnectionChange: (connected, error) => {
       if (!connected) {
-        for (const agentId of ['agy', 'pi'] as const) {
+        for (const agentId of AGENT_IDS) {
           mirrors[agentId].connectionState = error ? 'error' : 'disconnected';
           mirrors[agentId].connectionError = error;
           broadcastToAgent(agentId, {

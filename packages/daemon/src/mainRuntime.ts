@@ -1,3 +1,4 @@
+import type { AgentId } from '@vscode-chat/shared/protocol';
 import { Deferred, Effect, Layer, Option, Scope } from 'effect';
 import { AgentBackendFactoryService } from './agentBackend.js';
 import { getDaemonHomeDir } from './config.js';
@@ -83,7 +84,7 @@ export function runDaemonWithSignal(
       options.createBackend ??
       (Option.isSome(backendFactoryOpt)
         ? (
-            agentId: 'agy' | 'pi',
+            agentId: AgentId,
             opts: { cwd: string; command: string; onLog: (msg: string) => void }
           ) =>
             Effect.runSync(

@@ -34,7 +34,8 @@ import {
   saveCachedAgentModelConfig,
 } from './modelConfigCache.js';
 import type { ModelPricingService } from './modelPricingService.js';
-import { PiBackend } from './piBackend.js';
+import { AGENT_IDS } from '@vscode-chat/shared/protocol';
+import { RpcBackend } from './rpcBackend.js';
 import { type SessionReplyState, SessionStore } from './sessionStore.js';
 import { mergeSlashItems, scanLocalSkills } from './skillScanner.js';
 import {
@@ -149,10 +150,9 @@ export class WorkspaceRuntime {
       this.keepalive.setSessionPaused(disabled.agentId, disabled.sessionId, true);
     }
 
-    this.runtimes = {
-      agy: this.createAgentRuntime('agy'),
-      pi: this.createAgentRuntime('pi'),
-    };
+    this.runtimes = Object.fromEntries(
+      AGENT_IDS.map((agentId) => [agentId, this.createAgentRuntime(agentId)])
+    ) as Record<AgentId, AgentRuntime>;
   }
 
   private createAgentRuntime(agentId: AgentId): AgentRuntime {
@@ -173,13 +173,14 @@ export class WorkspaceRuntime {
 
     const backendOpts = {
       cwd: this.cwd,
-      command: agentId === 'pi' ? cfg.piCommand : cfg.agyCommand,
+      command:
+        agentId === 'pi' ? cfg.piCommand : agentId === 'omp' ? cfg.ompCommand : cfg.agyCommand,
       onLog: (msg: string) => this.log(`[${this.workspaceKey}][${agentId}] ${msg}`),
     };
     const backend: AgentBackend = this.createBackend
       ? this.createBackend(agentId, backendOpts)
-      : agentId === 'pi'
-        ? new PiBackend(backendOpts)
+      : agentId === 'pi' || agentId === 'omp'
+        ? new RpcBackend({ agentId, ...backendOpts })
         : new AgyAcpClient(backendOpts);
 
     backend.setDefaultConfig({ defaultModel, defaultEffort });
@@ -256,18 +257,16 @@ export class WorkspaceRuntime {
       intervalSeconds: cfg.keepaliveIntervalSeconds,
       maxDurationMinutes: cfg.keepaliveMaxDurationMinutes,
     });
-    for (const agentId of ['agy', 'pi'] as const) {
+    for (const agentId of AGENT_IDS) {
       const rt = this.runtimes[agentId];
       const lastUsed = this.persistedState.lastUsedConfig[agentId];
       rt.backend.setDefaultConfig({
         defaultModel: lastUsed?.model || cfg.defaultModel,
         defaultEffort: lastUsed?.effort || cfg.defaultEffort,
       });
-      if (agentId === 'pi') {
-        rt.backend.updateCommand?.(cfg.piCommand);
-      } else {
-        rt.backend.updateCommand?.(cfg.agyCommand);
-      }
+      rt.backend.updateCommand?.(
+        agentId === 'pi' ? cfg.piCommand : agentId === 'omp' ? cfg.ompCommand : cfg.agyCommand
+      );
     }
   }
 
@@ -314,7 +313,7 @@ export class WorkspaceRuntime {
 
   public async listAllHistorySessions(): Promise<HistorySessionSummary[]> {
     await Promise.allSettled(
-      (['agy', 'pi'] as const).map(async (agentId) => {
+      AGENT_IDS.map(async (agentId) => {
         const rt = this.runtimes[agentId];
         if (rt.store.getSessions().length === 0 || rt.backend.connectionState === 'ready') {
           await this.syncSessions(agentId);
@@ -323,7 +322,7 @@ export class WorkspaceRuntime {
     );
 
     const summaries: HistorySessionSummary[] = [];
-    for (const agentId of ['agy', 'pi'] as const) {
+    for (const agentId of AGENT_IDS) {
       for (const session of this.runtimes[agentId].store.getSessions()) {
         summaries.push({
           sessionId: session.id,

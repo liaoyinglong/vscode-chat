@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Context, Effect, Layer, Schedule } from 'effect';
-import type { AgentId, CacheDropInfo, PersistedTurnImage } from '@vscode-chat/shared/protocol';
+import { isAgentId, type AgentId, type CacheDropInfo, type PersistedTurnImage } from '@vscode-chat/shared/protocol';
 import { getDaemonHomeDir } from './config.js';
 
 export const DEFAULT_ATTACHMENT_MAX_AGE_MS = 60 * 24 * 60 * 60 * 1000; // 60 days
@@ -874,7 +874,7 @@ export class DuneSqliteStore {
       return {
         date: row.date,
         workspaceKey: row.workspaceKey,
-        agentId: row.agentId === 'pi' ? 'pi' : 'agy',
+        agentId: isAgentId(row.agentId) ? row.agentId : 'agy',
         sessionId: row.sessionId,
         title: row.title ?? null,
         inputTokens: Number(row.inputTokens ?? 0),
@@ -988,7 +988,7 @@ export class DuneSqliteStore {
         startDate,
         endDate,
         workspaceKey: row.workspaceKey,
-        agentId: row.agentId === 'pi' ? 'pi' : 'agy',
+        agentId: isAgentId(row.agentId) ? row.agentId : 'agy',
         sessionId: row.sessionId,
         title: row.title ?? null,
         inputTokens: Number(row.inputTokens ?? 0),
@@ -1196,7 +1196,7 @@ export class DuneSqliteStore {
     ) as Array<{ workspaceKey: string; agentId: string; sessionId: string }>;
     return rows.map((row) => ({
       workspaceKey: row.workspaceKey,
-      agentId: row.agentId === 'pi' ? 'pi' : 'agy',
+      agentId: isAgentId(row.agentId) ? row.agentId : 'agy',
       sessionId: row.sessionId,
     }));
   }

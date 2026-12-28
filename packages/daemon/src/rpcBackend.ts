@@ -7,6 +7,7 @@ import {
   detectCacheDrop,
   type AcpConnectionState,
   type AcpToolCallPayload,
+  type AgentId,
   type ContextUsageState,
   type ModelOptionItem,
   type PersistedTurn,
@@ -26,7 +27,7 @@ interface PendingRpc {
   reject: (err: Error) => void;
 }
 
-interface PiModelInfo {
+interface RpcModelInfo {
   id: string;
   name?: string;
   provider: string;
@@ -42,15 +43,55 @@ const DEFAULT_EFFORT_OPTIONS: ModelOptionItem[] = [
   { value: 'xhigh', name: 'Extra' },
 ];
 
-export interface PiBackendOptions {
+export interface RpcBackendOptions {
+  /** Agent identity: 'pi' or 'omp' (both speak the same `--mode rpc` JSONL protocol). */
+  agentId: Extract<AgentId, 'pi' | 'omp'>;
   command?: string;
   cwd?: string;
   onLog?: (line: string) => void;
 }
 
-function encodePiSessionDirName(cwd: string): string {
-  const normalized = path.resolve(cwd).replace(/^[/\\]/, '').replace(/[/\\:]/g, '-');
-  return `--${normalized}--`;
+const RPC_AGENT_PROFILES: Record<
+  Extract<AgentId, 'pi' | 'omp'>,
+  {
+    defaultCommand: string;
+    displayName: string;
+    /** Home-relative session store root, e.g. `.pi/agent/sessions`. */
+    sessionRoot: string[];
+    encodeSessionDirName: (cwd: string) => string;
+  }
+> = {
+  pi: {
+    defaultCommand: 'pi',
+    displayName: 'Pi',
+    sessionRoot: ['.pi', 'agent', 'sessions'],
+    encodeSessionDirName: (cwd) => `--${path.resolve(cwd).replace(/^[/\\]/, '').replace(/[/\\:]/g, '-') }--`,
+  },
+  omp: {
+    defaultCommand: 'omp',
+    displayName: 'OMP',
+    sessionRoot: ['.omp', 'agent', 'sessions'],
+    // omp keys sessions by cwd relative to the home directory when possible:
+    // C:\Users\u\Documents\work\x -> -Documents-work-x
+    // outside home: C:\Windows\System32 -> --C--Windows-System32--
+    encodeSessionDirName: (cwd) => {
+      const resolved = path.resolve(cwd);
+      const home = path.resolve(os.homedir());
+      const rel = path.relative(home, resolved);
+      if (rel && !rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel)) {
+        return `-${rel.replace(/[/\\]/g, '-')}`;
+      }
+      return `--${resolved.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-') }--`;
+    },
+  },
+};
+
+export function encodeRpcSessionDirName(agentId: 'pi' | 'omp', cwd: string): string {
+  return RPC_AGENT_PROFILES[agentId].encodeSessionDirName(cwd);
+}
+
+export function getRpcSessionRoot(agentId: 'pi' | 'omp', homeDir?: string): string {
+  return path.join(homeDir ?? os.homedir(), ...RPC_AGENT_PROFILES[agentId].sessionRoot);
 }
 
 function modelCompositeKey(provider: string, id: string): string {
@@ -66,7 +107,8 @@ function parseCompositeKey(value: string): { provider?: string; modelId: string 
 }
 
 /**
- * Direct native backend for `pi --mode rpc` (JSONL over stdio) with zero external adapters.
+ * Direct native backend for pi/omp `--mode rpc` (JSONL over stdio) with zero external adapters.
+ * omp is a pi fork sharing the RPC wire protocol; session storage layout differs per agent.
  */
 const SESSION_SCAN_CHUNK_BYTES = 64 * 1024;
 const SESSION_SCAN_MAX_BYTES = 1024 * 1024;
@@ -98,8 +140,8 @@ async function readFileHead(filePath: string, maxBytes = SESSION_SCAN_MAX_BYTES)
   }
 }
 
-export class PiBackend implements AgentBackend {
-  public readonly agentId = 'pi' as const;
+export class RpcBackend implements AgentBackend {
+  public readonly agentId: Extract<AgentId, 'pi' | 'omp'>;
   private command: string;
   private readonly defaultCwd: string;
   private readonly onLog?: (line: string) => void;
@@ -116,9 +158,9 @@ export class PiBackend implements AgentBackend {
     string,
     { mtimeMs: number; size: number; summary: AgentSessionSummary }
   >();
-  private availableModels: PiModelInfo[] = [];
+  private availableModels: RpcModelInfo[] = [];
   private availableCommands: SlashCommandItem[] = [];
-  private currentModel: PiModelInfo | null = null;
+  private currentModel: RpcModelInfo | null = null;
   private currentThinkingLevel = 'medium';
   private lastSessionConfig: SessionConfigState | null = null;
   private lastConnectionError?: string;
@@ -139,8 +181,9 @@ export class PiBackend implements AgentBackend {
   private state: AcpConnectionState = 'disconnected';
   private readonly eventBus = new TypedEventBus<AgentEvent>();
 
-  constructor(options: PiBackendOptions = {}) {
-    this.command = options.command?.trim() || 'pi';
+  constructor(options: RpcBackendOptions) {
+    this.agentId = options.agentId;
+    this.command = options.command?.trim() || RPC_AGENT_PROFILES[this.agentId].defaultCommand;
     this.defaultCwd = options.cwd ?? process.cwd();
     this.onLog = options.onLog;
   }
@@ -162,7 +205,7 @@ export class PiBackend implements AgentBackend {
   }
 
   public updateCommand(command: string): void {
-    const next = command.trim() || 'pi';
+    const next = command.trim() || RPC_AGENT_PROFILES[this.agentId].defaultCommand;
     if (next === this.command) {
       return;
     }
@@ -231,7 +274,7 @@ export class PiBackend implements AgentBackend {
     child.stderr.on('data', (chunk: Buffer) => {
       const text = chunk.toString('utf8').trim();
       if (text) {
-        this.onLog?.(`[pi stderr] ${text}`);
+        this.onLog?.(`[${this.agentId} stderr] ${text}`);
       }
     });
 
@@ -242,23 +285,23 @@ export class PiBackend implements AgentBackend {
     });
 
     child.on('exit', (code, signal) => {
-      this.onLog?.(`[pi exit] code=${String(code)} signal=${String(signal)}`);
-      this.rejectAllPending(new Error(`pi exited (${String(code ?? signal)})`));
+      this.onLog?.(`[${this.agentId} exit] code=${String(code)} signal=${String(signal)}`);
+      this.rejectAllPending(new Error(`${this.agentId} exited (${String(code ?? signal)})`));
       if (this.connectionState !== 'disconnected') {
         this.setState('disconnected');
       }
       this.cleanupProcess();
     });
 
-    await this.refreshConfigFromPi();
+    await this.refreshConfig();
     this.setState('ready');
   }
 
   private sendRpc(type: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
     if (!this.child || this.child.killed) {
-      return Promise.reject(new Error('Pi RPC process is not running'));
+      return Promise.reject(new Error(`${this.agentId} RPC process is not running`));
     }
-    const id = `pi-req-${++this.reqCounter}`;
+    const id = `${this.agentId}-req-${++this.reqCounter}`;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
       const payload = JSON.stringify({ id, type, ...params }) + '\n';
@@ -271,7 +314,7 @@ export class PiBackend implements AgentBackend {
     });
   }
 
-  private async refreshConfigFromPi(): Promise<void> {
+  private async refreshConfig(): Promise<void> {
     const [stateData, modelsData, commandsData] = await Promise.all([
       this.sendRpc('get_state'),
       this.sendRpc('get_available_models'),
@@ -285,20 +328,20 @@ export class PiBackend implements AgentBackend {
       }
     }
     if (stateData.model && typeof stateData.model === 'object') {
-      this.currentModel = stateData.model as PiModelInfo;
+      this.currentModel = stateData.model as RpcModelInfo;
     }
     if (typeof stateData.thinkingLevel === 'string') {
       this.currentThinkingLevel = stateData.thinkingLevel;
     }
     if (Array.isArray(modelsData.models)) {
-      this.availableModels = modelsData.models as PiModelInfo[];
+      this.availableModels = modelsData.models as RpcModelInfo[];
     }
     if (Array.isArray(commandsData.commands)) {
       const items: SlashCommandItem[] = [];
       for (const raw of commandsData.commands as Array<Record<string, unknown>>) {
         const rawName = typeof raw?.name === 'string' ? raw.name.trim().replace(/^\/+/, '') : '';
         if (!rawName) continue;
-        const source = typeof raw.source === 'string' ? raw.source : 'pi';
+        const source = typeof raw.source === 'string' ? raw.source : this.agentId;
         const isSkill = source === 'skill' || rawName.toLowerCase().startsWith('skill:');
         const displayName = rawName.toLowerCase().startsWith('skill:')
           ? rawName.slice('skill:'.length)
@@ -380,7 +423,10 @@ export class PiBackend implements AgentBackend {
 
   public async listSessions(cwd?: string): Promise<AgentSessionSummary[]> {
     const targetCwd = cwd ?? this.defaultCwd;
-    const dir = path.join(os.homedir(), '.pi', 'agent', 'sessions', encodePiSessionDirName(targetCwd));
+    const dir = path.join(
+      getRpcSessionRoot(this.agentId),
+      encodeRpcSessionDirName(this.agentId, targetCwd)
+    );
     let entries: string[];
     try {
       entries = await fs.readdir(dir);
@@ -433,7 +479,7 @@ export class PiBackend implements AgentBackend {
         }
         const summary: AgentSessionSummary = {
           sessionId,
-          title: title || 'Pi Thread',
+          title: title || `${RPC_AGENT_PROFILES[this.agentId].displayName} Thread`,
           cwd: targetCwd,
           updatedAt: stat.mtimeMs,
         };
@@ -470,19 +516,19 @@ export class PiBackend implements AgentBackend {
     if (sessionFile) {
       await this.sendRpc('switch_session', { sessionPath: sessionFile });
     }
-    await this.refreshConfigFromPi();
+    await this.refreshConfig();
     await this.applyPreferredConfig();
     const res = await this.sendRpc('get_messages');
     const rawMessages = Array.isArray(res.messages) ? res.messages : [];
-    return this.convertPiMessagesToTurns(sessionId, rawMessages as Array<Record<string, unknown>>);
+    return this.convertRpcMessagesToTurns(sessionId, rawMessages as Array<Record<string, unknown>>);
   }
 
   public async createSession(_cwd?: string): Promise<string> {
     await this.ensureConnected();
     await this.sendRpc('new_session');
-    await this.refreshConfigFromPi();
+    await this.refreshConfig();
     await this.applyPreferredConfig();
-    const sid = this.activeSessionId ?? `pi-${Date.now()}`;
+    const sid = this.activeSessionId ?? `${this.agentId}-${Date.now()}`;
     this.activeSessionId = sid;
     this.eventBus.emit({
       type: 'acp/sessionCreated',
@@ -507,7 +553,7 @@ export class PiBackend implements AgentBackend {
           this.configuredDefaults.defaultModel
         );
       } catch {
-        // Ignore unavailable model on current pi backend.
+        // Ignore unavailable model on current RPC backend.
       }
     }
     if (
@@ -521,7 +567,7 @@ export class PiBackend implements AgentBackend {
           this.configuredDefaults.defaultEffort
         );
       } catch {
-        // Ignore unsupported level on current pi model.
+        // Ignore unsupported level on current model.
       }
     }
   }
@@ -540,7 +586,7 @@ export class PiBackend implements AgentBackend {
     } else if (configId === 'thought_level') {
       await this.sendRpc('set_thinking_level', { level: value });
     }
-    await this.refreshConfigFromPi();
+    await this.refreshConfig();
     void sessionId;
   }
 
@@ -633,7 +679,7 @@ export class PiBackend implements AgentBackend {
       if (pending) {
         this.pending.delete(msg.id);
         if (msg.success === false) {
-          pending.reject(new Error(typeof msg.error === 'string' ? msg.error : 'Pi RPC error'));
+          pending.reject(new Error(typeof msg.error === 'string' ? msg.error : `${this.agentId} RPC error`));
         } else {
           pending.resolve((msg.data as Record<string, unknown>) ?? {});
         }
@@ -779,7 +825,7 @@ export class PiBackend implements AgentBackend {
     });
   }
 
-  private convertPiMessagesToTurns(
+  private convertRpcMessagesToTurns(
     sessionId: string,
     messages: Array<Record<string, unknown>>
   ): PersistedTurn[] {
@@ -795,7 +841,7 @@ export class PiBackend implements AgentBackend {
       const createdAt = typeof m.timestamp === 'number' ? m.timestamp : Date.now();
       if (role === 'user') {
         turns.push({
-          id: `pi-user-${i}`,
+          id: `${this.agentId}-user-${i}`,
           role: 'user',
           text: this.extractTextFromContent(m.content),
           createdAt,
@@ -807,7 +853,7 @@ export class PiBackend implements AgentBackend {
           lastTurn && lastTurn.role === 'assistant'
             ? lastTurn
             : {
-                id: `pi-asst-${i}`,
+                id: `${this.agentId}-asst-${i}`,
                 role: 'assistant',
                 text: '',
                 thought: '',

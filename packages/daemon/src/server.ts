@@ -16,7 +16,7 @@ import type {
   PairingTokenRecord,
   PairingTokenSummary,
 } from '@vscode-chat/shared/daemonProtocol';
-import type { AgentId, AgentMessageFrom, PersistedSession } from '@vscode-chat/shared/protocol';
+import { AGENT_IDS, type AgentId, type AgentMessageFrom, type PersistedSession } from '@vscode-chat/shared/protocol';
 import { WebSocket, WebSocketServer } from '@effect/platform-node/NodeWS';
 import { Effect, type Layer } from 'effect';
 import {
@@ -487,8 +487,7 @@ export class DaemonServer {
       }
       seen.add(ws.workspaceKey);
       const sessionCount =
-        ws.getRuntime('agy').store.getSessions().length +
-        ws.getRuntime('pi').store.getSessions().length;
+        AGENT_IDS.reduce((sum, agentId) => sum + ws.getRuntime(agentId).store.getSessions().length, 0);
       results.push({
         cwd: ws.cwd,
         workspaceKey: ws.workspaceKey,
@@ -560,7 +559,7 @@ export class DaemonServer {
     const tryFindLoaded = async (
       ws: WorkspaceRuntime
     ): Promise<{ ws: WorkspaceRuntime; agentId: AgentId; session: PersistedSession } | null> => {
-      for (const agentId of ['agy', 'pi'] as const) {
+      for (const agentId of AGENT_IDS) {
         if (ws.getRuntime(agentId).store.getSessions().some((s) => s.id === trimmed)) {
           const loaded = await ws.ensureSessionLoaded(agentId, trimmed);
           if (loaded) {
@@ -587,7 +586,7 @@ export class DaemonServer {
       }
       knownCandidateCwds.push(cwd);
       const state = loadWorkspaceState(cwd, this.homeDir);
-      for (const agentId of ['agy', 'pi'] as const) {
+      for (const agentId of AGENT_IDS) {
         if (state.sessionSummaries[agentId]?.some((s) => s.id === trimmed)) {
           const ws = this.workspaceManager.getOrCreate(cwd);
           const loaded = await ws.ensureSessionLoaded(agentId, trimmed);
@@ -599,7 +598,7 @@ export class DaemonServer {
     }
 
     for (const ws of this.workspaceManager.list()) {
-      await Promise.allSettled([ws.syncSessions('agy'), ws.syncSessions('pi')]);
+      await Promise.allSettled(AGENT_IDS.map((agentId) => ws.syncSessions(agentId)));
       const hit = await tryFindLoaded(ws);
       if (hit) {
         return hit;
@@ -608,7 +607,7 @@ export class DaemonServer {
 
     for (const cwd of knownCandidateCwds) {
       const ws = this.workspaceManager.getOrCreate(cwd);
-      await Promise.allSettled([ws.syncSessions('agy'), ws.syncSessions('pi')]);
+      await Promise.allSettled(AGENT_IDS.map((agentId) => ws.syncSessions(agentId)));
       const hit = await tryFindLoaded(ws);
       if (hit) {
         return hit;
@@ -620,7 +619,7 @@ export class DaemonServer {
 
   private findLoadedSessionTitle(sessionId: string): string | undefined {
     for (const ws of this.workspaceManager.list()) {
-      for (const agentId of ['agy', 'pi'] as const) {
+      for (const agentId of AGENT_IDS) {
         const match = ws.getRuntime(agentId).store.getSessions().find((s) => s.id === sessionId);
         if (match?.title && match.title !== 'New Thread') {
           return match.title;
@@ -1097,7 +1096,7 @@ export class DaemonServer {
   }
 
   private broadcastKeepaliveStatusesForWorkspace(ws: WorkspaceRuntime): void {
-    for (const agentId of ['agy', 'pi'] as const) {
+    for (const agentId of AGENT_IDS) {
       for (const panels of this.clientSubs.values()) {
         for (const sub of panels.values()) {
           if (sub.workspaceKey === ws.workspaceKey && sub.agentId === agentId && sub.sessionId) {

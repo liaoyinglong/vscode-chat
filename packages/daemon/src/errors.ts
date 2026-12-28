@@ -1,4 +1,5 @@
 import { Data } from 'effect';
+import type { AgentId } from '@vscode-chat/shared/protocol';
 import { SendSessionError } from './sessionMessaging.js';
 
 export class DaemonConfigError extends Data.TaggedError('DaemonConfigError')<{
@@ -15,7 +16,7 @@ export class DaemonStoreError extends Data.TaggedError('DaemonStoreError')<{
 
 export class DaemonBackendError extends Data.TaggedError('DaemonBackendError')<{
   readonly message: string;
-  readonly agentId?: 'agy' | 'pi';
+  readonly agentId?: AgentId;
   readonly operation?: string;
   readonly cause?: unknown;
 }> {}

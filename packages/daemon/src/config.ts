@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { PairingTokenRecord } from '@vscode-chat/shared/daemonProtocol';
-import type { AgentId } from '@vscode-chat/shared/protocol';
+import { isAgentId, type AgentId } from '@vscode-chat/shared/protocol';
 import {
   clampKeepaliveConfig,
   DEFAULT_KEEPALIVE_AGENTS,
@@ -16,6 +16,7 @@ export interface DaemonConfig {
   defaultAgent: AgentId;
   agyCommand: string;
   piCommand: string;
+  ompCommand: string;
   defaultModel: string;
   defaultEffort: string;
   keepaliveAgents: AgentId[];
@@ -30,6 +31,7 @@ export const DEFAULT_DAEMON_CONFIG: DaemonConfig = {
   defaultAgent: 'agy',
   agyCommand: 'agy',
   piCommand: 'pi',
+  ompCommand: 'omp',
   defaultModel: '',
   defaultEffort: '',
   keepaliveAgents: [...DEFAULT_KEEPALIVE_AGENTS],
@@ -85,7 +87,7 @@ export function workspaceHash(cwd: string): string {
 }
 
 function parseAgentId(value: unknown): AgentId {
-  return value === 'pi' ? 'pi' : 'agy';
+  return isAgentId(value) ? value : 'agy';
 }
 
 function normalizePairingTokens(raw: unknown): PairingTokenRecord[] {
@@ -153,6 +155,7 @@ export function normalizeDaemonConfig(raw: Partial<DaemonConfig> | null | undefi
     defaultAgent: parseAgentId(input.defaultAgent),
     agyCommand: typeof input.agyCommand === 'string' && input.agyCommand.trim() ? input.agyCommand.trim() : 'agy',
     piCommand: typeof input.piCommand === 'string' && input.piCommand.trim() ? input.piCommand.trim() : 'pi',
+    ompCommand: typeof input.ompCommand === 'string' && input.ompCommand.trim() ? input.ompCommand.trim() : 'omp',
     defaultModel: typeof input.defaultModel === 'string' ? input.defaultModel.trim() : '',
     defaultEffort: typeof input.defaultEffort === 'string' ? input.defaultEffort.trim() : '',
     keepaliveAgents: keepalive.enabledAgents,

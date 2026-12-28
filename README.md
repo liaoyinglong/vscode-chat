@@ -1,17 +1,17 @@
 # VSCode Chat (ACP)
 
-An AI Chat extension for VS Code (Sidebar & Editor Tabs) powered by **Antigravity (`agy acp`)** and **Pi (`pi --mode rpc`)**, built with SolidJS, StyleX, and the Agent Client Protocol (`@agentclientprotocol/sdk`).
+An AI Chat extension for VS Code (Sidebar & Editor Tabs) powered by **Antigravity (`agy acp`)**, **Pi (`pi --mode rpc`)**, and **OMP (`omp --mode rpc`)**, built with SolidJS, StyleX, and the Agent Client Protocol (`@agentclientprotocol/sdk`).
 
 ![Chat Home and Telemetry Bar](assets/empty-chat-composer-status-bar.png)
 
 ## Features
 
 - **Shared Resident Daemon (`duneagent`)**
-  - Runs ACP (`agy`) and Pi (`pi`) connections, session state, real-time broadcast, and subscription-based cache keep-alive in a zero-`vscode` background daemon over local HTTP + WebSocket.
+  - Runs ACP (`agy`) and RPC (`pi` / `omp`) connections, session state, real-time broadcast, and subscription-based cache keep-alive in a zero-`vscode` background daemon over local HTTP + WebSocket.
   - Auto-started on demand by the VS Code extension, or managed manually via CLI (`start` / `stop` / `status`), enabling multiple VS Code windows and future Desktop apps to share live sessions.
 
 - **Dual Agent Backends & Model / Thinking Selector**
-  - Switch between **Antigravity (`agy`)** and **Pi (`pi`)** directly from the composer.
+  - Switch between **Antigravity (`agy`)**, **Pi (`pi`)**, and **OMP (`omp`)** directly from the composer.
   - Pick models (e.g., Gemini 4, Orchestrator, Claude) and reasoning effort levels (`Low`, `Medium`, `High`, `Extra`).
 
   ![Model and Thinking Level Selector](assets/model-thinking-selector.png)
@@ -50,6 +50,7 @@ An AI Chat extension for VS Code (Sidebar & Editor Tabs) powered by **Antigravit
 - At least one supported CLI agent installed and available in `PATH`:
   - `agy` (for `agy acp --stdio`)
   - `pi` (for `pi --mode rpc`, or configure `piCommand` in `~/.config/duneagent/config.json`)
+  - `omp` (for `omp --mode rpc`, or configure `ompCommand` in `~/.config/duneagent/config.json`)
 
 ## Daemon CLI (`duneagent`)
 

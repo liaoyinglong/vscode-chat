@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Context, Effect, Layer } from 'effect';
-import type { AgentId, ModelOptionItem, SessionConfigState } from '@vscode-chat/shared';
+import { AGENT_IDS, type AgentId, type ModelOptionItem, type SessionConfigState } from '@vscode-chat/shared';
 import { getDaemonHomeDir } from './config.js';
 
 export interface CachedAgentModelConfig {
@@ -83,7 +83,7 @@ function readCacheFile(homeDir?: string): ModelConfigCacheFile {
       return { agents: {} };
     }
     const agents: Partial<Record<AgentId, CachedAgentModelConfig>> = {};
-    for (const agentId of ['agy', 'pi'] as const) {
+    for (const agentId of AGENT_IDS) {
       const entry = parsed.agents[agentId];
       if (!entry || typeof entry !== 'object') {
         continue;

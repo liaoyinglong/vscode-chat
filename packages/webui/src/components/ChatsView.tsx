@@ -22,6 +22,7 @@ import {
   copySessionReadPrompt,
   type ChatTurn as SharedChatTurn,
 } from '../chat';
+import { AGENT_IDS } from '@vscode-chat/shared/protocol';
 import type {
   HistorySessionRef,
   HistorySessionSummary,
@@ -1634,7 +1635,7 @@ export function ChatsView(props: ChatsViewProps) {
 
         <div {...stylex.props(styles.agentBar)}>
           <div {...stylex.props(styles.agentTabs)} role="tablist" aria-label="Agent">
-            <For each={['agy', 'pi'] as AgentId[]}>
+            <For each={AGENT_IDS as AgentId[]}>
               {(id) => (
                 <button
                   {...stylex.props(styles.agentTab, agentId() === id && styles.agentTabActive)}

@@ -1,6 +1,12 @@
 export type WebviewPlacement = 'sidebar' | 'tab';
 
-export type AgentId = 'agy' | 'pi';
+export type AgentId = 'agy' | 'pi' | 'omp';
+
+export const AGENT_IDS: readonly AgentId[] = ['agy', 'pi', 'omp'];
+
+export function isAgentId(value: unknown): value is AgentId {
+  return value === 'agy' || value === 'pi' || value === 'omp';
+}
 
 export interface AgentDescriptor {
   id: AgentId;
@@ -257,6 +263,7 @@ export type SectionDisplayMode = 'collapsed' | 'expanded' | 'hidden';
 export interface ChatUiSettings {
   defaultAgent: AgentId;
   piCommand: string;
+  ompCommand: string;
   defaultModel: string;
   defaultEffort: string;
   toolCallsDefaultState: SectionDisplayMode;
