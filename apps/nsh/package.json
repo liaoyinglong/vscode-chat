@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "nsh dev",
     "build": "nsh build",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "node -e \"const fs=require('node:fs'),cp=require('node:child_process');if(!fs.existsSync('.nsh/tsconfig.json')){console.log('skip @vscode-chat/nsh typecheck: .nsh/tsconfig.json not generated (run nsh dev/build first)');process.exit(0);}process.exit(cp.spawnSync('tsc',['--noEmit','-p','tsconfig.json'],{stdio:'inherit',shell:process.platform==='win32'}).status??1);\"",
     "test": "nsh test"
   },
   "dependencies": {

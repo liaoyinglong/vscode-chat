@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { Socket } from 'node:net';
 import type {
@@ -378,7 +378,7 @@ describe('@vscode-chat/winc plugin', () => {
       await chat.send();
       const request = clients[0].requests.at(-1)!;
       expect(request.method).toBe('prompt/send');
-      expect(String(request.params.displayPrompt)).toContain(file);
+      expect(String(request.params.displayPrompt)).toContain(JSON.stringify(file));
       expect(String(request.params.displayPrompt)).toContain('[#image1]');
       expect(JSON.stringify(request)).not.toContain('PRIVATE_CONTENT_ONLY_PATH_SHOULD_BE_SENT');
       expect((request.params.prompt as Array<{ data?: string }>)[1].data).toBe(tinyPng);
@@ -770,7 +770,7 @@ describe('@vscode-chat/winc plugin', () => {
     ws.rpcOverride = undefined;
     await chat.send();
     const send = ws.requests.at(-1)!.params;
-    expect(String(send.prompt)).toMatch(/\/project\/src\/main.rs:2/);
+    expect(String(send.prompt)).toContain(`${resolve('/project', 'src/main.rs')}:2`);
     expect(String(send.prompt)).toMatch(/Keep the public API unchanged/);
     expect(String(send.prompt)).toMatch(/greet\(\)/);
     expect(String(send.prompt)).toMatch(/Please address these review comments/);
@@ -798,7 +798,7 @@ describe('@vscode-chat/winc plugin', () => {
       chat.saveReview();
     }
     expect(chat.reviewComments.length).toBe(2);
-    expect(chat.reviewComments[0].path).toBe('/project/src/main.rs');
+    expect(chat.reviewComments[0].path).toBe(resolve('/project', 'src/main.rs'));
     expect(chat.reviewComments[0].id).not.toBe(chat.reviewComments[1].id);
     const p = String(chat.preparePrompt('Review this', []).prompt);
     expect(p).toMatch(/before \/ original line/);
