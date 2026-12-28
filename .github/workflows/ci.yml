@@ -31,7 +31,7 @@ jobs:
       - run: pnpm run check
 
   native-visual:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -43,25 +43,26 @@ jobs:
       - name: Install NSH 0.11.1
         run: |
           cd "$RUNNER_TEMP"
-          case "$(uname -m)" in
-            arm64) archive=nsh-macos-arm64.tar.gz ;;
-            x86_64) archive=nsh-macos-x86_64.tar.gz ;;
-            *) exit 1 ;;
-          esac
-          curl -fsSL --retry 3 -O "https://github.com/longbridge/nsh/releases/download/v0.11.1/$archive"
-          curl -fsSL --retry 3 -O "https://github.com/longbridge/nsh/releases/download/v0.11.1/$archive.sha256"
-          shasum -a 256 -c "$archive.sha256"
-          tar -xzf "$archive"
+          curl -fsSL --retry 3 -o nsh-linux-x86_64.tar.gz https://github.com/longbridge/nsh/releases/download/v0.11.1/nsh-linux-x86_64.tar.gz
+          echo '2458511b198e31e2c561a5ca4ac34bc84d0f4bcf3359eff6980d3c23385087b5  nsh-linux-x86_64.tar.gz' | sha256sum -c -
+          tar -xzf nsh-linux-x86_64.tar.gz
           echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
       - run: pnpm run build:shared && pnpm --filter @vscode-chat/client-core build
+      - name: Install headless GTK runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-1 libgraphene-1.0-0 xvfb xauth
       - name: Render native Personal Agent UI
         working-directory: apps/nsh
         run: |
           mkdir -p .nsh/evidence
-          nsh test App.test.tsx --filter 'captures native chat evidence' --target macos --headless
+          nsh test App.test.tsx --filter 'captures native chat evidence' --target linux --headless
+          for image in 01-thread 02-quote-and-compose 03-streaming; do
+            test -s ".nsh/evidence/$image.png"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: personal-agent-nsh-macos
+          name: personal-agent-nsh-linux
           path: apps/nsh/.nsh/evidence/*.png
           if-no-files-found: error

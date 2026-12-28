@@ -19,12 +19,12 @@ pnpm --filter @vscode-chat/client-core build
 pnpm run test:nsh
 ```
 
-Native Shell 0.11.1 is required. The deterministic fixture exercises the same NativeChatComposer, NativeChatTurn and live event reducer as production, using synthetic messages rather than private account data. For native screenshots, on a Mac:
+Native Shell 0.11.1 is required. The deterministic fixture exercises the same NativeChatComposer, NativeChatTurn and live event reducer as production, using synthetic messages rather than private account data. For native screenshots, use NSH’s own platform renderer rather than a macOS runner. On Linux with GTK 4.14+ and Xvfb installed:
 
 ```sh
 cd apps/nsh
 mkdir -p .nsh/evidence
-nsh test App.test.tsx --filter 'captures native chat evidence' --target macos --headless
+nsh test App.test.tsx --filter 'captures native chat evidence' --target linux --headless
 ```
 
-The CI native-visual job uploads these images as the `personal-agent-nsh-macos` artifact from the tested revision.
+The CI native-visual job uploads the actual GTK-rendered images as the `personal-agent-nsh-linux` artifact from the tested revision. On a Mac, substitute `--target macos` for AppKit-specific screenshots; the default targetless headless test checks interactions but cannot capture pixels.
