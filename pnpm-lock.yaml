@@ -249,6 +249,15 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12))
 
+  apps/nsh:
+    dependencies:
+      '@vscode-chat/client-core':
+        specifier: workspace:*
+        version: link:../../packages/client-core
+      '@vscode-chat/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+
   apps/vscode:
     dependencies:
       '@agentclientprotocol/sdk':
@@ -319,6 +328,12 @@ importers:
       vite:
         specifier: 'catalog:'
         version: 8.4.2(@types/node@26.6.12)
+
+  packages/client-core:
+    dependencies:
+      '@vscode-chat/shared':
+        specifier: workspace:*
+        version: link:../shared
 
   packages/daemon:
     dependencies:

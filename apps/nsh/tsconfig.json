@@ -1,0 +1,15 @@
+{
+  "extends": "./.nsh/tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "nsh": ["./.nsh/types/nsh/index.d.ts"],
+      "nsh/*": ["./.nsh/types/nsh/*.d.ts"],
+      "websocket": ["./.nsh/types/websocket.d.ts"],
+      "@vscode-chat/client-core": ["../../packages/client-core/dist/index.d.ts"],
+      "@vscode-chat/shared": ["../../packages/shared/dist/index.d.ts"],
+      "@vscode-chat/shared/*": ["../../packages/shared/dist/*.d.ts"],
+      "*": ["./.nsh/types/*.d.ts"]
+    }
+  },
+  "include": ["App.tsx", "App.test.tsx", "src/**/*.ts", "src/**/*.tsx"]
+}
