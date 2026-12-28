@@ -189,6 +189,28 @@ function App() {
     }
   }
 
+  async function handleSetConfigOption(configId: string, value: string) {
+    try {
+      await client.setPersonalConfigOption(configId, value);
+      await refreshPersonalOnly();
+    } catch (err) {
+      notice.set(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleSwitchBackend(agentId: AgentId) {
+    sending.set(true);
+    notice.set(null);
+    try {
+      await client.updatePersonalProfile({ backendAgentId: agentId });
+      await refreshPersonalOnly();
+    } catch (err) {
+      notice.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      sending.set(false);
+    }
+  }
+
   async function handleRefreshQuotas() {
     syncing.set(true);
     try {
@@ -346,11 +368,14 @@ function App() {
         {activeTab() === 'personal' ? (
           <PersonalAgentNativeView
             state={personalState}
+            dashboard={dashboardState}
             busy={sending}
             onSend={handleSendPersonal}
             onCancel={handleCancelPersonal}
             onNewChat={handleNewPersonalChat}
             onSwitchChat={handleSwitchPersonalChat}
+            onSetConfigOption={handleSetConfigOption}
+            onSwitchBackend={handleSwitchBackend}
           />
         ) : (
           <DashboardNativeView

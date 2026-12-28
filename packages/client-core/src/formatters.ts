@@ -229,6 +229,58 @@ export function applyPersonalAgentLiveEvent(
     };
   }
 
+  if (event.type === 'acp/toolCall') {
+    if (!prev.session) {
+      return { next: prev, needsFullRefresh: true };
+    }
+    const toolCallId =
+      typeof payload.toolCallId === 'string'
+        ? payload.toolCallId
+        : `tc-${Date.now()}`;
+    const title = typeof payload.title === 'string' ? payload.title : 'Tool call';
+    const status = typeof payload.status === 'string' ? payload.status : 'in_progress';
+    const kind = typeof payload.kind === 'string' ? payload.kind : undefined;
+
+    const nextTurns = [...prev.session.turns];
+    let last = nextTurns[nextTurns.length - 1];
+    if (!last || last.role !== 'assistant' || !last.isStreaming) {
+      last = {
+        id: `${prev.session.id}-asst-${Date.now()}`,
+        role: 'assistant',
+        text: '',
+        toolCalls: [],
+        isStreaming: true,
+        createdAt: Date.now(),
+      };
+      nextTurns.push(last);
+    }
+    const existing = [...(last.toolCalls ?? [])];
+    const idx = existing.findIndex((c) => c.toolCallId === toolCallId);
+    const updatedCall = {
+      ...(idx >= 0 ? existing[idx]! : {}),
+      toolCallId,
+      title,
+      status,
+      ...(kind ? { kind } : {}),
+    };
+    if (idx >= 0) {
+      existing[idx] = updatedCall as (typeof existing)[number];
+    } else {
+      existing.push(updatedCall as (typeof existing)[number]);
+    }
+    nextTurns[nextTurns.length - 1] = {
+      ...last,
+      toolCalls: existing,
+    };
+    return {
+      next: {
+        ...prev,
+        isStreaming: true,
+        session: { ...prev.session, turns: nextTurns, updatedAt: Date.now() },
+      },
+    };
+  }
+
   if (event.type === 'acp/turnFinished') {
     if (!prev.session) {
       return { next: { ...prev, isStreaming: false }, needsFullRefresh: true };

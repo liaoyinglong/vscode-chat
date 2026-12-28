@@ -445,6 +445,24 @@ export class DaemonRpcClient {
     });
   }
 
+  public setPersonalConfigOption(
+    configId: string,
+    value: string,
+    personalAgentId?: string
+  ): Promise<DaemonRpcResponseMap['personalAgent/configSetOption']> {
+    return this.rpc('personalAgent/configSetOption', {
+      configId,
+      value,
+      ...(personalAgentId ? { personalAgentId } : {}),
+    });
+  }
+
+  public updatePersonalProfile(
+    patch: DaemonRpcRequestMap['personalAgent/updateProfile']
+  ): Promise<DaemonRpcResponseMap['personalAgent/updateProfile']> {
+    return this.rpc('personalAgent/updateProfile', patch);
+  }
+
   public decideApproval(
     params: DaemonRpcRequestMap['personalAgent/approvals/decide']
   ): Promise<DaemonRpcResponseMap['personalAgent/approvals/decide']> {
