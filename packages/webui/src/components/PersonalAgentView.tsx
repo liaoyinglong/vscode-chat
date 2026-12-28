@@ -15,12 +15,13 @@ import type {
   PersonalTaskPriority,
   PersonalTaskStatus,
 } from '@vscode-chat/shared/daemonProtocol';
-import { formatPersonalAgentTurnText } from '@vscode-chat/shared/protocol';
-import type {
-  AgentId,
-  PersistedSession,
-  PersistedTurn,
-  SessionConfigState as SharedSessionConfigState,
+import {
+  formatPersonalAgentTurnText,
+  isAgentId,
+  type AgentId,
+  type PersistedSession,
+  type PersistedTurn,
+  type SessionConfigState as SharedSessionConfigState,
 } from '@vscode-chat/shared/protocol';
 import { rpcCall } from '../api';
 import {
@@ -1425,10 +1426,11 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                 <select
                   {...stylex.attrs(styles.input)}
                   value={editBackend()}
-                  onChange={(ev) => setEditBackend(ev.currentTarget.value === 'pi' ? 'pi' : 'agy')}
+                  onChange={(ev) => setEditBackend(isAgentId(ev.currentTarget.value) ? ev.currentTarget.value : 'agy')}
                 >
                   <option value="agy">Antigravity (agy)</option>
                   <option value="pi">Pi (pi)</option>
+                  <option value="omp">OMP (omp)</option>
                 </select>
               </label>
             </div>
@@ -1908,7 +1910,7 @@ export function PersonalAgentView(props: PersonalAgentViewProps) {
                     typeof item.result?.workspaceCwd === 'string' ? item.result.workspaceCwd : '';
                   const resSession =
                     typeof item.result?.sessionId === 'string' ? item.result.sessionId : '';
-                  const resAgent: AgentId = item.result?.backendAgentId === 'pi' ? 'pi' : 'agy';
+                  const resAgent: AgentId = isAgentId(item.result?.backendAgentId) ? item.result.backendAgentId : 'agy';
                   const externalDraft =
                     item.kind === 'reply_draft' && typeof item.result?.target === 'string';
                   return (

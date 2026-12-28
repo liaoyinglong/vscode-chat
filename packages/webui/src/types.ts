@@ -1,7 +1,7 @@
 import type { AgentMessageFrom } from '@vscode-chat/shared/protocol';
 
 export type UsageRange = 'day' | 'week' | 'month';
-export type AgentId = 'agy' | 'pi';
+export type AgentId = 'agy' | 'pi' | 'omp';
 export type ReplyState = 'idle' | 'responding' | 'running_tool' | 'error';
 
 export interface TokenUsage {

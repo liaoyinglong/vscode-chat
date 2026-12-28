@@ -1,4 +1,4 @@
-import type { AgentId, KeepaliveSessionStatus } from '@vscode-chat/shared/protocol';
+import { isAgentId, type AgentId, type KeepaliveSessionStatus } from '@vscode-chat/shared/protocol';
 
 export const DEFAULT_KEEPALIVE_AGENTS: AgentId[] = ['agy'];
 export const DEFAULT_KEEPALIVE_INTERVAL_SECONDS = 150;
@@ -48,7 +48,7 @@ function sessionKey(agentId: AgentId, sessionId: string): string {
 
 export function clampKeepaliveConfig(raw: Partial<KeepaliveConfig>): KeepaliveConfig {
   const agents = Array.isArray(raw.enabledAgents)
-    ? Array.from(new Set(raw.enabledAgents.filter((a): a is AgentId => a === 'agy' || a === 'pi')))
+    ? Array.from(new Set(raw.enabledAgents.filter(isAgentId)))
     : [...DEFAULT_KEEPALIVE_AGENTS];
 
   const intervalSeconds =

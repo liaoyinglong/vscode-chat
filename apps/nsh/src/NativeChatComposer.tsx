@@ -2,7 +2,7 @@ import { Image, signal, Text, View, type InputRef } from 'nsh';
 import { Button, Input, Select } from 'nsh/base';
 import { FileDialog } from 'nsh/desktop';
 import { readFile, stat } from 'fs/promises';
-import type { AgentId, SessionConfigState } from '@vscode-chat/shared/protocol';
+import { AGENT_IDS, type AgentId, type SessionConfigState } from '@vscode-chat/shared/protocol';
 
 export interface NativeImageAttachment {
   id: number;
@@ -235,7 +235,7 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
               + Attach
             </Button>
             <View class="flex-row rounded-lg bg-muted p-0.5 gap-0.5">
-              {(['agy', 'pi'] as const).map((id) => (
+              {AGENT_IDS.map((id) => (
                 <Button
                   testID={`backend-${id}`}
                   class={`rounded-md px-2 py-0.5 text-[11px] font-medium ${props.backend() === id ? 'bg-card text-foreground' : 'bg-transparent text-muted-foreground'}`}

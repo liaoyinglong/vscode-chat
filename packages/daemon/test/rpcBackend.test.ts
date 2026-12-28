@@ -4,28 +4,28 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { PersistedTurn } from '@vscode-chat/shared/protocol';
 import type { AgentEvent } from '../src/agentBackend.js';
-import { PiBackend } from '../src/piBackend.js';
+import { encodeRpcSessionDirName, getRpcSessionRoot, RpcBackend } from '../src/rpcBackend.js';
 
-interface PiTestAccess {
+interface RpcTestAccess {
   activeSessionId: string | null;
   child: { stdin: { write: (data: string) => void }; killed: boolean; kill: () => void } | null;
   pending: Map<string, { resolve: (data: Record<string, unknown>) => void; reject: (err: Error) => void }>;
   handleStdoutLine(line: string): void;
-  convertPiMessagesToTurns(sessionId: string, messages: Array<Record<string, unknown>>): PersistedTurn[];
+  convertRpcMessagesToTurns(sessionId: string, messages: Array<Record<string, unknown>>): PersistedTurn[];
 }
 
-function createBackend() {
-  const backend = new PiBackend({ cwd: '/repo', command: 'pi' });
+function createBackend(agentId: 'pi' | 'omp' = 'pi') {
+  const backend = new RpcBackend({ agentId, cwd: '/repo', command: agentId });
   const events: AgentEvent[] = [];
   backend.onEvent((evt) => events.push(evt));
   return {
     backend,
-    access: backend as unknown as PiTestAccess,
+    access: backend as unknown as RpcTestAccess,
     events,
   };
 }
 
-describe('PiBackend protocol parsing', () => {
+describe('RpcBackend protocol parsing', () => {
   it('ignores invalid JSON and settles pending RPC responses', async () => {
     const { backend, access } = createBackend();
     access.handleStdoutLine('{not-json');
@@ -152,7 +152,7 @@ describe('PiBackend protocol parsing', () => {
 
   it('converts persisted Pi messages into normalized turns', () => {
     const { backend, access } = createBackend();
-    const turns = access.convertPiMessagesToTurns('pi-1', [
+    const turns = access.convertRpcMessagesToTurns('pi-1', [
       { role: 'user', timestamp: 1000, content: 'hello' },
       {
         role: 'assistant',
@@ -188,7 +188,7 @@ describe('PiBackend protocol parsing', () => {
 
   it('attaches toolResult output and expands codemode nestedCalls when converting history', () => {
     const { backend, access } = createBackend();
-    const turns = access.convertPiMessagesToTurns('pi-2', [
+    const turns = access.convertRpcMessagesToTurns('pi-2', [
       {
         role: 'assistant',
         timestamp: 2000,
@@ -248,8 +248,10 @@ describe('PiBackend protocol parsing', () => {
     process.env.USERPROFILE = tmpHome;
     try {
       const repoCwd = path.resolve('/repo');
-      const encodedDir = `--${repoCwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`;
-      const sessionDir = path.join(tmpHome, '.pi', 'agent', 'sessions', encodedDir);
+      const sessionDir = path.join(
+        getRpcSessionRoot('pi', tmpHome),
+        encodeRpcSessionDirName('pi', repoCwd)
+      );
       await fs.mkdir(sessionDir, { recursive: true });
       const lines = [
         JSON.stringify({ type: 'session', id: 'sess-big-sys', cwd: repoCwd }),
@@ -267,7 +269,7 @@ describe('PiBackend protocol parsing', () => {
       ];
       await fs.writeFile(path.join(sessionDir, 'sess-big-sys.jsonl'), lines.join('\n') + '\n');
 
-      const backend = new PiBackend({ cwd: repoCwd, command: 'pi' });
+      const backend = new RpcBackend({ agentId: 'pi', cwd: repoCwd, command: 'pi' });
       const summaries = await backend.listSessions(repoCwd);
       expect(summaries).toHaveLength(1);
       expect(summaries[0]).toMatchObject({
@@ -292,7 +294,7 @@ describe('PiBackend protocol parsing', () => {
 
   it('merges consecutive assistant messages between user turns into a single assistant turn', () => {
     const { backend, access } = createBackend();
-    const turns = access.convertPiMessagesToTurns('pi-merge', [
+    const turns = access.convertRpcMessagesToTurns('pi-merge', [
       { role: 'user', timestamp: 1000, content: 'check fnm and mise' },
       {
         role: 'assistant',
@@ -352,5 +354,62 @@ describe('PiBackend protocol parsing', () => {
     expect(turns[2]).toMatchObject({ role: 'user', text: 'follow up' });
     expect(turns[3]).toMatchObject({ role: 'assistant', text: 'second reply' });
     backend.dispose();
+  });
+});
+
+describe('encodeRpcSessionDirName', () => {
+  it('pi wraps the absolute path in double dashes', () => {
+    const cwd = process.platform === 'win32'
+      ? 'C:\\Users\\long8\\Documents\\work\\vscode-chat'
+      : '/home/long8/Documents/work/vscode-chat';
+    expect(encodeRpcSessionDirName('pi', cwd)).toBe(
+      process.platform === 'win32'
+        ? '--C--Users-long8-Documents-work-vscode-chat--'
+        : '--home-long8-Documents-work-vscode-chat--'
+    );
+  });
+
+  it('omp uses a home-relative name when cwd is under the home directory', () => {
+    const home = os.homedir();
+    const cwd = path.join(home, 'Documents', 'work', 'github', 'vscode-chat');
+    expect(encodeRpcSessionDirName('omp', cwd)).toBe('-Documents-work-github-vscode-chat');
+  });
+
+  it('omp falls back to the absolute encoding outside the home directory', () => {
+    const cwd = process.platform === 'win32' ? 'C:\\Windows\\System32' : '/var/tmp/omp-workspace';
+    expect(encodeRpcSessionDirName('omp', cwd)).toBe(
+      process.platform === 'win32' ? '--C--Windows-System32--' : '--var-tmp-omp-workspace--'
+    );
+  });
+
+  it('lists omp sessions from ~/.omp/agent/sessions', async () => {
+    const tmpHome = await fs.mkdtemp(path.join(os.tmpdir(), 'omp-home-'));
+    const prevHome = process.env.HOME;
+    const prevUserProfile = process.env.USERPROFILE;
+    process.env.HOME = tmpHome;
+    process.env.USERPROFILE = tmpHome;
+    try {
+      const repoCwd = path.join(tmpHome, 'repo');
+      const sessionDir = path.join(
+        getRpcSessionRoot('omp', tmpHome),
+        encodeRpcSessionDirName('omp', repoCwd)
+      );
+      await fs.mkdir(sessionDir, { recursive: true });
+      await fs.writeFile(
+        path.join(sessionDir, 'omp-1.jsonl'),
+        JSON.stringify({ type: 'session', id: 'omp-1', cwd: repoCwd }) + '\n' +
+          JSON.stringify({ type: 'message', message: { role: 'user', content: 'omp hello' } }) + '\n'
+      );
+      const backend = new RpcBackend({ agentId: 'omp', cwd: repoCwd, command: 'omp' });
+      const summaries = await backend.listSessions(repoCwd);
+      expect(summaries).toEqual([
+        expect.objectContaining({ sessionId: 'omp-1', title: 'omp hello' }),
+      ]);
+      backend.dispose();
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
+      if (prevUserProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prevUserProfile;
+      await fs.rm(tmpHome, { recursive: true, force: true });
+    }
   });
 });

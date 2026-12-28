@@ -1,6 +1,6 @@
 export * from './agentBackend.js';
 export * from './acpClient.js';
-export * from './piBackend.js';
+export * from './rpcBackend.js';
 export * from './sessionStore.js';
 export * from './sqliteStore.js';
 export * from './keepalive.js';

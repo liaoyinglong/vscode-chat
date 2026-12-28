@@ -1,3 +1,5 @@
+import type { AgentId } from '@vscode-chat/shared/protocol';
+
 export const DEFAULT_AGENT_MESSAGE_MAX_HOPS = 6;
 
 export interface SendSessionOptions {
@@ -13,7 +15,7 @@ export interface SendSessionResult {
   ok: true;
   status: 'sent' | 'completed';
   sessionId: string;
-  agentId: 'agy' | 'pi';
+  agentId: AgentId;
   workspaceKey: string;
   cwd: string;
   title: string;

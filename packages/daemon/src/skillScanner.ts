@@ -56,11 +56,12 @@ async function listPluginSkillRoots(pluginsDir: string): Promise<SkillRoot[]> {
 
 async function getSkillRoots(agentId: AgentId, workspaceCwd: string): Promise<SkillRoot[]> {
   const home = os.homedir();
-  if (agentId === 'pi') {
+  if (agentId === 'pi' || agentId === 'omp') {
+    const homeRoot = agentId === 'omp' ? '.omp' : '.pi';
     return [
       { dir: path.join(workspaceCwd, '.agents', 'skills'), source: 'workspace' },
-      { dir: path.join(workspaceCwd, '.pi', 'skills'), source: 'workspace' },
-      { dir: path.join(home, '.pi', 'agent', 'skills'), source: 'user' },
+      { dir: path.join(workspaceCwd, `${homeRoot}`, 'skills'), source: 'workspace' },
+      { dir: path.join(home, homeRoot, 'agent', 'skills'), source: 'user' },
       { dir: path.join(home, '.agents', 'skills'), source: 'user' },
     ];
   }

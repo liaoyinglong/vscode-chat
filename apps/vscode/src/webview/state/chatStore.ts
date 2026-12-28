@@ -46,6 +46,7 @@ const [state, setState] = createStore<ChatRootState>({
   settings: {
     defaultAgent: 'agy',
     piCommand: 'pi',
+    ompCommand: 'omp',
     defaultModel: '',
     defaultEffort: '',
     toolCallsDefaultState: 'collapsed',

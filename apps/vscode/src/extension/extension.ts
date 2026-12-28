@@ -11,6 +11,7 @@ import {
   saveDaemonConfig,
 } from '@vscode-chat/daemon/client';
 import type { DaemonConfigPayload } from '@vscode-chat/shared/daemonProtocol';
+import { AGENT_IDS, isAgentId } from '@vscode-chat/shared/protocol';
 import type {
   AcpConnectionState,
   AgentDescriptor,
@@ -51,6 +52,7 @@ import {
 const AVAILABLE_AGENTS: AgentDescriptor[] = [
   { id: 'agy', name: 'Antigravity', shortName: 'agy' },
   { id: 'pi', name: 'Pi', shortName: 'pi' },
+  { id: 'omp', name: 'OMP', shortName: 'omp' },
 ];
 
 function parseSectionMode(value: unknown): SectionDisplayMode {
@@ -187,11 +189,13 @@ export function activate(context: vscode.ExtensionContext): void {
   const mirrors: Record<AgentId, AgentMirrorState> = {
     agy: createAgentMirror(),
     pi: createAgentMirror(),
+    omp: createAgentMirror(),
   };
 
   const getCombinedSettings = (): ChatUiSettings => ({
     defaultAgent: daemonConfig.defaultAgent,
     piCommand: daemonConfig.piCommand,
+    ompCommand: daemonConfig.ompCommand ?? 'omp',
     defaultModel: daemonConfig.defaultModel,
     defaultEffort: daemonConfig.defaultEffort,
     toolCallsDefaultState: uiSettings.toolCallsDefaultState,
@@ -278,7 +282,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const label = session?.title?.trim();
     const isStreaming = Boolean(sid && mirror.streamingSessions.has(sid));
     const statusPrefix = isStreaming ? '● ' : viewState.unreadCount > 0 ? '✦ ' : '';
-    const agentPrefix = viewState.agentId === 'pi' ? '[pi] ' : '';
+    const agentPrefix = viewState.agentId === 'agy' ? '' : `[${viewState.agentId}] `;
     viewState.setTitle(
       label && label !== 'New Thread'
         ? `${statusPrefix}${agentPrefix}${label.slice(0, 28)}`
@@ -376,7 +380,7 @@ export function activate(context: vscode.ExtensionContext): void {
     log: (msg) => output.appendLine(`[daemon] ${msg}`),
     onConnectionChange: (connected, error) => {
       if (!connected) {
-        for (const agentId of ['agy', 'pi'] as const) {
+        for (const agentId of AGENT_IDS) {
           mirrors[agentId].connectionState = error ? 'error' : 'disconnected';
           mirrors[agentId].connectionError = error;
           broadcastToAgent(agentId, {
@@ -1441,8 +1445,7 @@ export function activate(context: vscode.ExtensionContext): void {
         const params = new URLSearchParams(uri.query);
         const sessionId = params.get('session')?.trim() ?? '';
         const rawAgent = params.get('agent')?.trim();
-        const agentId: AgentId =
-          rawAgent === 'pi' || rawAgent === 'agy' ? rawAgent : daemonConfig.defaultAgent;
+        const agentId: AgentId = isAgentId(rawAgent) ? rawAgent : daemonConfig.defaultAgent;
         const targetWorkspace = params.get('workspace')?.trim() ?? '';
 
         output.appendLine(

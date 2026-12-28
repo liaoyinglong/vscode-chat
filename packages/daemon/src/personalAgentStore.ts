@@ -15,7 +15,7 @@ import type {
   PersonalTaskPriority,
   PersonalTaskStatus,
 } from '@vscode-chat/shared/daemonProtocol';
-import type { AgentId } from '@vscode-chat/shared/protocol';
+import { isAgentId, type AgentId } from '@vscode-chat/shared/protocol';
 import { normalizeWorkspacePath } from './config.js';
 
 export const DEFAULT_PERSONAL_AGENT_ID = 'main';
@@ -115,14 +115,11 @@ interface PersonalConversationSummaryRow {
 }
 
 function parseAgentId(value: string | null | undefined): AgentId {
-  return value === 'pi' ? 'pi' : 'agy';
+  return isAgentId(value) ? value : 'agy';
 }
 
 function parseOptionalAgentId(value: string | null | undefined): AgentId | null {
-  if (value === 'agy' || value === 'pi') {
-    return value;
-  }
-  return null;
+  return isAgentId(value) ? value : null;
 }
 
 function parseHandoffState(value: string | null | undefined): PersonalTaskHandoffState {

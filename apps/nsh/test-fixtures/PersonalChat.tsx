@@ -76,7 +76,7 @@ function emit(event: DaemonBroadcastEvent) {
     applyPersonalAgentLiveEvent(state(), {
       type: 'event',
       workspaceKey: '/repo',
-      agentId: 'pi',
+      agentId: state().profile.backendAgentId,
       event,
     }).next!
   );

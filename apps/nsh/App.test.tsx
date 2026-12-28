@@ -147,6 +147,8 @@ test('switches backend without losing the draft and shows compact tool details',
   await app.type('id:chat-input', 'draft');
   await app.press('id:backend-agy');
   expect(app.value('id:chat-input')).toBe('draft');
+  await app.press('id:backend-omp');
+  expect(app.value('id:chat-input')).toBe('draft');
   await app.press('id:backend-pi');
   expect(app.value('id:chat-input')).toBe('draft');
   await app.press('id:tools-response-1');

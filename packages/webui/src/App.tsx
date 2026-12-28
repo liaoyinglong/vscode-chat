@@ -832,7 +832,11 @@ function AppShell() {
           <ChatsView
             workspaces={workspaces()}
             initialWorkspace={typeof searchParams.workspace === 'string' ? searchParams.workspace : undefined}
-            initialAgentId={searchParams.agentId === 'pi' ? 'pi' : searchParams.agentId === 'agy' ? 'agy' : undefined}
+            initialAgentId={
+              searchParams.agentId === 'pi' || searchParams.agentId === 'omp' || searchParams.agentId === 'agy'
+                ? searchParams.agentId
+                : undefined
+            }
             initialSessionId={typeof searchParams.sessionId === 'string' ? searchParams.sessionId : undefined}
             onRefreshWorkspaces={loadWorkspaces}
             onRouteSync={(workspace, agentId, sessionId) =>

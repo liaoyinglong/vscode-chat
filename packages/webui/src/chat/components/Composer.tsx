@@ -42,6 +42,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   CloseIcon,
+  OmpIcon,
   PiIcon,
   PlusIcon,
   SearchIcon,
@@ -1859,7 +1860,7 @@ export function Composer(props: {
   };
 
   const renderAgentIcon = (id: AgentId, size = 13) =>
-    id === 'pi' ? <PiIcon size={size} /> : <AgyIcon size={size} />;
+    id === 'pi' ? <PiIcon size={size} /> : id === 'omp' ? <OmpIcon size={size} /> : <AgyIcon size={size} />;
 
   const togglePicker = () => {
     const next = !pickerOpen();
