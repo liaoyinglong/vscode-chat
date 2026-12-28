@@ -108,7 +108,7 @@ async function send(prompt: string, images: NativeImageAttachment[] = []) {
 
 mount(() => (
   <View class="flex-1 bg-background">
-    <View class="flex-row items-center gap-2 border-b border-border p-1">
+    <View class="h-8 flex-row items-center gap-2 border-b border-border p-1 overflow-hidden">
       <Button
         class="text-xs text-foreground px-2 py-1"
         onPress={() =>
@@ -147,7 +147,7 @@ mount(() => (
       >
         Finish turn
       </Button>
-      <Text testID="sent-prompt" class="text-xs text-muted-foreground">
+      <Text testID="sent-prompt" class="flex-1 text-xs text-muted-foreground">
         {sent()}
       </Text>
       <Text testID="sent-images" class="text-xs text-muted-foreground">
@@ -156,6 +156,10 @@ mount(() => (
     </View>
     <PersonalAgentNativeView
       state={state}
+      dashboard={() => null}
+      onSwitchBackend={async (id) =>
+        state.update((s) => ({ ...s, profile: { ...s.profile, backendAgentId: id } }))
+      }
       busy={() => false}
       onSend={send}
       onCancel={async () =>

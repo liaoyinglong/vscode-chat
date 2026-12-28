@@ -2,7 +2,7 @@ import { Image, signal, Text, View, type InputRef } from 'nsh';
 import { Button, Input, Select } from 'nsh/base';
 import { FileDialog } from 'nsh/desktop';
 import { readFile, stat } from 'fs/promises';
-import type { SessionConfigState } from '@vscode-chat/shared/protocol';
+import type { AgentId, SessionConfigState } from '@vscode-chat/shared/protocol';
 
 export interface NativeImageAttachment {
   id: number;
@@ -20,6 +20,9 @@ export interface NativeChatComposerProps {
   busy: () => boolean;
   streaming: () => boolean;
   config: () => SessionConfigState | null;
+  backend: () => AgentId;
+  onSwitchBackend: (id: AgentId) => Promise<void>;
+  fallbackConfig: () => { modelName?: string | null; effortLabel?: string | null } | null;
   onConfig: (id: string, value: string) => Promise<void>;
   onSend: () => Promise<void>;
   onCancel: () => Promise<void>;
@@ -231,6 +234,20 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
             >
               + Attach
             </Button>
+            <View class="flex-row rounded-lg bg-muted p-0.5 gap-0.5">
+              {(['agy', 'pi'] as const).map((id) => (
+                <Button
+                  testID={`backend-${id}`}
+                  class={`rounded-md px-2 py-0.5 text-[11px] font-medium ${props.backend() === id ? 'bg-card text-foreground' : 'bg-transparent text-muted-foreground'}`}
+                  disabled={props.busy() || props.streaming()}
+                  onPress={() => {
+                    if (props.backend() !== id) void props.onSwitchBackend(id);
+                  }}
+                >
+                  {id.toUpperCase()}
+                </Button>
+              ))}
+            </View>
             {props.config()?.modelConfigId && props.config()?.availableModels?.length ? (
               <Select
                 class="max-w-[180px] rounded-md text-xs text-foreground px-2 py-1"
@@ -260,8 +277,8 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
                   if (value) void props.onConfig(props.config()!.modelConfigId!, value);
                 }}
               />
-            ) : props.config()?.modelName ? (
-              <Text class="text-xs text-muted-foreground">{props.config()?.modelName}</Text>
+            ) : (props.config()?.modelName ?? props.fallbackConfig()?.modelName) ? (
+              <Text class="text-xs text-muted-foreground">{props.config()?.modelName ?? props.fallbackConfig()?.modelName}</Text>
             ) : null}
             {props.config()?.effortConfigId && props.config()?.availableEfforts?.length ? (
               <Select
@@ -290,8 +307,8 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
                   if (value) void props.onConfig(props.config()!.effortConfigId!, value);
                 }}
               />
-            ) : props.config()?.effortLabel ? (
-              <Text class="text-xs text-muted-foreground">{props.config()?.effortLabel}</Text>
+            ) : (props.config()?.effortLabel ?? props.fallbackConfig()?.effortLabel) ? (
+              <Text class="text-xs text-muted-foreground">{props.config()?.effortLabel ?? props.fallbackConfig()?.effortLabel}</Text>
             ) : null}
           </View>
           {props.streaming() ? (

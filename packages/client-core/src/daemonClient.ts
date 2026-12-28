@@ -451,6 +451,12 @@ export class DaemonRpcClient {
     });
   }
 
+  public updatePersonalProfile(
+    patch: DaemonRpcRequestMap['personalAgent/updateProfile']
+  ): Promise<DaemonRpcResponseMap['personalAgent/updateProfile']> {
+    return this.rpc('personalAgent/updateProfile', patch);
+  }
+
   public decideApproval(
     params: DaemonRpcRequestMap['personalAgent/approvals/decide']
   ): Promise<DaemonRpcResponseMap['personalAgent/approvals/decide']> {

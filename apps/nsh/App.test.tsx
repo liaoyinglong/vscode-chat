@@ -137,3 +137,19 @@ test('retry resends the previous prompt without deleting a new draft', async () 
   expect(app.texts('id:sent-prompt').join('')).toBe('Review today’s changes.');
   expect(app.value('id:chat-input')).toBe('unsent draft');
 });
+
+test('switches backend without losing the draft and shows compact tool details', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', {
+    width: 1040,
+    height: 840,
+    platform: 'macos',
+  });
+  await app.type('id:chat-input', 'draft');
+  await app.press('id:backend-agy');
+  expect(app.value('id:chat-input')).toBe('draft');
+  await app.press('id:backend-pi');
+  expect(app.value('id:chat-input')).toBe('draft');
+  await app.press('id:tools-response-1');
+  await app.press('id:tool-read');
+  expect(app.texts().join(' ')).toContain('CHANGELOG.md');
+});

@@ -1,12 +1,14 @@
 import { Image, List, Scroll, signal, Text, View, type ListRef } from 'nsh';
 import { Button, TitleBar } from 'nsh/base';
 import { NativeChatComposer, type NativeImageAttachment } from './NativeChatComposer';
-import { splitReferencedSkillsSuffix, type PersistedTurn } from '@vscode-chat/shared/protocol';
+import { splitReferencedSkillsSuffix, type AgentId, type PersistedTurn } from '@vscode-chat/shared/protocol';
 import { NativeChatTurn } from './NativeChatTurn';
-import { parseNewChatCommand, type PersonalAgentStatePayload } from '@vscode-chat/client-core';
+import { parseNewChatCommand, type DashboardPayload, type PersonalAgentStatePayload } from '@vscode-chat/client-core';
 
 export interface PersonalAgentNativeViewProps {
   state: () => PersonalAgentStatePayload | null;
+  dashboard: () => DashboardPayload | null;
+  onSwitchBackend: (id: AgentId) => Promise<void>;
   busy: () => boolean;
   onSend: (prompt: string, images?: NativeImageAttachment[]) => Promise<void>;
   onCancel: () => Promise<void>;
@@ -289,6 +291,12 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
         busy={busy}
         streaming={streaming}
         config={() => props.state()?.sessionConfig ?? null}
+        backend={() => props.state()?.profile.backendAgentId ?? 'agy'}
+        onSwitchBackend={props.onSwitchBackend}
+        fallbackConfig={() => {
+          const id = props.state()?.session?.id ?? props.state()?.profile.sessionId;
+          return props.dashboard()?.sessions.find((s) => s.sessionId === id) ?? null;
+        }}
         onConfig={props.onConfig}
         onSend={handleSend}
         onCancel={props.onCancel}

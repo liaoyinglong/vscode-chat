@@ -226,6 +226,19 @@ function App() {
     }
   }
 
+  async function handleSwitchBackend(agentId: AgentId) {
+    sending.set(true);
+    notice.set(null);
+    try {
+      await client.updatePersonalProfile({ backendAgentId: agentId });
+      await refreshPersonalOnly();
+    } catch (err) {
+      notice.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      sending.set(false);
+    }
+  }
+
   async function handleRefreshQuotas() {
     syncing.set(true);
     try {
@@ -383,6 +396,8 @@ function App() {
         {activeTab() === 'personal' ? (
           <PersonalAgentNativeView
             state={personalState}
+            dashboard={dashboardState}
+            onSwitchBackend={handleSwitchBackend}
             busy={sending}
             onSend={handleSendPersonal}
             onConfig={handlePersonalConfig}

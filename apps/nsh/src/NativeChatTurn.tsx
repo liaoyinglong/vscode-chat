@@ -25,6 +25,37 @@ function formatDetails(value: unknown) {
   return typeof value === 'string' ? value : (JSON.stringify(value, null, 2) ?? '');
 }
 
+function formatCompactToolTitle(rawTitle: string): { short: string; isLong: boolean } {
+  const normalized = rawTitle.trim();
+  const mcpMatch = /^MCP Tool\s+([a-zA-Z0-9_-]+)__([a-zA-Z0-9_-]+)(.*)$/s.exec(normalized);
+  if (mcpMatch) {
+    const server = mcpMatch[1]!.replace(/^atlassian-.*/, 'Atlassian');
+    const tool = mcpMatch[2]!;
+    const suffix = mcpMatch[3]!.replace(/\s+/g, ' ').trim();
+    const label = suffix ? `${server} · ${tool} ${suffix}` : `${server} · ${tool}`;
+    const short = label.length > 68 ? `${label.slice(0, 68)}…` : label;
+    return { short, isLong: normalized.includes('\n') || label.length > 68 };
+  }
+
+  const firstLine = (normalized.split('\n').find((l) => l.trim().length > 0) ?? normalized)
+    .replace(/\s+/g, ' ')
+    .trim();
+  const isLong = normalized.includes('\n') || firstLine.length > 68;
+  const short = firstLine.length > 68 ? `${firstLine.slice(0, 68)}…` : firstLine;
+  return { short: short || 'Tool call', isLong };
+}
+
+function toolSummary(calls: NonNullable<PersistedTurn['toolCalls']>) {
+  const active = calls.find((call) => call.status !== 'completed' && call.status !== 'failed');
+  const failed = calls.filter((call) => call.status === 'failed').length;
+  const completed = calls.filter((call) => call.status === 'completed').length;
+  if (active) return `Running ${formatCompactToolTitle(active.title || active.toolCallId).short} (${completed}/${calls.length})`;
+  if (failed) return `Used ${calls.length} tools (${failed} failed)`;
+  const last = calls.at(-1);
+  const label = last ? formatCompactToolTitle(last.title || last.toolCallId).short : '';
+  return calls.length === 1 ? label : `Used ${calls.length} tools · ${label}`;
+}
+
 export function NativeChatTurn(props: Props) {
   const turn = props.turn;
   const thoughtOpen = signal<string | null>(null);
@@ -159,45 +190,57 @@ export function NativeChatTurn(props: Props) {
       ) : (
         <View class="gap-2">
           {turn().thought ? (
-            <View class="rounded-lg border border-border bg-muted/15">
-              <Button
-                class="flex-row justify-between rounded-lg px-3 py-1.5 text-xs text-muted-foreground"
+            <View class="gap-1.5">
+              <View
+                role="button"
+                class="flex-row items-center gap-2 py-0.5"
                 onPress={() => thoughtOpen.set(thoughtOpen() === turn().id ? null : turn().id)}
               >
-                {thoughtOpen() === turn().id ? '▾' : '▸'}{' '}
-                {turn().isStreaming ? 'Thinking…' : 'Thought process'}
-              </Button>
+                <Text class="text-[11px] text-muted-foreground shrink-0">{thoughtOpen() === turn().id ? '▾' : '▸'}</Text>
+                <Text class="flex-1 text-xs text-muted-foreground">
+                  {turn().isStreaming && !text()
+                    ? `Thinking · ${(turn().thought?.trim().split('\n').filter(Boolean).at(-1) ?? '').slice(0, 88)}`
+                    : 'Thought process'}
+                </Text>
+              </View>
               {thoughtOpen() === turn().id ? (
-                <View selectable class="border-t border-border p-3">
+                <View selectable class="border-l-2 border-border pl-3 ml-1">
                   <Text class="text-xs text-muted-foreground">{turn().thought}</Text>
                 </View>
               ) : null}
             </View>
           ) : null}
           {turn().toolCalls?.length ? (
-            <View class="rounded-lg border border-border bg-muted/15">
-              <Button
-                class="rounded-lg px-3 py-1.5 text-xs text-muted-foreground"
+            <View class="gap-1.5">
+              <View
+                testID={`tools-${turn().id}`}
+                role="button"
+                class="flex-row items-center gap-2 py-0.5"
                 onPress={() => toolOpen.set(toolOpen() === turn().id ? null : turn().id)}
               >
-                {toolOpen() === turn().id ? '▾' : '▸'} {turn().toolCalls!.length} tool{' '}
-                {turn().toolCalls!.length === 1 ? 'call' : 'calls'}
-              </Button>
+                <Text class="text-[11px] text-muted-foreground shrink-0">{toolOpen() === turn().id ? '▾' : '▸'}</Text>
+                <View class={`h-1.5 w-1.5 rounded-full shrink-0 ${turn().toolCalls!.some((c) => c.status !== 'completed' && c.status !== 'failed') ? 'bg-amber-500' : turn().toolCalls!.some((c) => c.status === 'failed') ? 'bg-red-500' : 'bg-green-500'}`} />
+                <Text class="flex-1 text-xs font-medium text-muted-foreground">{toolSummary(turn().toolCalls!)}</Text>
+              </View>
               {toolOpen() === turn().id ? (
-                <View class="border-t border-border gap-1 p-2">
+                <View class="border-l border-border pl-3 ml-1.5 gap-1.5 py-0.5">
                   {turn().toolCalls!.map((call) => (
                     <View class="gap-1">
-                      <Button
-                        class="rounded-md px-2 py-1.5 text-xs text-foreground"
+                      <View
+                        testID={`tool-${call.toolCallId}`}
+                        role="button"
+                        class="flex-row items-center gap-2 py-0.5"
                         onPress={() =>
                           detailOpen.set(detailOpen() === call.toolCallId ? null : call.toolCallId)
                         }
                       >
-                        {call.status === 'completed' ? '✓' : call.status === 'failed' ? '!' : '·'}{' '}
-                        {call.title} · {call.status ?? 'pending'}
-                      </Button>
+                        <Text class="shrink-0 text-xs text-muted-foreground">{call.status === 'completed' ? '✓' : call.status === 'failed' ? '!' : '·'}</Text>
+                        <Text class="flex-1 text-xs text-foreground">{formatCompactToolTitle(call.title || call.toolCallId).short}</Text>
+                        <Text class="shrink-0 text-[11px] text-muted-foreground">{call.status ?? 'pending'}</Text>
+                      </View>
                       {detailOpen() === call.toolCallId ? (
                         <View selectable class="gap-2 rounded-md bg-background p-2">
+                          {formatCompactToolTitle(call.title || call.toolCallId).isLong ? <Text class="font-mono text-xs text-foreground">{call.title}</Text> : null}
                           {call.locations?.map((loc) => (
                             <Text class="font-mono text-xs text-muted-foreground">
                               {loc.path}
