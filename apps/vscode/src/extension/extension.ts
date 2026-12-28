@@ -11,7 +11,7 @@ import {
   saveDaemonConfig,
 } from '@vscode-chat/daemon/client';
 import type { DaemonConfigPayload } from '@vscode-chat/shared/daemonProtocol';
-import { AGENT_IDS } from '@vscode-chat/shared/protocol';
+import { AGENT_IDS, isAgentId } from '@vscode-chat/shared/protocol';
 import type {
   AcpConnectionState,
   AgentDescriptor,
@@ -282,7 +282,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const label = session?.title?.trim();
     const isStreaming = Boolean(sid && mirror.streamingSessions.has(sid));
     const statusPrefix = isStreaming ? '● ' : viewState.unreadCount > 0 ? '✦ ' : '';
-    const agentPrefix = viewState.agentId === 'pi' ? '[pi] ' : '';
+    const agentPrefix = viewState.agentId === 'agy' ? '' : `[${viewState.agentId}] `;
     viewState.setTitle(
       label && label !== 'New Thread'
         ? `${statusPrefix}${agentPrefix}${label.slice(0, 28)}`
@@ -1445,8 +1445,7 @@ export function activate(context: vscode.ExtensionContext): void {
         const params = new URLSearchParams(uri.query);
         const sessionId = params.get('session')?.trim() ?? '';
         const rawAgent = params.get('agent')?.trim();
-        const agentId: AgentId =
-          rawAgent === 'pi' || rawAgent === 'agy' ? rawAgent : daemonConfig.defaultAgent;
+        const agentId: AgentId = isAgentId(rawAgent) ? rawAgent : daemonConfig.defaultAgent;
         const targetWorkspace = params.get('workspace')?.trim() ?? '';
 
         output.appendLine(

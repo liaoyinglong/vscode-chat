@@ -199,6 +199,14 @@ export function PiIcon(props: IconProps) {
   );
 }
 
+export function OmpIcon(props: IconProps) {
+  return (
+    <Svg size={props.size ?? 14}>
+      <path d="M4 18h4.5a6.5 6.5 0 1 1 7 0H20" />
+    </Svg>
+  );
+}
+
 export function ZapIcon(props: IconProps) {
   return (
     <Svg size={props.size ?? 14}>
