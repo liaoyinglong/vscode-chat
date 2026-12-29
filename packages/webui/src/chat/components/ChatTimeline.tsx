@@ -13,6 +13,11 @@ import {
 } from '@vscode-chat/shared/protocol';
 import type { ChatTurn } from '../types';
 import {
+  PINNED_BOTTOM_THRESHOLD_PX,
+  resolveTimelineResize,
+  SHOW_SCROLL_BOTTOM_THRESHOLD_PX,
+} from '../utils/timelineScroll';
+import {
   parseStructuredToolData,
   stripDuplicateQuestionMarkdown,
   type StructuredQuestionsData,
@@ -1379,8 +1384,8 @@ export function ChatTimeline(props: {
       }
       const distanceFromBottom =
         scrollerRef.scrollHeight - scrollerRef.scrollTop - scrollerRef.clientHeight;
-      pinnedToBottom = distanceFromBottom <= 36;
-      setShowScrollBottom(distanceFromBottom > 80);
+      pinnedToBottom = distanceFromBottom <= PINNED_BOTTOM_THRESHOLD_PX;
+      setShowScrollBottom(distanceFromBottom > SHOW_SCROLL_BOTTOM_THRESHOLD_PX);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       const sel = selectionQuote();
@@ -1414,23 +1419,34 @@ export function ChatTimeline(props: {
     scrollerRef?.addEventListener('scroll', onScroll, { passive: true });
 
     let resizeObserver: ResizeObserver | undefined;
-    if (trackRef && typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver(() => {
+    if ((scrollerRef || trackRef) && typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver((entries) => {
         if (!scrollerRef) {
           return;
         }
-        if (pinnedToBottom && props.isStreaming) {
-          scrollToBottom();
-          return;
-        }
+        const scrollerResized = entries.some((entry) => entry.target === scrollerRef);
         const distanceFromBottom =
           scrollerRef.scrollHeight - scrollerRef.scrollTop - scrollerRef.clientHeight;
-        if (distanceFromBottom > 36) {
-          pinnedToBottom = false;
+        const result = resolveTimelineResize({
+          pinnedToBottom,
+          isStreaming: Boolean(props.isStreaming),
+          scrollerResized,
+          distanceFromBottom,
+        });
+        pinnedToBottom = result.pinnedToBottom;
+        setShowScrollBottom(result.showScrollBottom);
+        if (result.scrollAction === 'snap') {
+          scrollerRef.scrollTop = scrollerRef.scrollHeight;
+        } else if (result.scrollAction === 'raf') {
+          scrollToBottom();
         }
-        setShowScrollBottom(distanceFromBottom > 80);
       });
-      resizeObserver.observe(trackRef);
+      if (scrollerRef) {
+        resizeObserver.observe(scrollerRef);
+      }
+      if (trackRef) {
+        resizeObserver.observe(trackRef);
+      }
     }
 
     return () => {
