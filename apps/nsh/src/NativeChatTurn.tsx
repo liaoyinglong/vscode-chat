@@ -1,4 +1,4 @@
-import { Clipboard, Image, openUrl, signal, Text, View, type Bounds, type Point, type ViewRef } from 'nsh';
+import { Clipboard, Image, openUrl, signal, Text, token, View, type Bounds, type Point, type ViewRef } from 'nsh';
 import { Button, DiffView, TextView, type TextViewDocument, type TextViewInline, type TextViewRef } from 'nsh/base';
 import type { SelectedFragment } from './NativeSelectionToolbar';
 import { parseFileReference, rewriteFileLinksToRelative } from '@vscode-chat/shared/fileLink';
@@ -10,7 +10,6 @@ import {
 
 interface Props {
   turn: () => PersistedTurn;
-  botName: () => string;
   onQuote: (text: string, instruction?: string) => void;
   onSelection: (fragment: SelectedFragment | null, sourceId: string) => void;
   onEdit: (turn: PersistedTurn) => void;
@@ -53,10 +52,7 @@ function toolSummary(calls: NonNullable<PersistedTurn['toolCalls']>) {
   const failed = calls.filter((call) => call.status === 'failed').length;
   const completed = calls.filter((call) => call.status === 'completed').length;
   if (active) return `Running ${formatCompactToolTitle(active.title || active.toolCallId).short} (${completed}/${calls.length})`;
-  if (failed) return `Used ${calls.length} tools (${failed} failed)`;
-  const last = calls.at(-1);
-  const label = last ? formatCompactToolTitle(last.title || last.toolCallId).short : '';
-  return calls.length === 1 ? label : `Used ${calls.length} tools · ${label}`;
+  return failed ? `Show Work · ${failed} failed` : 'Show Work';
 }
 
 export function NativeChatTurn(props: Props) {
@@ -169,7 +165,8 @@ export function NativeChatTurn(props: Props) {
         class="text-[15px] text-foreground"
         styles={{
           root: { fontSize: 15, lineHeight: 25 },
-          tableCell: { fontSize: 13, lineHeight: 19, paddingHorizontal: 10, paddingVertical: 6 },
+          tableGrid: { borderColor: token('sidebar-border') },
+          tableCell: { fontSize: 13, lineHeight: 19, paddingHorizontal: 10, paddingVertical: 6, borderColor: token('sidebar-border') },
         }}
         markdown={turn().role === 'assistant' ? text() : null}
         document={turn().role === 'user' ? userDocument() : null}
@@ -210,10 +207,10 @@ export function NativeChatTurn(props: Props) {
   }
 
   return (
-    <View class="mx-auto w-full max-w-[1040px] px-6 gap-1.5">
+    <View class="mx-auto w-full max-w-[1120px] px-4 gap-1.5">
       {turn().role === 'user' ? (
         <View class="items-end gap-1">
-          <View class="max-w-[82%] rounded-2xl bg-muted px-4 py-3 gap-2">
+          <View class="max-w-[88%] rounded-xl border border-border bg-sidebar-accent px-3 py-2 gap-2">
             {turn().images?.length ? (
               <View class="flex-row flex-wrap gap-2">
                 {turn().images!.map((img) => (
@@ -244,10 +241,6 @@ export function NativeChatTurn(props: Props) {
         </View>
       ) : (
         <View class="gap-2">
-          <View class="flex-row items-center gap-2">
-            <View class="h-6 w-6 rounded-full bg-accent items-center justify-center"><Text class="text-xs font-semibold text-foreground">{Array.from(props.botName())[0]?.toUpperCase() ?? 'D'}</Text></View>
-            <Text class="text-xs font-medium text-muted-foreground">{props.botName()}</Text>
-          </View>
           {turn().thought ? (
             <View class="gap-1.5">
               <View
@@ -278,15 +271,16 @@ export function NativeChatTurn(props: Props) {
               <View
                 testID={`tools-${turn().id}`}
                 role="button"
-                class="flex-row items-center gap-2 py-0.5"
+                class="flex-row items-center gap-2 py-1"
                 onPress={() => toolOpen.set(toolOpen() === turn().id ? null : turn().id)}
               >
-                <Text class="text-[11px] text-muted-foreground shrink-0">{toolOpen() === turn().id ? '▾' : '▸'}</Text>
-                <View class={`h-1.5 w-1.5 rounded-full shrink-0 ${turn().toolCalls!.some((c) => c.status !== 'completed' && c.status !== 'failed') ? 'bg-amber-500' : turn().toolCalls!.some((c) => c.status === 'failed') ? 'bg-red-500' : 'bg-green-500'}`} />
-                <Text class="flex-1 text-xs font-medium text-muted-foreground">{toolSummary(turn().toolCalls!)}</Text>
+                <View class="flex-1 h-px bg-sidebar-border" />
+                <Text class="max-w-[78%] text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>{toolSummary(turn().toolCalls!)}</Text>
+                <Text class="text-[11px] text-muted-foreground shrink-0">{toolOpen() === turn().id ? '⌄' : '›'}</Text>
+                <View class="flex-1 h-px bg-sidebar-border" />
               </View>
               {toolOpen() === turn().id ? (
-                <View class="border-l border-border pl-3 ml-1.5 gap-1.5 py-0.5">
+                <View class="rounded-lg bg-muted px-3 py-2 gap-1.5">
                   {turn().toolCalls!.map((call) => (
                     <View class="gap-1">
                       <View

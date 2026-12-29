@@ -159,10 +159,10 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
   }
 
   return (
-    <View class="mx-auto w-full max-w-[1040px] px-6 pb-5 pt-2">
+    <View class="mx-auto w-full max-w-[1120px] px-4 pb-4 pt-2">
       <View
         testID="chat-composer"
-        class={`gap-1 rounded-2xl border bg-card px-3 py-2 ${dragging() ? 'border-primary' : 'border-border'}`}
+        class={`gap-1 rounded-2xl border bg-popover px-3 py-2 shadow-sm ${dragging() ? 'border-primary' : 'border-input'}`}
         onFileDragEnter={() => dragging.set(true)}
         onFileDragLeave={() => dragging.set(false)}
         onFileDrop={(event) => {

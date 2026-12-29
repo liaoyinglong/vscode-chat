@@ -18,6 +18,7 @@ import type {
   DaemonRpcRequestMap,
 } from '@vscode-chat/shared/daemonProtocol';
 import { NativeChatTurn } from './NativeChatTurn';
+import { BotIcon } from './BotIcon';
 import { parseNewChatCommand, type DashboardPayload, type PersonalAgentStatePayload } from '@vscode-chat/client-core';
 
 export interface PersonalAgentNativeViewProps {
@@ -45,6 +46,11 @@ const QUICK_PROMPTS = [
   '看看今天处理中的 Jira ticket',
   '检查已部署但还没去 Jira 留言的提交',
   '整理我今天的待收尾工作清单',
+] as const;
+
+const FOLLOW_UPS = [
+  ['Summarize next steps', 'Summarize the next steps.'],
+  ['Explain in more detail', 'Explain your last reply in more detail.'],
 ] as const;
 
 export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
@@ -86,6 +92,11 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
     [...(props.state()?.session?.turns ?? []), ...botReceiptTurns(props.state()?.bot)].sort(
       (a, b) => a.createdAt - b.createdAt
     );
+  const showFollowUps = () => {
+    const last = turns().at(-1);
+    return !busy() && !streaming() && last?.role === 'assistant' &&
+      !last.isStreaming && !last.error && !last.id.startsWith('bot-') && Boolean(last.text.trim());
+  };
 
   async function handleSend(overrideText?: string, overrideImages: NativeImageAttachment[] = []) {
     if (busy() || streaming()) return;
@@ -156,7 +167,7 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
     focusInput.set(true);
   }
 
-  const headerTitle = () => page() === 'chat' ? props.state()?.profile.name ?? 'Personal Agent'
+  const headerTitle = () => page() === 'chat' ? 'Main chat'
     : page() === 'runs' ? 'Today'
     : page() === 'routines' ? 'Routines'
     : page() === 'history' ? 'Search'
@@ -178,13 +189,18 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
   );
 
   return (
-    <View class="flex-1 bg-background">
+    <View class="flex-1 bg-sidebar">
       {compact() ? sidebar(true) : null}
       <View class="flex-1 min-h-0 flex-row">
         {!compact() ? sidebar(false) : null}
-        <View class="flex-1 min-w-0 bg-background">
-          <TitleBar class="h-[44px] flex-row items-center justify-between border-b border-border px-5">
-            <Text class="text-sm font-semibold text-foreground">{headerTitle()}</Text>
+        <View class={`flex-1 min-w-0 bg-background ${page() === 'chat'
+          ? `min-h-0 rounded-2xl border border-sidebar-border shadow-sm ${compact() ? 'mx-1.5 mb-1.5 mt-1' : 'mr-3 mt-2.5 mb-3'}`
+          : ''}`}>
+          <TitleBar class={`h-[44px] flex-row items-center justify-between px-5 ${page() === 'chat' ? '' : 'border-b border-border'}`}>
+            <View class="flex-row items-center gap-2">
+              {page() === 'chat' ? <BotIcon name="chat" /> : null}
+              <Text class="text-sm font-semibold text-foreground">{headerTitle()}</Text>
+            </View>
             <View class="flex-row items-center gap-2">
               <View class={`h-1.5 w-1.5 rounded-full ${streaming() ? 'bg-amber-500' : props.state()?.connectionState === 'ready' ? 'bg-green-500' : 'bg-muted-foreground'}`} />
               <Text class="text-[11px] text-muted-foreground">{streaming() ? 'Streaming' : props.state()?.connectionState === 'ready' ? 'Live' : 'Offline'}</Text>
@@ -230,7 +246,7 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
               >
                 {(turn, index) =>
                   turn().id.startsWith('bot-divider:') ? (
-                    <View class="mx-auto w-full max-w-[1040px] px-6 flex-row items-center gap-3">
+                    <View class="mx-auto w-full max-w-[1120px] px-4 flex-row items-center gap-3">
                       <View class="flex-1 h-px bg-border" />
                       <Text class="text-[11px] text-muted-foreground">{turn().text}</Text>
                       <View class="flex-1 h-px bg-border" />
@@ -238,7 +254,6 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
                   ) : (
                     <NativeChatTurn
                       turn={turn}
-                      botName={() => props.state()?.profile.name ?? 'Personal Agent'}
                       onQuote={quote}
                       onSelection={changeSelection}
                       onEdit={editTurn}
@@ -288,7 +303,7 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
               <View class="items-center justify-center px-8 py-20 gap-5">
                 <View class="items-center gap-1.5">
                   <Text class="text-lg font-semibold text-foreground">
-                    {props.state()?.profile.name ?? 'Personal Agent'}
+                    Start a conversation
                   </Text>
                   <Text class="text-xs text-muted-foreground">
                     A continuous conversation for your work and everyday life.
@@ -309,7 +324,7 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
             </Scroll>
           )}
           {streaming() ? (
-            <View class="mx-auto w-full max-w-[1040px] px-6 py-1">
+            <View class="mx-auto w-full max-w-[1120px] px-4 py-1">
               <Text class="text-xs text-muted-foreground">
                 {(() => {
                   const latest = turns().at(-1);
@@ -321,6 +336,24 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
                     : 'Responding…';
                 })()}
               </Text>
+            </View>
+          ) : null}
+          {showFollowUps() ? (
+            <View class="mx-auto w-full max-w-[1120px] px-4 flex-row flex-wrap gap-1.5">
+              {FOLLOW_UPS.map(([label, prompt]) => (
+                <Button
+                  class="flex-row items-center gap-1.5 rounded-full border border-border px-2 py-1 hover:bg-muted"
+                  onPress={() => {
+                    promptInput.update((draft) => [draft.trimEnd(), prompt].filter(Boolean).join('\n\n'));
+                    focusInput.set(true);
+                  }}
+                >
+                  <View class="h-4 w-4 items-center justify-center rounded-full bg-primary">
+                    <BotIcon name="send" size={10} tone="primary-foreground" />
+                  </View>
+                  <Text class="text-xs text-foreground">{label}</Text>
+                </Button>
+              ))}
             </View>
           ) : null}
           <NativeChatComposer

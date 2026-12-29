@@ -7,12 +7,12 @@ async function selectReply(app: App) {
   await app.waitFor('id:selection-toolbar');
 }
 
-test('renders Personal Agent without Approval Inbox and switches to Dashboard overview', async () => {
+test('renders Main chat without Approval Inbox and switches to Dashboard overview', async () => {
   const app = await open('./App.tsx', { width: 1040, height: 740, platform: 'macos' });
   const initialTexts = app.texts();
   expect(initialTexts).toContain('Dune');
   expect(app.layout('text:Dune')!.x).toBeGreaterThanOrEqual(70);
-  expect(initialTexts).toContain('Personal Agent');
+  expect(initialTexts).toContain('Main chat');
   expect(initialTexts).not.toContain('Approval Inbox');
   expect(initialTexts).not.toContain('Chats');
 
@@ -206,6 +206,9 @@ test('captures native chat evidence', async () => {
     }
   };
   await capture('01-thread');
+  await app.press('id:tools-response-1');
+  await capture('13-show-work');
+  await app.press('id:tools-response-1');
   await selectReply(app);
   await capture('08-selection-toolbar');
   await app.press('id:selection-quick');
@@ -230,6 +233,17 @@ test('retry resends the previous prompt without deleting a new draft', async () 
   await app.waitFor('id:stop');
   expect(app.texts('id:sent-prompt').join('')).toBe('Review today’s changes.');
   expect(app.value('id:chat-input')).toBe('unsent draft');
+});
+
+test('adds a suggested follow-up to the existing draft without sending', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', { width: 420, height: 840 });
+  await app.type('id:chat-input', 'Keep this draft.');
+  await app.press('text:Summarize next steps');
+  expect(app.value('id:chat-input')).toBe('Keep this draft.\n\nSummarize the next steps.');
+  expect(app.texts('id:sent-prompt').join('')).toBe('');
+  await app.submit('id:chat-input');
+  await app.waitFor('id:stop');
+  expect(app.texts()).not.toContain('Summarize next steps');
 });
 
 test('switches backend without losing the draft and shows compact tool details', async () => {
@@ -325,7 +339,7 @@ test('captures native chat evidence: light appearance and compact layout', async
     catch (err) { if (!String(err).includes('a screenshot needs a real platform')) throw err; }
   };
   const light = await open('./test-fixtures/PersonalChat.tsx', {
-    width: 1040, height: 840, colorScheme: 'light', host: { params: { visual: true } },
+    width: 1680, height: 840, colorScheme: 'light', host: { params: { visual: true } },
   });
   await capture(light, '11-light-thread');
   const compact = await open('./test-fixtures/PersonalChat.tsx', {

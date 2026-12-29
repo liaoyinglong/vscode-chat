@@ -287,7 +287,7 @@ function App() {
       title: [{ text: 'Dune' }],
       menu: [
         {
-          label: 'Personal Agent',
+          label: 'Main chat',
           onSelect: () => {
             activeTab.set('personal');
             focusMainWindow();
@@ -343,7 +343,7 @@ function App() {
                     : 'font-medium text-muted-foreground'
                 }`}
               >
-                Personal Agent
+                Main chat
               </Text>
             </View>
 

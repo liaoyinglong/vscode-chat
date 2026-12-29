@@ -48,7 +48,9 @@ const state = signal<PersonalAgentStatePayload>({
       {
         id: 'response-1',
         role: 'assistant',
-        text: '## Review complete\n\n**Two changes** are ready to review.\n\n> Check the migration before release.\n\n[Release notes](https://example.com)\n\n```ts\nconst ok = true;\n```',
+        text: '## Review complete\n\n**Two changes** are ready to review.\n\n> Check the migration before release.\n\n' + (visual
+          ? '| Ticket | Type | Priority | Title | Updated |\n| --- | --- | --- | --- | --- |\n| OPS-1024 | Story | High | Admin portal: upgrade the runtime and verify deployment compatibility | 2026-12-25 |\n| OPS-1031 | Subtask | P3 | Review database migration and document rollback steps | 2026-12-23 |\n| OPS-1042 | Story | Low | Refresh the release notes for the dashboard update | 2026-12-22 |'
+          : '[Release notes](https://example.com)\n\n```ts\nconst ok = true;\n```'),
         thought: 'Inspect changed files.',
         toolCalls: [
           {
