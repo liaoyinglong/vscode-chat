@@ -1,4 +1,4 @@
-import { Image, List, Scroll, signal, Text, View, type ListRef } from 'nsh';
+import { Image, List, Scroll, signal, Text, View, keymap, windowSize, type ListRef } from 'nsh';
 import { Button, TitleBar } from 'nsh/base';
 import { NativeChatComposer, type NativeImageAttachment } from './NativeChatComposer';
 import {
@@ -8,6 +8,9 @@ import {
   type PersistedTurn,
 } from '@vscode-chat/shared/protocol';
 import { NativeBotHome } from './NativeBotHome';
+import { NativeBotSidebar } from './NativeBotSidebar';
+import { NativeSelectionToolbar, type SelectedFragment } from './NativeSelectionToolbar';
+import type { BotPage, BotFocus } from './botNavigation';
 import type {
   BotCommand,
   BotCommandResult,
@@ -27,6 +30,9 @@ export interface PersonalAgentNativeViewProps {
   onNewChat: (initialPrompt?: string, images?: NativeImageAttachment[]) => Promise<void>;
   onConfig: (id: string, value: string) => Promise<void>;
   onSwitchChat: (sessionId: string) => Promise<void>;
+  onDashboard?: () => void;
+  onSync?: () => void;
+  syncing?: () => boolean;
   onBot?: (command: BotCommand) => Promise<BotCommandResult>;
   onManage?: (
     method: DaemonRpcMethod,
@@ -43,12 +49,36 @@ const QUICK_PROMPTS = [
 
 export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
   const promptInput = signal('');
+  const focusInput = signal(false);
   const images = signal<NativeImageAttachment[]>([]);
   const preview = signal<string | null>(null);
-  const showHome = signal(false);
+  const page = signal<BotPage>('chat');
+  const focus = signal<BotFocus | null>(null);
+  const selection = signal<SelectedFragment | null>(null);
+  const compact = () => windowSize().width < 720;
+  function dismissSelection() {
+    const previous = selection();
+    selection.set(null);
+    previous?.clear();
+  }
+  function changeSelection(fragment: SelectedFragment | null, id: string) {
+    if (fragment) {
+      if (selection() && selection()!.sourceId !== id) selection()!.clear();
+      selection.set(fragment);
+    } else if (selection()?.sourceId === id) {
+      selection.set(null);
+    }
+  }
+  function navigate(next: BotPage, item: BotFocus | null = null) {
+    dismissSelection();
+    page.set(next);
+    focus.set(item);
+  }
+  keymap.bind('mod+k', () => navigate('history'));
   const nearEnd = signal(true);
   const localSending = signal(false);
   let list: ListRef | undefined;
+  let scrollY = 0;
   let restoredId = -1;
   const streaming = () => Boolean(props.state()?.isStreaming);
   const busy = () => props.busy() || localSending() || !props.state();
@@ -59,6 +89,7 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
 
   async function handleSend(overrideText?: string, overrideImages: NativeImageAttachment[] = []) {
     if (busy() || streaming()) return;
+    dismissSelection();
     const text = (overrideText ?? promptInput()).trim();
     const attachments = overrideText === undefined ? images() : overrideImages;
     if (!text && !attachments.length) return;
@@ -108,6 +139,7 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
     const draft = getTurnDraft(turn);
     promptInput.set(draft.text);
     images.set(draft.images);
+    focusInput.set(true);
   }
 
   function quote(text: string, instruction = '') {
@@ -117,51 +149,61 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
       .map((line) => `> ${line}`)
       .join('\n');
     if (block === '> ') return;
+    dismissSelection();
     promptInput.update(
       (draft) => [draft.trimEnd(), block, instruction].filter(Boolean).join('\n\n') + '\n\n'
     );
+    focusInput.set(true);
   }
+
+  const headerTitle = () => page() === 'chat' ? props.state()?.profile.name ?? 'Personal Agent'
+    : page() === 'runs' ? 'Today'
+    : page() === 'routines' ? 'Routines'
+    : page() === 'history' ? 'Search'
+    : page() === 'items' ? 'Items'
+    : page() === 'memory' ? 'Memory'
+    : 'Settings';
+
+  const sidebar = (isCompact: boolean) => (
+    <NativeBotSidebar
+      state={props.state}
+      page={page}
+      focus={focus}
+      navigate={navigate}
+      onDashboard={props.onDashboard}
+      onSync={props.onSync}
+      syncing={props.syncing}
+      compact={isCompact}
+    />
+  );
 
   return (
     <View class="flex-1 bg-background">
-      <TitleBar class="h-[44px] flex-row items-center justify-between border-b border-border px-5">
-        <View class="flex-row items-center gap-2">
-          <Text class="text-sm font-semibold text-foreground">
-            {props.state()?.profile.name ?? 'Personal Agent'}
-          </Text>
-          <View class="rounded-full bg-muted px-2 py-0.5">
-            <Text class="text-[11px] font-medium text-muted-foreground">
-              {props.state()?.isStreaming
-                ? 'Streaming'
-                : (props.state()?.connectionState ?? 'offline')}
-            </Text>
-          </View>
-        </View>
-        <View class="flex-row items-center gap-1.5">
-          {props.onBot ? (
-            <Button
-              testID="bot-home-toggle"
-              class="rounded-md border border-border px-2.5 py-1 text-xs text-foreground"
-              onPress={() => showHome.update((v) => !v)}
-            >
-              {showHome()
-                ? 'Chat'
-                : `Home${(props.state()?.bot?.runs.filter((r) => r.status === 'running' || r.status === 'queued').length ?? 0) > 0 ? ' · ' + props.state()?.bot?.runs.filter((r) => r.status === 'running' || r.status === 'queued').length : ''}`}
-            </Button>
-          ) : null}
-        </View>
-      </TitleBar>
-
-      {showHome() && props.onBot && props.onDecideApproval ? (
+      {compact() ? sidebar(true) : null}
+      <View class="flex-1 min-h-0 flex-row">
+        {!compact() ? sidebar(false) : null}
+        <View class="flex-1 min-w-0 bg-background">
+          <TitleBar class="h-[44px] flex-row items-center justify-between border-b border-border px-5">
+            <Text class="text-sm font-semibold text-foreground">{headerTitle()}</Text>
+            <View class="flex-row items-center gap-2">
+              <View class={`h-1.5 w-1.5 rounded-full ${streaming() ? 'bg-amber-500' : props.state()?.connectionState === 'ready' ? 'bg-green-500' : 'bg-muted-foreground'}`} />
+              <Text class="text-[11px] text-muted-foreground">{streaming() ? 'Streaming' : props.state()?.connectionState === 'ready' ? 'Live' : 'Offline'}</Text>
+              {page() !== 'chat' ? <Button testID="bot-home-toggle" class="rounded-md bg-muted px-2.5 py-1.5 text-xs text-foreground" onPress={() => navigate('chat')}>Chat</Button> : null}
+            </View>
+          </TitleBar>
+      {page() !== 'chat' && props.onBot && props.onDecideApproval ? (
         <NativeBotHome
           state={props.state}
+          page={page}
+          focus={focus}
+          onNavigate={navigate}
           command={props.onBot}
           decide={props.onDecideApproval}
           manage={props.onManage}
           renew={() => props.onNewChat()}
           onQuote={(text) => {
             quote(text);
-            showHome.set(false);
+            navigate('chat');
           }}
         />
       ) : (
@@ -179,22 +221,26 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
                 ref={(ref) => {
                   list = ref;
                 }}
-                onScroll={({ offset, contentSize, size }) =>
-                  nearEnd.set(contentSize.height - size.height - offset.y < 80)
-                }
-                contentClass="gap-5 pb-4 pt-5"
+                onScroll={({ offset, contentSize, size }) => {
+                  if (Math.abs(offset.y - scrollY) > 2 && selection()) dismissSelection();
+                  scrollY = offset.y;
+                  nearEnd.set(contentSize.height - size.height - offset.y < 80);
+                }}
+                contentClass="gap-6 pb-6 pt-6"
               >
                 {(turn, index) =>
                   turn().id.startsWith('bot-divider:') ? (
-                    <View class="mx-auto w-full max-w-[780px] px-5">
-                      <Text class="text-center text-xs text-muted-foreground border-t border-border py-2">
-                        {turn().text}
-                      </Text>
+                    <View class="mx-auto w-full max-w-[780px] px-7 flex-row items-center gap-3">
+                      <View class="flex-1 h-px bg-border" />
+                      <Text class="text-[11px] text-muted-foreground">{turn().text}</Text>
+                      <View class="flex-1 h-px bg-border" />
                     </View>
                   ) : (
                     <NativeChatTurn
                       turn={turn}
+                      botName={() => props.state()?.profile.name ?? 'Personal Agent'}
                       onQuote={quote}
+                      onSelection={changeSelection}
                       onEdit={editTurn}
                       workspaceRoot={() => props.state()?.profile.workspaceCwd ?? null}
                       onInsertReference={(ref) =>
@@ -245,7 +291,7 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
                     {props.state()?.profile.name ?? 'Personal Agent'}
                   </Text>
                   <Text class="text-xs text-muted-foreground">
-                    每日工作巡检、Jira 跟进与长期记忆（输入 /new 可随时开新对话）
+                    A continuous conversation for your work and everyday life.
                   </Text>
                 </View>
                 <View class="w-full max-w-[440px] gap-2">
@@ -280,6 +326,8 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
           <NativeChatComposer
             draft={promptInput}
             setDraft={(text) => promptInput.set(text)}
+            focusRequested={focusInput}
+            onFocusHandled={() => focusInput.set(false)}
             images={images}
             addImages={(added) => images.update((current) => [...current, ...added])}
             removeImage={(id) => images.update((current) => current.filter((img) => img.id !== id))}
@@ -299,6 +347,9 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
           />
         </>
       )}
+          {page() === 'chat' ? <NativeSelectionToolbar selection={selection} onQuote={quote} dismiss={dismissSelection} /> : null}
+        </View>
+      </View>
       {preview() ? (
         <View class="absolute inset-0 items-center justify-center bg-background/95 p-6 gap-3">
           <Image src={preview()!} class="flex-1 w-full" style={{ objectFit: 'contain' }} />

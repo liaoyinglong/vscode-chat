@@ -1,5 +1,6 @@
-import { Image, signal, Text, View, type InputRef } from 'nsh';
+import { effect, Image, signal, Text, View, type InputRef } from 'nsh';
 import { Button, Input, Select } from 'nsh/base';
+import { BotIcon } from './BotIcon';
 import { FileDialog } from 'nsh/desktop';
 import { readFile, stat } from 'fs/promises';
 import { AGENT_IDS, type AgentId, type SessionConfigState } from '@vscode-chat/shared/protocol';
@@ -14,6 +15,8 @@ export interface NativeImageAttachment {
 export interface NativeChatComposerProps {
   draft: () => string;
   setDraft: (draft: string) => void;
+  focusRequested: () => boolean;
+  onFocusHandled: () => void;
   images: () => NativeImageAttachment[];
   addImages: (images: NativeImageAttachment[]) => void;
   removeImage: (id: number) => void;
@@ -63,11 +66,20 @@ export function imageUrl(img: NativeImageAttachment) {
 }
 
 export function NativeChatComposer(props: NativeChatComposerProps) {
-  const height = signal(56);
+  const height = signal(48);
   const error = signal('');
   const dragging = signal(false);
   const attaching = signal(false);
   let input: InputRef | undefined;
+  effect(() => {
+    if (!props.focusRequested()) return;
+    queueMicrotask(() => {
+      if (!input || !props.focusRequested()) return;
+      input.focus();
+      input.setSelection(props.draft().length);
+      props.onFocusHandled();
+    });
+  });
   const canSend = () =>
     !props.busy() &&
     !props.streaming() &&
@@ -147,10 +159,10 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
   }
 
   return (
-    <View class="mx-auto w-full max-w-[780px] px-5 pb-4 pt-2">
+    <View class="mx-auto w-full max-w-[780px] px-7 pb-5 pt-2">
       <View
         testID="chat-composer"
-        class={`gap-1 rounded-xl border bg-card p-2 ${dragging() ? 'border-primary' : 'border-border'}`}
+        class={`gap-1 rounded-2xl border bg-card px-3 py-2 ${dragging() ? 'border-primary' : 'border-border'}`}
         onFileDragEnter={() => dragging.set(true)}
         onFileDragLeave={() => dragging.set(false)}
         onFileDrop={(event) => {
@@ -190,7 +202,7 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
             input = ref;
           }}
           testID="chat-input"
-          class="bg-transparent px-2 py-1.5 text-[14px] text-foreground"
+          class="bg-transparent px-2 py-1.5 text-[15px] text-foreground"
           style={{ height: height(), lineHeight: 21 }}
           multiline
           autoCorrect={false}
@@ -199,7 +211,7 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
           value={props.draft()}
           onChange={(e) => props.setDraft(e.value)}
           onContentSizeChange={({ size }) =>
-            height.set(Math.min(180, Math.max(56, size.height + 16)))
+            height.set(Math.min(180, Math.max(48, size.height + 16)))
           }
           onSubmit={submit}
           pasteBehavior="report"
@@ -232,7 +244,7 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
               disabled={attaching()}
               onPress={() => void chooseFiles()}
             >
-              + Attach
+              <BotIcon name="plus" />
             </Button>
             <View class="flex-row rounded-lg bg-muted p-0.5 gap-0.5">
               {AGENT_IDS.map((id) => (
@@ -322,18 +334,17 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
           ) : (
             <Button
               testID="send"
-              class="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-40"
+              class="rounded-full bg-primary h-8 w-8 items-center justify-center text-sm font-semibold text-primary-foreground disabled:opacity-40"
+              accessibilityLabel="Send message"
               disabled={!canSend()}
               onPress={submit}
             >
-              Send ↑
+              <BotIcon name="send" tone="primary-foreground" />
             </Button>
           )}
         </View>
       </View>
-      <Text class="pt-1 text-center text-[11px] text-muted-foreground">
-        Enter to send · Shift+Enter for a new line
-      </Text>
+
     </View>
   );
 }

@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show
 import { rewriteFileLinksToRelative } from '@vscode-chat/shared/fileLink';
 import {
   splitReferencedSkillsSuffix,
+  QUICK_QUOTE_ACTIONS,
   type AgentMessageFrom,
   type CacheDropInfo,
   type HistorySessionRef,
@@ -1271,26 +1272,6 @@ function AssistantTurnView(props: {
   );
 }
 
-interface QuickQuoteAction {
-  key: string;
-  label: string;
-  emoji: string;
-  color: string;
-  prompt: string;
-}
-
-const QUICK_QUOTE_ACTIONS: QuickQuoteAction[] = [
-  { key: '1', label: 'Clarify this', emoji: '❓', color: '#d97706', prompt: '请解释清楚这段内容。' },
-  { key: '2', label: 'Missing overview', emoji: '🗺️', color: '#9333ea', prompt: '这里缺少整体概览，请补充说明。' },
-  { key: '3', label: 'Verify this', emoji: '🔍', color: '#ea580c', prompt: '请核实这个结论是否正确。' },
-  { key: '4', label: 'Give me an example', emoji: '🔬', color: '#0891b2', prompt: '请给一个具体例子说明。' },
-  { key: '5', label: 'Match existing patterns', emoji: '🧬', color: '#0d9488', prompt: '请确保符合项目现有模式与规范。' },
-  { key: '6', label: 'Consider alternatives', emoji: '🔄', color: '#db2777', prompt: '有没有其他替代方案及取舍？' },
-  { key: '7', label: 'Ensure no regression', emoji: '📉', color: '#b45309', prompt: '请确认这里不会引入回归问题。' },
-  { key: '8', label: 'Out of scope', emoji: '🚫', color: '#dc2626', prompt: '这部分不在当前范围内，先忽略。' },
-  { key: '9', label: 'Needs tests', emoji: '🧪', color: '#2563eb', prompt: '这里需要补充测试。' },
-  { key: '0', label: 'Looks good', emoji: '👍', color: '#16a34a', prompt: 'Looks good.' },
-];
 
 export function ChatTimeline(props: {
   turns: ChatTurn[];

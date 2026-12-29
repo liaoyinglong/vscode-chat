@@ -313,8 +313,8 @@ function App() {
 
   return (
     <View class="flex-1 flex-row bg-background">
-      {/* macOS Left Sidebar */}
-      <View class="w-[216px] border-r border-border bg-muted/35 justify-between">
+      {/* Dashboard uses its original navigation; the Bot has its own integrated sidebar. */}
+      {activeTab() === 'dashboard' ? <View class="w-[216px] border-r border-border bg-sidebar justify-between">
         <View>
           <TitleBar class="h-[44px] px-4 justify-center" />
 
@@ -387,7 +387,7 @@ function App() {
             {syncing() ? 'Syncing...' : 'Sync Daemon'}
           </Button>
         </View>
-      </View>
+      </View> : null}
 
       {/* Main Content Area */}
       <View class="flex-1 bg-background">
@@ -411,6 +411,9 @@ function App() {
             onCancel={handleCancelPersonal}
             onNewChat={handleNewPersonalChat}
             onSwitchChat={handleSwitchPersonalChat}
+            onDashboard={() => activeTab.set('dashboard')}
+            onSync={() => void syncAll()}
+            syncing={syncing}
             onBot={async (command) => {
               const response = await client.personalBot(command);
               personalState.update((prev) => (prev ? { ...prev, bot: response.bot } : prev));

@@ -1,4 +1,4 @@
-import { mount, signal, Text, View } from 'nsh';
+import { Clipboard, host, mount, signal, Text, View } from 'nsh';
 import { Button } from 'nsh/base';
 import {
   applyPersonalAgentLiveEvent,
@@ -14,6 +14,14 @@ import type {
 import { PersonalAgentNativeView } from '../src/PersonalAgentNativeView';
 import type { NativeImageAttachment } from '../src/NativeChatComposer';
 
+const visual = host.params?.visual === true;
+const sampleRun = (id: string, title: string, status: BotRun['status'], prompt: string, approvalIds: string[] = []): BotRun => ({
+  id, conversationId: 'home', title, prompt, agentId: 'pi', status,
+  workspaceCwd: '/bot/runs/' + id, sessionId: status === 'queued' ? null : id + '-worker',
+  routineId: null, requestId: id, createdAt: 1759999990000,
+  startedAt: status === 'queued' ? null : 1759999991000, finishedAt: null,
+  result: null, error: status === 'failed' ? 'Network request timed out.' : null, approvalIds,
+});
 const state = signal<PersonalAgentStatePayload>({
   profile: {
     id: 'main',
@@ -71,7 +79,10 @@ const state = signal<PersonalAgentStatePayload>({
   },
   isStreaming: false,
   tasks: [],
-  approvals: [],
+  approvals: [
+    { id: 'release-approval', personalAgentId: 'main', kind: 'custom', title: 'Approve release plan', summary: 'Two changes passed CI; confirm the release scope.', payload: { draftText: 'Release notes are ready. **Review before publishing.**' }, status: 'pending', decisionNote: null, result: null, createdAt: 1759999992000, decidedAt: null },
+    { id: 'draft-approval', personalAgentId: 'main', kind: 'reply_draft', title: 'Send weekly summary?', summary: 'Review the draft before sending.', payload: { draftText: 'Here is this week’s progress.' }, status: 'pending', decisionNote: null, result: null, createdAt: 1759999993000, decidedAt: null },
+  ],
   memories: [],
   events: [],
   summaries: [],
@@ -86,6 +97,10 @@ const state = signal<PersonalAgentStatePayload>({
     conversations: [],
     contextPolicy: { maxTokens: 64000, agyIdleMinutes: 5, idleMinTokens: 16000 },
     runs: [
+      sampleRun('release', 'Prepare release', 'waiting_approval', 'Prepare release notes', ['release-approval']),
+      sampleRun('working', 'Investigate cache regressions', 'running', 'Inspect slow requests'),
+      sampleRun('queued', 'Check dependencies', 'queued', 'Review new package versions'),
+      sampleRun('failed', 'Read staging logs', 'failed', 'Inspect errors'),
       {
         id: 'done',
         conversationId: 'home',
@@ -144,6 +159,21 @@ async function botCommand(command: BotCommand): Promise<BotCommandResult> {
     };
     state.update((s) => ({ ...s, bot: { ...bot, runs: [run, ...bot.runs] } }));
   }
+  if (command.action === 'runControl') {
+    state.update((s) => ({
+      ...s, bot: { ...bot, runs: bot.runs.map((r) =>
+        r.id === command.id ? { ...r, status: command.operation === 'stop' ? 'cancelled' : 'queued' } : r
+      ) },
+    }));
+  }
+  if (command.action === 'routineCreate') {
+    const next: BotRoutine = {
+      id: 'new-routine', title: command.title, prompt: command.prompt, agentId: 'pi',
+      conversationId: bot.conversation.id, enabled: true, schedule: command.schedule,
+      nextRunAt: Date.now() + 3600000, lastRunAt: null,
+    };
+    state.update((s) => ({ ...s, bot: { ...bot, routines: [next, ...bot.routines] } }));
+  }
   if (command.action === 'routineControl')
     state.update((s) => ({
       ...s,
@@ -196,6 +226,7 @@ function emit(event: DaemonBroadcastEvent) {
 }
 const sent = signal('');
 const attachmentCount = signal(0);
+const copiedText = signal('');
 
 async function send(prompt: string, images: NativeImageAttachment[] = []) {
   sent.set(prompt);
@@ -217,11 +248,15 @@ async function send(prompt: string, images: NativeImageAttachment[] = []) {
     type: 'acp/agentThoughtChunk',
     payload: { sessionId: 'fixture', text: 'Checking the request' },
   });
+  if (visual) {
+    emit({ type: 'acp/toolCall', payload: { sessionId: 'fixture', toolCallId: 'live', title: 'Read notes', status: 'in_progress' } });
+    emit({ type: 'acp/agentMessageChunk', payload: { sessionId: 'fixture', text: '**Streaming reply**\n\n> Quoted result.' } });
+  }
 }
 
 mount(() => (
   <View class="flex-1 bg-background">
-    <View class="h-8 flex-row items-center gap-2 border-b border-border p-1 overflow-hidden">
+    {!visual ? <View class="h-8 flex-row items-center gap-2 border-b border-border p-1 overflow-hidden">
       <Button
         class="text-xs text-foreground px-2 py-1"
         onPress={() =>
@@ -260,13 +295,15 @@ mount(() => (
       >
         Finish turn
       </Button>
+      <Button class="text-xs text-foreground px-2 py-1" onPress={() => void Clipboard.readText().then((text) => copiedText.set(text))}>Read clipboard</Button>
+      <Text testID="copied-text" class="text-xs text-muted-foreground">{copiedText()}</Text>
       <Text testID="sent-prompt" class="flex-1 text-xs text-muted-foreground">
         {sent()}
       </Text>
       <Text testID="sent-images" class="text-xs text-muted-foreground">
         {attachmentCount()}
       </Text>
-    </View>
+    </View> : null}
     <PersonalAgentNativeView
       state={state}
       dashboard={() => null}
@@ -299,7 +336,13 @@ mount(() => (
       }}
       onSwitchChat={async () => {}}
       onBot={botCommand}
-      onDecideApproval={async () => {}}
+      onDecideApproval={async (id, decision) => {
+        state.update((s) => {
+          const approvals = s.approvals.map((a) => a.id === id ? { ...a, status: decision === 'approve' ? 'approved' as const : 'rejected' as const, decidedAt: Date.now() } : a);
+          const runs = s.bot!.runs.map((run) => run.approvalIds.includes(id) ? { ...run, status: 'done' as const, finishedAt: Date.now() } : run);
+          return { ...s, approvals, bot: { ...s.bot!, runs } };
+        });
+      }}
       onManage={async () => {}}
       onConfig={async (id, value) =>
         state.update((s) => ({

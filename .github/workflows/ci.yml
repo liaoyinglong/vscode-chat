@@ -59,7 +59,7 @@ jobs:
         run: |
           mkdir -p .nsh/evidence
           nsh test App.test.tsx --filter 'captures native chat evidence' --target linux --headless
-          for image in 01-thread 02-quote-and-compose 03-streaming 04-bot-home 05-bot-routines 06-bot-search 07-bot-context; do
+          for image in 01-thread 02-quote-and-compose 03-streaming 04-bot-home 05-bot-routines 06-bot-search 07-bot-context 08-selection-toolbar 09-quick-feedback 10-task-details 11-light-thread 12-compact-thread; do
             test -s ".nsh/evidence/$image.png"
           done
       - uses: actions/upload-artifact@v4
