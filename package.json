@@ -14,6 +14,7 @@
     "build": "turbo run build",
     "install:cli": "node scripts/install-cli.mjs",
     "install:winc-plugin": "node apps/winc/scripts/install-plugin.mjs",
+    "install:nsh": "node apps/nsh/scripts/install-app.mjs",
     "uninstall:cli": "node scripts/uninstall-cli.mjs",
     "typecheck": "turbo run typecheck",
     "lint:ast": "ast-grep scan",
