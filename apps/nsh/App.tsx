@@ -283,7 +283,7 @@ function App() {
 
   effect(() => {
     Tray.set({
-      tooltip: 'DuneAgent',
+      tooltip: 'Dune',
       title: [{ text: 'Dune' }],
       menu: [
         {
@@ -320,7 +320,7 @@ function App() {
 
           <View class="px-3 pb-3 gap-1">
             <View class="px-2 pb-2 gap-1">
-              <Text class="text-base font-semibold text-foreground">DuneAgent</Text>
+              <Text class="text-base font-semibold text-foreground">Dune</Text>
               <View class="flex-row items-center gap-1.5">
                 <View
                   class={`h-2 w-2 rounded-full ${connected() ? 'bg-green-500' : 'bg-muted-foreground/50'}`}
@@ -457,7 +457,7 @@ function App() {
 mount(() => (
   <Window
     id="main"
-    title="DuneAgent"
+    title="Dune"
     defaultSize={{ width: 1200, height: 740 }}
     titleBar={{ style: 'hidden', height: 44 }}
     backdrop="window"

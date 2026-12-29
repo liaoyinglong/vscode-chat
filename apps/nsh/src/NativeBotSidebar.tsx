@@ -47,25 +47,11 @@ export function NativeBotSidebar(props: {
 
   return (
     <View class="w-[226px] shrink-0 bg-sidebar border-r border-sidebar-border">
-      <TitleBar class="h-[44px] justify-center px-3">
-        <View class="flex-row items-center gap-2 justify-end">
-          <Text class="text-xs font-semibold text-muted-foreground">DuneAgent</Text>
-          <Button testID="bot-tab-history" accessibilityLabel="Search history" tooltip={<Tooltip><Text class="text-xs">Search history (Cmd/Ctrl+K)</Text></Tooltip>} class="rounded-md px-2 py-1 text-base text-muted-foreground hover:bg-sidebar-accent" onPress={() => props.navigate('history')}><BotIcon name="search" /></Button>
-        </View>
+      <TitleBar class="h-[44px] items-center justify-end gap-1.5 pr-3">
+        <Text class="text-xs font-semibold text-muted-foreground">Dune</Text>
+        <Button testID="bot-tab-history" accessibilityLabel="Search history" tooltip={<Tooltip offset={6} class="rounded-md border border-border bg-popover px-2 py-1 shadow-md"><Text class="text-xs text-popover-foreground">Search history (Cmd/Ctrl+K)</Text></Tooltip>} class="rounded-md px-2 py-1 text-base text-muted-foreground hover:bg-sidebar-accent" onPress={() => props.navigate('history')}><BotIcon name="search" /></Button>
       </TitleBar>
-      <View class="px-3 pt-1 pb-3 gap-3">
-        <View class="flex-row items-center gap-2.5 px-1">
-          <View class="h-9 w-9 rounded-xl bg-primary items-center justify-center">
-            <Text class="text-lg font-semibold text-primary-foreground">D</Text>
-          </View>
-          <View class="flex-1 gap-0.5">
-            <Text class="text-sm font-semibold text-foreground" style={{ numberOfLines: 1 }}>{props.state()?.profile.name ?? 'Personal Agent'}</Text>
-            <View class="flex-row items-center gap-1.5">
-              <View class={`h-1.5 w-1.5 rounded-full ${props.state()?.connectionState === 'ready' ? 'bg-green-500' : 'bg-muted-foreground'}`} />
-              <Text class="text-[11px] text-muted-foreground">{props.state()?.connectionState === 'ready' ? 'Available' : 'Offline'}</Text>
-            </View>
-          </View>
-        </View>
+      <View class="px-3 pt-1 pb-3">
         <View class="gap-0.5">
           {navRows.map((row) => nav(row.id, row.icon, row.label, row.id === 'runs' ? needCount() : 0))}
         </View>
