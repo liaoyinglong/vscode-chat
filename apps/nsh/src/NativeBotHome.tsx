@@ -192,7 +192,7 @@ export function NativeBotHome(props: Props) {
         </View>
       ) : null}
       <Scroll class="flex-1">
-        <View class="mx-auto w-full max-w-[780px] gap-5 px-7 py-5">
+        <View class="mx-auto w-full max-w-[1040px] gap-5 px-6 py-5">
           {error() ? <Text class="text-sm text-destructive">{error()}</Text> : null}
           {tab() === 'runs' ? (
             <>

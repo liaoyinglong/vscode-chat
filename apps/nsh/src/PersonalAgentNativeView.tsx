@@ -230,7 +230,7 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
               >
                 {(turn, index) =>
                   turn().id.startsWith('bot-divider:') ? (
-                    <View class="mx-auto w-full max-w-[780px] px-7 flex-row items-center gap-3">
+                    <View class="mx-auto w-full max-w-[1040px] px-6 flex-row items-center gap-3">
                       <View class="flex-1 h-px bg-border" />
                       <Text class="text-[11px] text-muted-foreground">{turn().text}</Text>
                       <View class="flex-1 h-px bg-border" />
@@ -309,7 +309,7 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
             </Scroll>
           )}
           {streaming() ? (
-            <View class="mx-auto w-full max-w-[780px] px-7 py-1">
+            <View class="mx-auto w-full max-w-[1040px] px-6 py-1">
               <Text class="text-xs text-muted-foreground">
                 {(() => {
                   const latest = turns().at(-1);

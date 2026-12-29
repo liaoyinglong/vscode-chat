@@ -167,7 +167,10 @@ export function NativeChatTurn(props: Props) {
         testID={`message-${turn().id}`}
         ref={(ref) => { messageRef = ref; }}
         class="text-[15px] text-foreground"
-        styles={{ root: { fontSize: 15, lineHeight: 25 } }}
+        styles={{
+          root: { fontSize: 15, lineHeight: 25 },
+          tableCell: { fontSize: 13, lineHeight: 19, paddingHorizontal: 10, paddingVertical: 6 },
+        }}
         markdown={turn().role === 'assistant' ? text() : null}
         document={turn().role === 'user' ? userDocument() : null}
         options={{ streaming: Boolean(turn().isStreaming) }}
@@ -207,7 +210,7 @@ export function NativeChatTurn(props: Props) {
   }
 
   return (
-    <View class="mx-auto w-full max-w-[780px] px-7 gap-1.5">
+    <View class="mx-auto w-full max-w-[1040px] px-6 gap-1.5">
       {turn().role === 'user' ? (
         <View class="items-end gap-1">
           <View class="max-w-[82%] rounded-2xl bg-muted px-4 py-3 gap-2">

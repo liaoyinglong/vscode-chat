@@ -458,7 +458,7 @@ mount(() => (
   <Window
     id="main"
     title="DuneAgent"
-    defaultSize={{ width: 1040, height: 740 }}
+    defaultSize={{ width: 1200, height: 740 }}
     titleBar={{ style: 'hidden', height: 44 }}
     backdrop="window"
   >

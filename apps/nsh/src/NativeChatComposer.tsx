@@ -159,7 +159,7 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
   }
 
   return (
-    <View class="mx-auto w-full max-w-[780px] px-7 pb-5 pt-2">
+    <View class="mx-auto w-full max-w-[1040px] px-6 pb-5 pt-2">
       <View
         testID="chat-composer"
         class={`gap-1 rounded-2xl border bg-card px-3 py-2 ${dragging() ? 'border-primary' : 'border-border'}`}
