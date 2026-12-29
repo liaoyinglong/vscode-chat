@@ -53,7 +53,7 @@ jobs:
       - name: Install headless GTK runtime
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-1 libgraphene-1.0-0 xvfb xauth
+          sudo apt-get install -y libgtk-4-1 libgraphene-1.0-0 xvfb xauth fonts-noto-cjk fonts-noto-color-emoji
       - name: Render native Personal Agent UI
         working-directory: apps/nsh
         run: |

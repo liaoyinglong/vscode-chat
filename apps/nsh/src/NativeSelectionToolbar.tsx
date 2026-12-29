@@ -1,4 +1,4 @@
-import { Clipboard, effect, keymap, Overlay, signal, Text, View, type Bounds, type ViewRef } from 'nsh';
+import { Clipboard, effect, keymap, Overlay, signal, Text, View, type Bounds, type Point, type ViewRef } from 'nsh';
 import { Button, Tooltip } from 'nsh/base';
 import { BotIcon } from './BotIcon';
 import { QUICK_QUOTE_ACTIONS } from '@vscode-chat/shared/protocol';
@@ -7,7 +7,7 @@ export interface SelectedFragment {
   turnId: string;
   sourceId: string;
   text: string;
-  anchor: Bounds | ViewRef;
+  anchor: Bounds | Point | ViewRef;
   clear: () => void;
 }
 

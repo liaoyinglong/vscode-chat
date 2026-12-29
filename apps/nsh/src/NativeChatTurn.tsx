@@ -1,4 +1,4 @@
-import { Clipboard, Image, openUrl, signal, Text, View, type Bounds, type ViewRef } from 'nsh';
+import { Clipboard, Image, openUrl, signal, Text, View, type Bounds, type Point, type ViewRef } from 'nsh';
 import { Button, DiffView, TextView, type TextViewDocument, type TextViewInline, type TextViewRef } from 'nsh/base';
 import type { SelectedFragment } from './NativeSelectionToolbar';
 import { parseFileReference, rewriteFileLinksToRelative } from '@vscode-chat/shared/fileLink';
@@ -67,6 +67,20 @@ export function NativeChatTurn(props: Props) {
   let messageRef: TextViewRef | undefined;
   let thoughtRef: ViewRef | undefined;
   let detailRef: ViewRef | undefined;
+  const pointers = new Map<string, Point>();
+  let snapshot: SelectedFragment | null = null;
+  let exactAnchor = false;
+  function pointerReleased(suffix: string, point: Point) {
+    pointers.set(suffix, point);
+    // Some native TextViews report selected text but no range geometry.
+    // Prefer the actual pointer release over the full TextView's center.
+    if (snapshot?.sourceId === sourceId(suffix) && !exactAnchor && selectedText()) {
+      snapshot = { ...snapshot, anchor: point };
+      props.onSelection(snapshot, sourceId(suffix));
+    } else if (!selectedText()) {
+      props.onSelection(null, sourceId(suffix));
+    }
+  }
   const sourceId = (suffix: string) => turn().id + ':' + suffix;
   function reportSelection(
     suffix: string,
@@ -75,6 +89,7 @@ export function NativeChatTurn(props: Props) {
   ) {
     const source = sourceId(suffix);
     if (event.dragging) {
+      snapshot = null;
       props.onSelection(null, source);
       return;
     }
@@ -84,11 +99,13 @@ export function NativeChatTurn(props: Props) {
     // before its onPress runs. Keep the immutable selection snapshot; outside
     // presses, a fresh drag, scroll and Escape dismiss it explicitly.
     if (!value) return;
-    const anchor = event.pageBounds ?? ref;
-    props.onSelection(anchor ? {
+    exactAnchor = Boolean(event.pageBounds);
+    const anchor = event.pageBounds ?? pointers.get(suffix) ?? ref;
+    snapshot = anchor ? {
       turnId: turn().id, sourceId: source, text: value, anchor,
-      clear: () => { ref?.clearSelection(); selected.set(null); },
-    } : null, source);
+      clear: () => { ref?.clearSelection(); selected.set(null); snapshot = null; },
+    } : null;
+    props.onSelection(snapshot, source);
   }
   const selected = signal<{ id: string; text: string } | null>(null);
   const selectedText = () => (selected()?.id === turn().id ? (selected()?.text ?? '') : '');
@@ -170,7 +187,8 @@ export function NativeChatTurn(props: Props) {
         codeBlockActions={[{ id: 'copy' }]}
         onImagePress={({ image }) => props.onPreview(image.src)}
         onSelectionChange={(event) => reportSelection('message', event, messageRef?.node)}
-        onMouseUp={() => { if (!selectedText()) props.onSelection(null, sourceId('message')); }}
+        onMouseMove={({ pagePosition }) => pointers.set('message', pagePosition)}
+        onMouseUp={({ pagePosition }) => pointerReleased('message', pagePosition)}
         contextMenu={[
           { id: 'quote', label: 'Quote in chat' },
           { id: 'clarify', label: 'Clarify this' },
@@ -244,6 +262,8 @@ export function NativeChatTurn(props: Props) {
               {thoughtOpen() === turn().id ? (
                 <View selectable ref={(ref) => { thoughtRef = ref; }}
                   onSelectionChange={(event) => reportSelection('thought', event, thoughtRef)}
+                  onMouseMove={({ pagePosition }) => pointers.set('thought', pagePosition)}
+                  onMouseUp={({ pagePosition }) => pointerReleased('thought', pagePosition)}
                   class="border-l-2 border-border pl-3 ml-1">
                   <Text class="text-xs text-muted-foreground">{turn().thought}</Text>
                 </View>
@@ -281,6 +301,8 @@ export function NativeChatTurn(props: Props) {
                       {detailOpen() === call.toolCallId ? (
                         <View selectable ref={(ref) => { detailRef = ref; }}
                           onSelectionChange={(event) => reportSelection('tool-' + call.toolCallId, event, detailRef)}
+                          onMouseMove={({ pagePosition }) => pointers.set('tool-' + call.toolCallId, pagePosition)}
+                          onMouseUp={({ pagePosition }) => pointerReleased('tool-' + call.toolCallId, pagePosition)}
                           class="gap-2 rounded-md bg-background p-2">
                           {formatCompactToolTitle(call.title || call.toolCallId).isLong ? <Text class="font-mono text-xs text-foreground">{call.title}</Text> : null}
                           {call.locations?.map((loc) => (
