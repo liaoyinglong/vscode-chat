@@ -1,4 +1,11 @@
-import { expect, open, test } from 'nsh/test';
+import { expect, open, test, type App } from 'nsh/test';
+import { QUICK_QUOTE_ACTIONS } from '@vscode-chat/shared/protocol';
+
+async function selectReply(app: App) {
+  const heading = app.layout('text:Review complete')!;
+  await app.drag('text:Review complete', { x: 50 - heading.width / 2, y: 0 });
+  await app.waitFor('id:selection-toolbar');
+}
 
 test('renders Personal Agent without Approval Inbox and switches to Dashboard overview', async () => {
   const app = await open('./App.tsx', { width: 1040, height: 740, platform: 'macos' });
@@ -89,13 +96,95 @@ test('quotes only the selected fragment of a streamed Markdown reply', async () 
     height: 840,
     platform: 'macos',
   });
-  const heading = app.layout('text:Review complete')!;
-  await app.drag('text:Review complete', { x: 50 - heading.width / 2, y: 0 });
-  await app.waitFor('text:Quote selection');
-  await app.press('text:Quote selection');
+  await selectReply(app);
+  await app.press('id:selection-quote');
   const draft = app.value('id:chat-input') ?? '';
   expect(draft.startsWith('> ')).toBe(true);
   expect(draft).not.toContain('Check the migration before release.');
+});
+
+test('selection toolbar exposes all VS Code feedback actions and keyboard shortcuts, without auto-send', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', { width: 1040, height: 840, platform: 'macos' });
+  await selectReply(app);
+  await app.press('id:selection-quick');
+  await app.waitFor('id:selection-quick-menu');
+  for (const action of QUICK_QUOTE_ACTIONS) {
+    expect(app.texts('id:selection-quick-menu').join(' ')).toContain(action.label);
+  }
+  await app.keyboard.press('3');
+  expect(app.value('id:chat-input')).toContain('请核实这个结论是否正确。');
+  expect(app.value('id:chat-input')).not.toContain('Check the migration before release.');
+  expect(app.texts('id:sent-prompt').join('')).toBe('');
+});
+
+test('selection feedback supports approval, deletion, clipboard and escape without editing the transcript', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', { width: 1040, height: 840, platform: 'macos' });
+  await selectReply(app);
+  await app.press('id:selection-copy');
+  await app.press('text:Read clipboard');
+  expect(app.texts('id:copied-text').join('')).toContain('complete');
+  expect(app.texts('id:copied-text').join('')).not.toContain('migration');
+  expect(app.value('id:chat-input')).toBe('');
+  await selectReply(app);
+  await app.press('id:selection-like');
+  expect(app.value('id:chat-input')).toContain('Looks good.');
+  await selectReply(app);
+  await app.press('id:selection-delete');
+  expect(app.value('id:chat-input')).toContain('请删除这部分内容。');
+  expect(app.texts().join(' ')).toContain('Review complete');
+  await selectReply(app);
+  await app.press('id:selection-quick');
+  await app.keyboard.press('Escape');
+  expect(app.layout('id:selection-quick-menu')).toBeFalsy();
+  expect(app.layout('id:selection-toolbar')).toBeTruthy();
+  await app.keyboard.press('Escape');
+  expect(app.layout('id:selection-toolbar')).toBeFalsy();
+  expect(app.texts('id:sent-prompt').join('')).toBe('');
+});
+
+test('selection feedback also works on expanded thought text', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', { width: 1040, height: 840, platform: 'macos' });
+  await app.press('text:Thought process');
+  const thought = app.layout('text:Inspect changed files.')!;
+  await app.drag('text:Inspect changed files.', { x: 20 - thought.width / 2, y: 0 });
+  await app.waitFor('id:selection-toolbar');
+  await app.press('id:selection-quote');
+  expect(app.value('id:chat-input')).toContain('> ');
+  expect(app.value('id:chat-input')).not.toContain('Check the migration before release.');
+});
+
+test('sidebar groups real run statuses and deduplicates linked approval entries', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', { width: 1040, height: 840, colorScheme: 'dark' });
+  await app.type('id:chat-input', 'Keep this draft');
+  expect(app.layout('id:sidebar-run-release')).toBeTruthy();
+  expect(app.layout('id:sidebar-approval-release-approval')).toBeFalsy();
+  expect(app.layout('id:sidebar-approval-draft-approval')).toBeTruthy();
+  expect(app.layout('id:sidebar-run-working')).toBeTruthy();
+  expect(app.layout('id:sidebar-run-queued')).toBeTruthy();
+  expect(app.layout('id:sidebar-run-failed')).toBeTruthy();
+  await app.press('id:sidebar-run-release');
+  await app.waitFor('text:Task details');
+  await app.waitFor('id:approval-release-approval');
+  expect(app.layout('id:approval-draft-approval')).toBeFalsy();
+  await app.press('id:approve-release-approval');
+  expect(app.layout('id:approval-release-approval')).toBeFalsy();
+  await app.press('id:bot-tab-chat');
+  expect(app.value('id:chat-input')).toBe('Keep this draft');
+  await app.keyboard.press('Cmd+k');
+  await app.waitFor('id:bot-search-input');
+});
+
+test('narrow layout keeps Chat, Today, routines and settings accessible', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', { width: 420, height: 840, platform: 'macos' });
+  await app.waitFor('id:chat-input');
+  await app.press('id:bot-tab-settings');
+  await app.waitFor('text:Bot identity');
+  await app.press('id:settings-memory');
+  await app.waitFor('text:Long-term memory');
+  await app.press('id:bot-tab-runs');
+  await app.waitFor('text:Activity');
+  await app.press('id:bot-tab-chat');
+  await app.waitFor('id:chat-input');
 });
 
 test('captures native chat evidence', async () => {
@@ -103,9 +192,10 @@ test('captures native chat evidence', async () => {
     width: 1040,
     height: 840,
     colorScheme: 'dark',
+    platform: 'macos',
+    host: { params: { visual: true } },
   });
   await app.waitFor('text:Review complete');
-  await app.press('text:Thought process');
   const capture = async (name: string) => {
     try {
       await app.screenshot(`.nsh/evidence/${name}.png`);
@@ -115,12 +205,15 @@ test('captures native chat evidence', async () => {
     }
   };
   await capture('01-thread');
-  await app.press('id:quote-response-1');
+  await selectReply(app);
+  await capture('08-selection-toolbar');
+  await app.press('id:selection-quick');
+  await app.waitFor('id:selection-quick-menu');
+  await capture('09-quick-feedback');
+  await app.press('id:selection-action-3');
   await app.type('id:chat-input', 'Please explain this change.');
   await capture('02-quote-and-compose');
   await app.submit('id:chat-input');
-  await app.press('Emit chunk');
-  await app.press('Emit tool');
   await app.waitFor('text:Streaming reply');
   await capture('03-streaming');
 });
@@ -163,7 +256,9 @@ test('opens Bot Home, dispatches a job, pauses a routine, and searches prior mes
     colorScheme: 'dark',
   });
   expect(app.texts()).not.toContain('New Chat');
-  await app.press('id:bot-home-toggle');
+  await app.press('id:bot-tab-runs');
+  expect(app.texts()).not.toContain('New background job');
+  await app.press('id:bot-new-job');
   await app.waitFor('text:New background job');
   await app.type('id:bot-title', 'Check build');
   await app.type('id:bot-prompt', 'Read status');
@@ -171,6 +266,7 @@ test('opens Bot Home, dispatches a job, pauses a routine, and searches prior mes
   await app.waitFor('text:Check build');
   await app.press('id:bot-tab-routines');
   await app.waitFor('text:Daily Jira review');
+  await app.press('id:bot-new-routine');
   await app.press('id:bot-schedule-interval');
   expect(app.value('id:bot-routine-minutes')).toBe('60');
   await app.press('id:bot-schedule-once');
@@ -194,9 +290,10 @@ test('captures native chat evidence: Bot Home and history search', async () => {
     width: 1040,
     height: 840,
     colorScheme: 'dark',
+    host: { params: { visual: true } },
   });
-  await app.press('id:bot-home-toggle');
-  await app.waitFor('text:Background runs');
+  await app.press('id:bot-tab-runs');
+  await app.waitFor('text:Activity');
   const capture = async (name: string) => {
     try {
       await app.screenshot(`.nsh/evidence/${name}.png`);
@@ -205,8 +302,11 @@ test('captures native chat evidence: Bot Home and history search', async () => {
     }
   };
   await capture('04-bot-home');
+  await app.press('id:sidebar-run-release');
+  await capture('10-task-details');
   await app.press('id:bot-tab-routines');
   await app.waitFor('text:Daily Jira review');
+  await app.press('id:bot-new-routine');
   await capture('05-bot-routines');
   await app.press('id:bot-tab-history');
   await app.type('id:bot-search-input', 'cache key');
@@ -215,4 +315,20 @@ test('captures native chat evidence: Bot Home and history search', async () => {
   await capture('06-bot-search');
   await app.press('id:bot-tab-settings');
   await capture('07-bot-context');
+});
+
+
+test('captures native chat evidence: light appearance and compact layout', async () => {
+  const capture = async (app: App, name: string) => {
+    try { await app.screenshot(`.nsh/evidence/${name}.png`); }
+    catch (err) { if (!String(err).includes('a screenshot needs a real platform')) throw err; }
+  };
+  const light = await open('./test-fixtures/PersonalChat.tsx', {
+    width: 1040, height: 840, colorScheme: 'light', host: { params: { visual: true } },
+  });
+  await capture(light, '11-light-thread');
+  const compact = await open('./test-fixtures/PersonalChat.tsx', {
+    width: 420, height: 840, colorScheme: 'dark', host: { params: { visual: true } },
+  });
+  await capture(compact, '12-compact-thread');
 });

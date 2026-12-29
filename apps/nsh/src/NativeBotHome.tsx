@@ -4,13 +4,20 @@ import type {
   BotCommand,
   BotCommandResult,
   BotHistoryMessage,
+  PersonalApprovalItem,
+  BotRun,
   BotSchedule,
   PersonalAgentStatePayload,
   DaemonRpcMethod,
   DaemonRpcRequestMap,
 } from '@vscode-chat/shared/daemonProtocol';
 
+import { activityGroups, activityRows, rowFocus, sameFocus, type BotFocus, type BotPage } from './botNavigation';
+
 interface Props {
+  page: () => BotPage;
+  focus: () => BotFocus | null;
+  onNavigate: (page: BotPage, focus?: BotFocus | null) => void;
   state: () => PersonalAgentStatePayload | null;
   command: (command: BotCommand) => Promise<BotCommandResult>;
   decide: (id: string, decision: 'approve' | 'reject') => Promise<void>;
@@ -18,12 +25,19 @@ interface Props {
   manage?: (method: DaemonRpcMethod, params: DaemonRpcRequestMap[DaemonRpcMethod]) => Promise<void>;
   renew?: () => Promise<void>;
 }
-const button = 'rounded-md border border-border px-3 py-1.5 text-xs text-foreground';
+const button = 'rounded-lg bg-muted px-3 py-2 text-xs font-medium text-foreground hover:bg-accent';
+const primary = 'rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-40';
 const input = 'rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground';
 const heading = 'text-sm font-semibold text-foreground';
 const muted = 'text-xs text-muted-foreground';
 export function NativeBotHome(props: Props) {
-  const tab = signal<'runs' | 'routines' | 'history' | 'items' | 'memory' | 'settings'>('runs');
+  const tab = props.page;
+  const form = signal<'run' | 'routine' | null>(null);
+  const groups = () => activityRows(props.state());
+  const showForm = (kind: 'run' | 'routine') => {
+    if (form() === kind) form.set(null);
+    else { title.set(''); prompt.set(''); form.set(kind); }
+  };
   const title = signal(''),
     prompt = signal(''),
     schedule = signal<BotSchedule['kind']>('daily'),
@@ -32,7 +46,6 @@ export function NativeBotHome(props: Props) {
     minutes = signal('60');
   const query = signal(''),
     hits = signal<BotHistoryMessage[]>([]),
-    selected = signal<string | null>(null),
     followup = signal('');
   const policy = props.state()?.bot?.contextPolicy;
   const budget = signal(String(policy?.maxTokens ?? 64000)),
@@ -73,6 +86,7 @@ export function NativeBotHome(props: Props) {
       if (command.action === 'dispatch' || command.action === 'routineCreate') {
         title.set('');
         prompt.set('');
+        form.set(null);
       }
       if (command.action === 'runControl') followup.set('');
     } catch (err) {
@@ -103,167 +117,130 @@ export function NativeBotHome(props: Props) {
       busy.set(false);
     }
   }
+  function approvalCard(a: PersonalApprovalItem) {
+    return (
+      <View class="gap-2 rounded-xl bg-card p-3" testID={`approval-${a.id}`}>
+        <View class="flex-row items-center gap-2">
+          <View class="h-2 w-2 rounded-full bg-amber-500" />
+          <Text class="flex-1 text-sm font-semibold text-foreground">{a.title}</Text>
+          <Text class="text-[11px] text-amber-500">Needs decision</Text>
+        </View>
+        <Text class="text-sm text-muted-foreground">{a.summary}</Text>
+        {typeof a.payload.draftText === 'string' ? <TextView markdown={a.payload.draftText} selectable /> : null}
+        <View class="flex-row gap-2">
+          <Button testID={`approve-${a.id}`} class={primary} disabled={busy()} onPress={() => void decide(a.id, 'approve')}>Approve</Button>
+          <Button class={button} disabled={busy()} onPress={() => void decide(a.id, 'reject')}>Reject</Button>
+        </View>
+      </View>
+    );
+  }
+
+  function runRow(run: BotRun, approvals: PersonalApprovalItem[]) {
+    const expanded = () => sameFocus(props.focus(), { kind: 'run', id: run.id });
+    return (
+      <View class="rounded-xl bg-card px-4 py-3 gap-2" testID={`run-${run.id}`}>
+        <Button
+          class="flex-row items-center gap-3 rounded-lg py-1"
+          onPress={() => {
+            followup.set('');
+            props.onNavigate('runs', expanded() ? null : { kind: 'run', id: run.id });
+          }}
+        >
+          <View class="h-8 w-8 rounded-lg bg-muted items-center justify-center">
+            <Text class="text-base text-muted-foreground">{run.status === 'done' ? '✓' : run.status === 'running' ? '◷' : run.status === 'queued' ? '⋯' : run.status === 'waiting_approval' ? '!' : '↗'}</Text>
+          </View>
+          <View class="flex-1 gap-0.5">
+            <Text class="text-sm font-semibold text-foreground">{run.title}</Text>
+            <Text class={muted} style={{ numberOfLines: 2 }}>{run.result || run.error || run.prompt}</Text>
+          </View>
+          <View class="items-end gap-1">
+            <Text class={muted}>{run.agentId.toUpperCase()}</Text>
+            <Text class="text-[11px] text-muted-foreground">{new Date(run.finishedAt ?? run.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}  ›</Text>
+          </View>
+        </Button>
+        {approvals.map(approvalCard)}
+        {expanded() ? (
+          <View class="border-t border-border pt-3 gap-3">
+            <Text class="text-[11px] font-semibold text-muted-foreground">REQUEST</Text>
+            <Text class="text-sm text-foreground">{run.prompt}</Text>
+            {run.result ? <TextView markdown={run.result} selectable /> : null}
+            {run.error ? <Text class="text-sm text-destructive">{run.error}</Text> : null}
+            <Text class={muted}>{run.status.replaceAll('_', ' ')} · {new Date(run.createdAt).toLocaleString()}</Text>
+            {['queued', 'running', 'waiting_approval', 'interrupted'].includes(run.status) ? (
+              <Button class={button} disabled={busy()} onPress={() => void action({ action: 'runControl', id: run.id, operation: 'stop' })}>Stop</Button>
+            ) : null}
+            {!['queued', 'running', 'waiting_approval'].includes(run.status) ? (
+              <View class="gap-2">
+                <Input class={input} value={followup()} placeholder="Follow-up / recovery instruction" onChange={(e) => followup.set(e.value)} />
+                <Button class={primary} disabled={busy() || !followup().trim()} onPress={() => void action({ action: 'runControl', id: run.id, operation: 'resume', prompt: followup() })}>Continue</Button>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+    );
+  }
   return (
     <View class="flex-1 min-h-0 bg-background">
-      <View class="flex-row items-center gap-2 px-5 py-2 border-b border-border">
-        {(['runs', 'routines', 'history', 'items', 'memory', 'settings'] as const).map((id) => (
-          <Button
-            testID={`bot-tab-${id}`}
-            class={`rounded-md px-3 py-1.5 text-xs ${tab() === id ? 'bg-accent text-foreground' : 'text-muted-foreground'}`}
-            onPress={() => tab.set(id)}
-          >
-            {id === 'runs'
-              ? 'Work'
-              : id === 'routines'
-                ? 'Routines'
-                : id === 'history'
-                  ? 'Search'
-                  : id === 'items'
-                    ? 'Items'
-                    : id === 'memory'
-                      ? 'Memory'
-                      : 'Context'}
-          </Button>
-        ))}
-      </View>
+      {['settings', 'memory', 'items'].includes(tab()) ? (
+        <View class="flex-row gap-1 px-5 py-2 border-b border-border">
+          {(['settings', 'memory', 'items'] as const).map((page) => (
+            <Button testID={`settings-${page}`} class={`rounded-lg px-3 py-2 text-xs ${tab() === page ? 'bg-muted text-foreground' : 'text-muted-foreground'}`} onPress={() => props.onNavigate(page)}>
+              {page === 'settings' ? 'Identity & Context' : page === 'memory' ? 'Memory' : 'Items'}
+            </Button>
+          ))}
+        </View>
+      ) : null}
       <Scroll class="flex-1">
-        <View class="mx-auto w-full max-w-[780px] gap-4 px-5 py-4">
+        <View class="mx-auto w-full max-w-[780px] gap-5 px-7 py-5">
           {error() ? <Text class="text-sm text-destructive">{error()}</Text> : null}
           {tab() === 'runs' ? (
             <>
-              {(props.state()?.approvals ?? []).filter((a) => a.status === 'pending').length ? (
-                <View class="gap-2">
-                  <Text class={heading}>Needs you</Text>
-                  {(props.state()?.approvals ?? [])
-                    .filter((a) => a.status === 'pending')
-                    .map((a) => (
-                      <View class="gap-2 rounded-lg border border-border p-3">
-                        <Text class={heading}>{a.title}</Text>
-                        <Text class={muted}>{a.summary}</Text>
-                        {typeof a.payload.draftText === 'string' ? (
-                          <TextView markdown={a.payload.draftText} selectable />
-                        ) : null}
-                        <View class="flex-row gap-2">
-                          <Button
-                            class={button}
-                            disabled={busy()}
-                            onPress={() => void decide(a.id, 'approve')}
-                          >
-                            Approve
-                          </Button>
-                          <Button
-                            class={button}
-                            disabled={busy()}
-                            onPress={() => void decide(a.id, 'reject')}
-                          >
-                            Reject
-                          </Button>
-                        </View>
-                      </View>
-                    ))}
+              <View class="flex-row items-center justify-between gap-3">
+                <View class="flex-1 gap-1">
+                  <Text class="text-2xl font-semibold text-foreground">{props.focus() ? 'Task details' : 'Activity'}</Text>
+                  <Text class={muted}>{groups().needs.length} waiting on you · {groups().running.length} in progress · {groups().queued.length} queued</Text>
                 </View>
-              ) : null}
-              <View class="gap-2">
-                <Text class={heading}>New background job</Text>
-                <Input
-                  testID="bot-title"
-                  class={input}
-                  placeholder="Title"
-                  value={title()}
-                  onChange={(e) => title.set(e.value)}
-                />
-                <Input
-                  testID="bot-prompt"
-                  class={input + ' h-24'}
-                  multiline
-                  placeholder="What should the Bot do?"
-                  value={prompt()}
-                  onChange={(e) => prompt.set(e.value)}
-                />
-                <View class="flex-row justify-end">
-                  <Button
-                    testID="bot-dispatch"
-                    class={button}
-                    disabled={busy() || !title().trim() || !prompt().trim()}
-                    onPress={() =>
-                      void action({ action: 'dispatch', title: title(), prompt: prompt() })
-                    }
-                  >
-                    Dispatch
-                  </Button>
-                </View>
+                {props.focus() ? <Button class={button} onPress={() => props.onNavigate('runs')}>‹ Today</Button> : (
+                  <Button testID="bot-new-job" class={primary} onPress={() => showForm('run')}>{form() === 'run' ? 'Cancel' : '+ New task'}</Button>
+                )}
               </View>
-              <Text class={heading}>Background runs</Text>
-              {(props.state()?.bot?.runs ?? []).map((run) => (
-                <View class="gap-2 rounded-lg border border-border p-3">
-                  <View class="flex-row items-center gap-2">
-                    <Text class="flex-1 text-sm font-semibold text-foreground">{run.title}</Text>
-                    <Text class={muted}>
-                      {run.status} · {run.agentId.toUpperCase()}
-                    </Text>
+              {form() === 'run' && !props.focus() ? (
+                <View class="gap-3 rounded-xl bg-card p-4">
+                  <Text class={heading}>New background job</Text>
+                  <Input testID="bot-title" class={input} placeholder="Title" value={title()} onChange={(e) => title.set(e.value)} />
+                  <Input testID="bot-prompt" class={input + ' h-24'} multiline placeholder="What should the Bot do?" value={prompt()} onChange={(e) => prompt.set(e.value)} />
+                  <View class="flex-row justify-end">
+                    <Button testID="bot-dispatch" class={primary} disabled={busy() || !title().trim() || !prompt().trim()} onPress={() => void action({ action: 'dispatch', title: title(), prompt: prompt() })}>Dispatch</Button>
                   </View>
-                  <Text class={muted}>{new Date(run.createdAt).toLocaleString()}</Text>
-                  <Button
-                    class={button}
-                    onPress={() => {
-                      selected.set(selected() === run.id ? null : run.id);
-                      followup.set('');
-                    }}
-                  >
-                    {selected() === run.id ? 'Hide details' : 'View details'}
-                  </Button>
-                  {selected() === run.id ? (
-                    <View class="gap-2">
-                      <Text class={muted}>{run.prompt}</Text>
-                      {run.result ? <TextView markdown={run.result} selectable /> : null}
-                      {run.error ? <Text class="text-sm text-destructive">{run.error}</Text> : null}
-                      {['queued', 'running', 'waiting_approval', 'interrupted'].includes(
-                        run.status
-                      ) ? (
-                        <Button
-                          class={button}
-                          disabled={busy()}
-                          onPress={() =>
-                            void action({ action: 'runControl', id: run.id, operation: 'stop' })
-                          }
-                        >
-                          Stop
-                        </Button>
-                      ) : null}
-                      {!['queued', 'running', 'waiting_approval'].includes(run.status) ? (
-                        <>
-                          <Input
-                            class={input}
-                            value={followup()}
-                            placeholder="Follow-up / recovery instruction"
-                            onChange={(e) => followup.set(e.value)}
-                          />
-                          <Button
-                            class={button}
-                            disabled={busy() || !followup().trim()}
-                            onPress={() =>
-                              void action({
-                                action: 'runControl',
-                                id: run.id,
-                                operation: 'resume',
-                                prompt: followup(),
-                              })
-                            }
-                          >
-                            Continue
-                          </Button>
-                        </>
-                      ) : null}
-                    </View>
-                  ) : null}
                 </View>
-              ))}
-              {!props.state()?.bot?.runs.length ? (
-                <Text class={muted}>No background runs yet.</Text>
               ) : null}
+              {activityGroups.map((group) => {
+                const rows = groups()[group.id].filter((row) => !props.focus() || sameFocus(props.focus(), rowFocus(row)));
+                return rows.length ? (
+                  <View class="gap-2">
+                    <View class="flex-row items-center gap-2">
+                      <Text class="text-sm font-semibold text-foreground">{group.title}</Text>
+                      <Text class={muted}>{rows.length}</Text>
+                    </View>
+                    {rows.map((row) => row.kind === 'approval' ? approvalCard(row.approval) : runRow(row.run, row.approvals))}
+                  </View>
+                ) : null;
+              })}
+              {!props.focus() && !activityGroups.some((group) => groups()[group.id].length) ? <Text class={muted}>No activity yet. Ask your Bot to get something done.</Text> : null}
+              {props.focus() && !activityGroups.some((group) => groups()[group.id].some((row) => sameFocus(props.focus(), rowFocus(row)))) ? <Text class={muted}>This item is no longer pending. Return to Today.</Text> : null}
             </>
           ) : tab() === 'routines' ? (
             <>
+              <View class="flex-row items-center justify-between gap-3">
+                <View class="gap-1 flex-1">
+                  <Text class="text-2xl font-semibold text-foreground">Routines</Text>
+                  <Text class={muted}>Things your Bot does on a schedule.</Text>
+                </View>
+                <Button testID="bot-new-routine" class={primary} onPress={() => showForm('routine')}>{form() === 'routine' ? 'Cancel' : '+ New routine'}</Button>
+              </View>
+              {form() === 'routine' ? (
+                <View class="rounded-xl bg-card p-4 gap-3">
               <Text class={heading}>New routine</Text>
               <Input
                 class={input}
@@ -319,14 +296,16 @@ export function NativeBotHome(props: Props) {
                 />
               ) : null}
               <Button
-                class={button}
+                class={primary}
                 disabled={busy() || !title().trim() || !prompt().trim()}
                 onPress={createRoutine}
               >
                 Create routine
               </Button>
+                </View>
+              ) : null}
               {(props.state()?.bot?.routines ?? []).map((r) => (
-                <View class="rounded-lg border border-border p-3 gap-2">
+                <View class="rounded-xl bg-card p-4 gap-2">
                   <Text class={heading}>{r.title}</Text>
                   <Text class={muted}>
                     {r.enabled ? 'Enabled' : 'Paused'} ·{' '}
@@ -371,7 +350,8 @@ export function NativeBotHome(props: Props) {
             </>
           ) : tab() === 'history' ? (
             <>
-              <Text class={heading}>Search all conversations</Text>
+              <Text class="text-2xl font-semibold text-foreground">Search history</Text>
+              <Text class={muted}>Find original messages from your long-running conversation.</Text>
               <View class="flex-row gap-2">
                 <Input
                   testID="bot-search-input"
@@ -391,7 +371,7 @@ export function NativeBotHome(props: Props) {
                 </Button>
               </View>
               {hits().map((m) => (
-                <View class="rounded-lg border border-border p-3 gap-2">
+                <View class="rounded-xl bg-card p-4 gap-2">
                   <Text class={muted}>
                     {m.role} · {m.agentId} · {new Date(m.createdAt).toLocaleString()}
                   </Text>
@@ -427,7 +407,7 @@ export function NativeBotHome(props: Props) {
                 Add item
               </Button>
               {(props.state()?.tasks ?? []).map((t) => (
-                <View class="gap-2 border border-border rounded-lg p-3">
+                <View class="gap-2 bg-card rounded-xl p-4">
                   <Text class={heading}>{t.title}</Text>
                   <Text class={muted}>
                     {t.status} · {t.handoffState}
@@ -500,9 +480,9 @@ export function NativeBotHome(props: Props) {
                 Save memory
               </Button>
               {(props.state()?.memories ?? []).map((m) => (
-                <View class="gap-2 border border-border rounded-lg p-3">
+                <View class="gap-2 bg-card rounded-xl p-4">
                   <Text class={muted}>{m.category}</Text>
-                  <Text class="text-sm text-foreground">{m.content}</Text>
+                  <Text class="text-[15px] text-foreground">{m.content}</Text>
                   <Button
                     class={button}
                     disabled={busy()}

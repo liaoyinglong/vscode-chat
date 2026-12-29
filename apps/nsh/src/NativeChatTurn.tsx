@@ -1,5 +1,6 @@
-import { Clipboard, Image, openUrl, signal, Text, View } from 'nsh';
-import { Button, DiffView, TextView, type TextViewDocument, type TextViewInline } from 'nsh/base';
+import { Clipboard, Image, openUrl, signal, Text, View, type Bounds, type Point, type ViewRef } from 'nsh';
+import { Button, DiffView, TextView, type TextViewDocument, type TextViewInline, type TextViewRef } from 'nsh/base';
+import type { SelectedFragment } from './NativeSelectionToolbar';
 import { parseFileReference, rewriteFileLinksToRelative } from '@vscode-chat/shared/fileLink';
 import {
   formatPersonalAgentTurnText,
@@ -9,7 +10,9 @@ import {
 
 interface Props {
   turn: () => PersistedTurn;
+  botName: () => string;
   onQuote: (text: string, instruction?: string) => void;
+  onSelection: (fragment: SelectedFragment | null, sourceId: string) => void;
   onEdit: (turn: PersistedTurn) => void;
   workspaceRoot: () => string | null;
   onInsertReference: (reference: string) => void;
@@ -61,6 +64,49 @@ export function NativeChatTurn(props: Props) {
   const thoughtOpen = signal<string | null>(null);
   const toolOpen = signal<string | null>(null);
   const detailOpen = signal<string | null>(null);
+  let messageRef: TextViewRef | undefined;
+  let thoughtRef: ViewRef | undefined;
+  let detailRef: ViewRef | undefined;
+  const pointers = new Map<string, Point>();
+  let snapshot: SelectedFragment | null = null;
+  let exactAnchor = false;
+  function pointerReleased(suffix: string, point: Point) {
+    pointers.set(suffix, point);
+    // Some native TextViews report selected text but no range geometry.
+    // Prefer the actual pointer release over the full TextView's center.
+    if (snapshot?.sourceId === sourceId(suffix) && !exactAnchor && selectedText()) {
+      snapshot = { ...snapshot, anchor: point };
+      props.onSelection(snapshot, sourceId(suffix));
+    } else if (!selectedText()) {
+      props.onSelection(null, sourceId(suffix));
+    }
+  }
+  const sourceId = (suffix: string) => turn().id + ':' + suffix;
+  function reportSelection(
+    suffix: string,
+    event: { text: string; dragging: boolean; pageBounds?: Bounds | null },
+    ref: ViewRef | undefined
+  ) {
+    const source = sourceId(suffix);
+    if (event.dragging) {
+      snapshot = null;
+      props.onSelection(null, source);
+      return;
+    }
+    const value = event.text.trim();
+    selected.set(value ? { id: turn().id, text: value } : null);
+    // GTK clears the native selection as soon as an overlay button takes focus,
+    // before its onPress runs. Keep the immutable selection snapshot; outside
+    // presses, a fresh drag, scroll and Escape dismiss it explicitly.
+    if (!value) return;
+    exactAnchor = Boolean(event.pageBounds);
+    const anchor = event.pageBounds ?? pointers.get(suffix) ?? ref;
+    snapshot = anchor ? {
+      turnId: turn().id, sourceId: source, text: value, anchor,
+      clear: () => { ref?.clearSelection(); selected.set(null); snapshot = null; },
+    } : null;
+    props.onSelection(snapshot, source);
+  }
   const selected = signal<{ id: string; text: string } | null>(null);
   const selectedText = () => (selected()?.id === turn().id ? (selected()?.text ?? '') : '');
   const parsed = () => splitReferencedSkillsSuffix(turn().text);
@@ -110,14 +156,18 @@ export function NativeChatTurn(props: Props) {
   function quote(instruction?: string) {
     const value = selectedText() || text().trim();
     if (value) props.onQuote(value, instruction);
+    messageRef?.node.clearSelection();
+    selected.set(null);
+    props.onSelection(null, sourceId('message'));
   }
 
   function messageText() {
     return (
       <TextView
         testID={`message-${turn().id}`}
-        class="text-[14px] text-foreground"
-        styles={{ root: { fontSize: 14, lineHeight: 23 } }}
+        ref={(ref) => { messageRef = ref; }}
+        class="text-[15px] text-foreground"
+        styles={{ root: { fontSize: 15, lineHeight: 25 } }}
         markdown={turn().role === 'assistant' ? text() : null}
         document={turn().role === 'user' ? userDocument() : null}
         options={{ streaming: Boolean(turn().isStreaming) }}
@@ -136,12 +186,13 @@ export function NativeChatTurn(props: Props) {
         }}
         codeBlockActions={[{ id: 'copy' }]}
         onImagePress={({ image }) => props.onPreview(image.src)}
-        onSelectionChange={({ text: selection, dragging }) => {
-          if (!dragging) selected.set(selection ? { id: turn().id, text: selection } : null);
-        }}
+        onSelectionChange={(event) => reportSelection('message', event, messageRef?.node)}
+        onMouseMove={({ pagePosition }) => pointers.set('message', pagePosition)}
+        onMouseUp={({ pagePosition }) => pointerReleased('message', pagePosition)}
         contextMenu={[
           { id: 'quote', label: 'Quote in chat' },
           { id: 'clarify', label: 'Clarify this' },
+          { id: 'delete-selection', label: 'Request deletion' },
           { id: 'copy' },
           { id: 'copyLink' },
           { id: 'openLink' },
@@ -149,16 +200,17 @@ export function NativeChatTurn(props: Props) {
         onContextMenuSelect={({ id }) => {
           if (id === 'quote') quote();
           if (id === 'clarify') quote('请解释清楚这段内容。');
+          if (id === 'delete-selection') quote('请删除这部分内容。');
         }}
       />
     );
   }
 
   return (
-    <View class="mx-auto w-full max-w-[780px] px-5 gap-2">
+    <View class="mx-auto w-full max-w-[780px] px-7 gap-1.5">
       {turn().role === 'user' ? (
         <View class="items-end gap-1">
-          <View class="max-w-[86%] rounded-xl border border-border bg-muted/50 px-3.5 py-2.5 gap-2">
+          <View class="max-w-[82%] rounded-2xl bg-muted px-4 py-3 gap-2">
             {turn().images?.length ? (
               <View class="flex-row flex-wrap gap-2">
                 {turn().images!.map((img) => (
@@ -189,6 +241,10 @@ export function NativeChatTurn(props: Props) {
         </View>
       ) : (
         <View class="gap-2">
+          <View class="flex-row items-center gap-2">
+            <View class="h-6 w-6 rounded-full bg-accent items-center justify-center"><Text class="text-xs font-semibold text-foreground">{Array.from(props.botName())[0]?.toUpperCase() ?? 'D'}</Text></View>
+            <Text class="text-xs font-medium text-muted-foreground">{props.botName()}</Text>
+          </View>
           {turn().thought ? (
             <View class="gap-1.5">
               <View
@@ -204,7 +260,11 @@ export function NativeChatTurn(props: Props) {
                 </Text>
               </View>
               {thoughtOpen() === turn().id ? (
-                <View selectable class="border-l-2 border-border pl-3 ml-1">
+                <View selectable ref={(ref) => { thoughtRef = ref; }}
+                  onSelectionChange={(event) => reportSelection('thought', event, thoughtRef)}
+                  onMouseMove={({ pagePosition }) => pointers.set('thought', pagePosition)}
+                  onMouseUp={({ pagePosition }) => pointerReleased('thought', pagePosition)}
+                  class="border-l-2 border-border pl-3 ml-1">
                   <Text class="text-xs text-muted-foreground">{turn().thought}</Text>
                 </View>
               ) : null}
@@ -239,7 +299,11 @@ export function NativeChatTurn(props: Props) {
                         <Text class="shrink-0 text-[11px] text-muted-foreground">{call.status ?? 'pending'}</Text>
                       </View>
                       {detailOpen() === call.toolCallId ? (
-                        <View selectable class="gap-2 rounded-md bg-background p-2">
+                        <View selectable ref={(ref) => { detailRef = ref; }}
+                          onSelectionChange={(event) => reportSelection('tool-' + call.toolCallId, event, detailRef)}
+                          onMouseMove={({ pagePosition }) => pointers.set('tool-' + call.toolCallId, pagePosition)}
+                          onMouseUp={({ pagePosition }) => pointerReleased('tool-' + call.toolCallId, pagePosition)}
+                          class="gap-2 rounded-md bg-background p-2">
                           {formatCompactToolTitle(call.title || call.toolCallId).isLong ? <Text class="font-mono text-xs text-foreground">{call.title}</Text> : null}
                           {call.locations?.map((loc) => (
                             <Text class="font-mono text-xs text-muted-foreground">
@@ -295,16 +359,6 @@ export function NativeChatTurn(props: Props) {
           ) : null}
         </View>
       )}
-      {selectedText() ? (
-        <View class="flex-row self-start items-center gap-1 rounded-md border border-border bg-card p-1">
-          <Button class={mutedButton} onPress={() => quote()}>
-            Quote selection
-          </Button>
-          <Button class={mutedButton} onPress={() => quote('请解释清楚这段内容。')}>
-            Clarify this
-          </Button>
-        </View>
-      ) : null}
       {!turn().isStreaming ? (
         <View class={`flex-row items-center gap-1 ${turn().role === 'user' ? 'justify-end' : ''}`}>
           <Text class="text-[11px] text-muted-foreground">
