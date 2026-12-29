@@ -3,6 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from '@effect/vitest';
 import { Deferred, Effect, Fiber, Layer } from 'effect';
+import { vi } from 'vitest';
 import type {
   BotCommandResult,
   PersonalAgentStatePayload,
@@ -14,6 +15,7 @@ import { makeDaemonMainLayer, runDaemonWithSignal } from '../src/mainRuntime.js'
 import {
   buildApprovedReplyDraftExecutionPrompt,
   buildPersonalAgentContextPreamble,
+  estimateBotContextTokens,
   extractPersonalAgentActions,
   resolveDispatchModel,
   summarizeMilestoneTurn,
@@ -126,6 +128,21 @@ async function getApproval(ws: Parameters<typeof sendWsRpc>[0], id: string) {
 }
 
 describe('PersonalAgentStore & helpers', () => {
+  it('uses fresh context measurements and estimates tool payloads if usage is stale', () => {
+    const turns = [{
+      id: 't', role: 'assistant' as const, text: 'Answer', createdAt: 1,
+      toolCalls: [{
+        sessionId: 's', toolCallId: 'read', title: 'Read',
+        rawOutput: '大'.repeat(40_000),
+      }],
+    }];
+    const usage = { usedTokens: 2000, contextWindow: 1_000_000,
+      inputTokens: 0, outputTokens: 0, cacheReadTokens: null };
+    expect(estimateBotContextTokens({ ...usage, contextTokensFresh: true }, turns)).toBe(2000);
+    expect(estimateBotContextTokens({ ...usage, contextTokensFresh: false }, turns)).toBeGreaterThan(16000);
+    expect(estimateBotContextTokens({ ...usage, usedTokens: 0 }, turns)).toBeGreaterThan(16000);
+  });
+
   it('persists profile, tasks, approvals, and memories in SQLite', () => {
     const sqlite = new DuneSqliteStore({ dbPath: ':memory:', gcIntervalMs: 0 });
     const store = new PersonalAgentStore(sqlite.getDatabase());
@@ -924,6 +941,92 @@ describe('Personal Agent Daemon WS integration', () => {
           query: 'cache key',
         });
         expect(search.messages?.some((m) => m.id === message.id)).toBe(true);
+      })
+  );
+
+  it.live(
+    'rotates a long streamed conversation when ACP only reports placeholder or stale usage',
+    () =>
+      withPersonalAgentWs(async (ws) => {
+        const initial = await sendRpc<PersonalAgentStatePayload>(ws, 'initial', 'personalAgent/get');
+        const backend = registry.find(initial.profile.backendAgentId, initial.profile.workspaceCwd)!;
+        await sendRpc(ws, 'budget', 'personalAgent/bot', {
+          action: 'contextPolicy', maxTokens: 8000, agyIdleMinutes: 0, idleMinTokens: 1000,
+        });
+        const ids: string[] = [];
+        for (let i = 0; i < 3; i++) {
+          const sent = await sendRpc<{ sessionId: string }>(ws, `send-${i}`, 'personalAgent/send', {
+            prompt: i === 0 ? '自定义 queryKey 的唯一性由调用方负责' : `Follow-up ${i}`,
+            displayPrompt: i === 0 ? '自定义 queryKey 的唯一性由调用方负责' : `Follow-up ${i}`,
+          });
+          ids.push(sent.sessionId);
+          backend.eventBus.emit({
+            type: 'acp/agentMessageChunk',
+            payload: { sessionId: sent.sessionId, text: '回答'.repeat(4500) },
+          });
+          backend.eventBus.emit({
+            type: 'acp/turnFinished',
+            payload: { sessionId: sent.sessionId, stopReason: 'end_turn' },
+          });
+          backend.getSessionUsage.mockReturnValue({
+            usedTokens: i === 0 ? 0 : 200, contextWindow: 1_000_000,
+            inputTokens: 0, outputTokens: 0, cacheReadTokens: null,
+            contextTokensFresh: false,
+          });
+        }
+        expect(ids[1]).toBe(ids[0]);
+        expect(ids[2]).not.toBe(ids[0]);
+        const state = await sendRpc<PersonalAgentStatePayload>(ws, 'after', 'personalAgent/get');
+        expect(state.bot?.conversation.id).toBe(initial.bot?.conversation.id);
+        expect(state.bot?.conversation.segments).toHaveLength(2);
+        const result = await sendRpc<BotCommandResult>(ws, 'search-history', 'personalAgent/bot', {
+          action: 'search', query: 'queryKey',
+        });
+        expect(result.messages?.some((m) => m.text.includes('调用方负责'))).toBe(true);
+      })
+  );
+
+  it.live(
+    'rotates after AGY idle expiry with no authoritative usage and a sub-budget transcript',
+    () =>
+      withPersonalAgentWs(async (ws) => {
+        const initial = await sendRpc<PersonalAgentStatePayload>(ws, 'initial', 'personalAgent/get');
+        expect(initial.profile.backendAgentId).toBe('agy');
+        const backend = registry.find('agy', initial.profile.workspaceCwd)!;
+        await sendRpc(ws, 'budget', 'personalAgent/bot', {
+          action: 'contextPolicy',
+          maxTokens: 8000,
+          agyIdleMinutes: 1,
+          idleMinTokens: 1000,
+        });
+        const first = await sendRpc<{ sessionId: string }>(ws, 'first', 'personalAgent/send', {
+          prompt: 'Remember this', displayPrompt: 'Remember this',
+        });
+        backend.eventBus.emit({
+          type: 'acp/agentMessageChunk',
+          payload: { sessionId: first.sessionId, text: '回答'.repeat(2000) },
+        });
+        backend.eventBus.emit({
+          type: 'acp/turnFinished',
+          payload: { sessionId: first.sessionId, stopReason: 'end_turn' },
+        });
+        backend.getSessionUsage.mockReturnValue({
+          usedTokens: 0, contextWindow: 1_000_000,
+          inputTokens: 0, outputTokens: 0, cacheReadTokens: null, contextTokensFresh: false,
+        });
+        const now = Date.now();
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 61_000);
+        try {
+          const next = await sendRpc<{ sessionId: string }>(ws, 'next', 'personalAgent/send', {
+            prompt: 'Continue', displayPrompt: 'Continue',
+          });
+          expect(next.sessionId).not.toBe(first.sessionId);
+          const state = await sendRpc<PersonalAgentStatePayload>(ws, 'after', 'personalAgent/get');
+          expect(state.bot?.conversation.id).toBe(initial.bot?.conversation.id);
+          expect(state.session?.turns.some((t) => t.text === 'Remember this')).toBe(true);
+        } finally {
+          clock.mockRestore();
+        }
       })
   );
 

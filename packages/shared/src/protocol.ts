@@ -245,6 +245,8 @@ export function isSameCacheDrop(
 
 export interface ContextUsageState {
   usedTokens: number;
+  /** False when the current turn has no authoritative context-window measurement. */
+  contextTokensFresh?: boolean;
   contextWindow: number;
   inputTokens: number;
   outputTokens: number;

@@ -28,6 +28,7 @@ import {
   AGENT_IDS,
   isAgentId,
   type AgentId,
+  type ContextUsageState,
   type PersistedSession,
   type PersistedTurn,
   type SessionConfigState,
@@ -41,6 +42,48 @@ export const ROLLING_SUMMARY_KEEP_RECENT_TURNS = 12;
 export const ROLLING_SUMMARY_CHUNK_SIZE = 10;
 export const PERSONAL_PAST_CHATS_MAX = 20;
 const MEMORY_FILE_MAX_CHARS = 4000;
+
+/** Soft estimate only: ACP prompt totals and a streaming speed placeholder are not context usage. */
+export function estimateBotContextTokens(
+  usage: ContextUsageState | null | undefined,
+  turns: readonly PersistedTurn[]
+): number {
+  if (
+    usage &&
+    usage.contextTokensFresh !== false &&
+    Number.isFinite(usage.usedTokens) &&
+    usage.usedTokens > 0
+  ) {
+    return usage.usedTokens;
+  }
+  const size = (value: unknown): number => {
+    if (typeof value === 'string') return value.length;
+    try {
+      return JSON.stringify(value)?.length ?? 0;
+    } catch {
+      return 0;
+    }
+  };
+  return Math.ceil(
+    turns.reduce(
+      (sum, turn) =>
+        sum +
+        turn.text.length +
+        (turn.thought?.length ?? 0) +
+        (turn.toolCalls ?? []).reduce(
+          (total, call) =>
+            total +
+            call.title.length +
+            size(call.rawInput) +
+            size(call.rawOutput) +
+            (call.diff?.oldText?.length ?? 0) +
+            (call.diff?.newText.length ?? 0),
+          0
+        ),
+      0
+    ) / 2
+  );
+}
 
 export interface PersonalMemoryFileContext {
   userMd: string | null;
@@ -1435,13 +1478,8 @@ export class PersonalAgentService {
         .store.getSessions()
         .find((s) => s.id === sessionId);
       const policy = this.botStore.policy(profile.id);
-      // Prefer actual provider usage. Without it, a conservative character proxy avoids unbounded sessions.
-      const tokens =
-        usage?.usedTokens ??
-        Math.ceil(
-          (previous?.turns.reduce((sum, t) => sum + t.text.length + (t.thought?.length ?? 0), 0) ??
-            0) / 2
-        );
+      // Prefer fresh provider usage; stream-only and stale ACP data fall back to the transcript.
+      const tokens = estimateBotContextTokens(usage, previous?.turns ?? []);
       const nativeCap =
         usage?.contextWindow && usage.contextWindow > 0
           ? Math.floor(usage.contextWindow * 0.9)
