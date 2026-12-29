@@ -347,9 +347,9 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
           />
         </>
       )}
-          {page() === 'chat' ? <NativeSelectionToolbar selection={selection} onQuote={quote} dismiss={dismissSelection} /> : null}
         </View>
       </View>
+      {page() === 'chat' ? <NativeSelectionToolbar selection={selection} onQuote={quote} dismiss={dismissSelection} /> : null}
       {preview() ? (
         <View class="absolute inset-0 items-center justify-center bg-background/95 p-6 gap-3">
           <Image src={preview()!} class="flex-1 w-full" style={{ objectFit: 'contain' }} />

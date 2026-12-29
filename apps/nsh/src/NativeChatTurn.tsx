@@ -80,8 +80,12 @@ export function NativeChatTurn(props: Props) {
     }
     const value = event.text.trim();
     selected.set(value ? { id: turn().id, text: value } : null);
+    // GTK clears the native selection as soon as an overlay button takes focus,
+    // before its onPress runs. Keep the immutable selection snapshot; outside
+    // presses, a fresh drag, scroll and Escape dismiss it explicitly.
+    if (!value) return;
     const anchor = event.pageBounds ?? ref;
-    props.onSelection(value && anchor ? {
+    props.onSelection(anchor ? {
       turnId: turn().id, sourceId: source, text: value, anchor,
       clear: () => { ref?.clearSelection(); selected.set(null); },
     } : null, source);
@@ -166,6 +170,7 @@ export function NativeChatTurn(props: Props) {
         codeBlockActions={[{ id: 'copy' }]}
         onImagePress={({ image }) => props.onPreview(image.src)}
         onSelectionChange={(event) => reportSelection('message', event, messageRef?.node)}
+        onMouseUp={() => { if (!selectedText()) props.onSelection(null, sourceId('message')); }}
         contextMenu={[
           { id: 'quote', label: 'Quote in chat' },
           { id: 'clarify', label: 'Clarify this' },
