@@ -170,7 +170,8 @@ export class DaemonServer {
           this.personalAgent.handleWorkspaceTurnFinished(
             workspaceKey,
             agentId,
-            event.payload.sessionId
+            event.payload.sessionId,
+            event.payload.stopReason
           );
           this.resolveTurnWaiters(workspaceKey, agentId, event.payload.sessionId);
         } else if (event.type === 'acp/error' && event.payload.sessionId) {
@@ -321,6 +322,7 @@ export class DaemonServer {
         return;
       }
       this.closed = true;
+      this.personalAgent.stopBotScheduler();
       const keepaliveFiber = this.keepaliveFiber;
       this.keepaliveFiber = null;
       if (keepaliveFiber) {
@@ -482,7 +484,7 @@ export class DaemonServer {
     }> = [];
     const personalWorkspaceKey = this.personalAgent.getProfile().workspaceKey;
     for (const ws of this.workspaceManager.list()) {
-      if (ws.workspaceKey === personalWorkspaceKey) {
+      if (ws.workspaceKey === personalWorkspaceKey || this.personalAgent.isBotWorkspace(ws.cwd)) {
         continue;
       }
       seen.add(ws.workspaceKey);
@@ -498,7 +500,7 @@ export class DaemonServer {
     }
     for (const cwd of this.config.knownWorkspaces) {
       const workspaceKey = normalizeWorkspacePath(cwd);
-      if (seen.has(workspaceKey)) {
+      if (seen.has(workspaceKey) || this.personalAgent.isBotWorkspace(cwd)) {
         continue;
       }
       seen.add(workspaceKey);
@@ -1372,6 +1374,7 @@ export class DaemonServer {
   }
 
   public async runKeepaliveTick(): Promise<void> {
+    await this.personalAgent.tickBot();
     const now = Date.now();
     for (const ws of this.workspaceManager.list()) {
       this.syncKeepaliveForWorkspace(ws.workspaceKey);
@@ -1834,6 +1837,10 @@ export class DaemonServer {
         );
       }
 
+      case 'personalAgent/bot': {
+        return this.personalAgent.botCommand(this.decodeRpcParams(method, rawParams));
+      }
+
       case 'personalAgent/get': {
         const params = this.decodeRpcParams(method, rawParams);
         return this.personalAgent.getState(params.personalAgentId);
@@ -1912,7 +1919,9 @@ export class DaemonServer {
 
       case 'personalAgent/approvals/decide': {
         const params = this.decodeRpcParams(method, rawParams);
-        return this.personalAgent.decideApproval(params);
+        const result = await this.personalAgent.decideApproval(params);
+        await this.personalAgent.tickBot();
+        return result;
       }
 
       case 'personalAgent/memories/create': {

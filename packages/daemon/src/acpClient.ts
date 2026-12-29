@@ -95,6 +95,7 @@ export class AgyAcpClient {
     string,
     {
       turnStartedAt: number | null;
+      contextUpdateReceived: boolean;
       totalIn: number;
       totalOut: number;
       totalCacheRead: number;
@@ -400,6 +401,7 @@ export class AgyAcpClient {
       typeof prompt === 'string' ? [{ type: 'text', text: prompt }] : prompt;
     const metrics = this.getOrCreateMetrics(sessionId);
     metrics.turnStartedAt = Date.now();
+    metrics.contextUpdateReceived = false;
     metrics.speed.start(metrics.turnStartedAt);
     try {
       const res = (await conn.agent.request('session/prompt', {
@@ -575,9 +577,11 @@ export class AgyAcpClient {
         break;
       }
       case 'usage_update': {
+        this.getOrCreateMetrics(sessionId).contextUpdateReceived = true;
         const prev = this.sessionUsage.get(sessionId);
         const usage: ContextUsageState = {
           usedTokens: update.used,
+          contextTokensFresh: true,
           contextWindow: update.size,
           inputTokens: prev?.inputTokens ?? 0,
           outputTokens: prev?.outputTokens ?? 0,
@@ -723,6 +727,7 @@ export class AgyAcpClient {
     if (!m) {
       m = {
         turnStartedAt: null,
+        contextUpdateReceived: false,
         totalIn: 0,
         totalOut: 0,
         totalCacheRead: 0,
@@ -742,6 +747,7 @@ export class AgyAcpClient {
     const prev = this.sessionUsage.get(sessionId);
     const updated: ContextUsageState = {
       usedTokens: prev?.usedTokens ?? 0,
+      contextTokensFresh: metrics.contextUpdateReceived,
       contextWindow: prev?.contextWindow ?? 1_048_576,
       inputTokens: prev?.inputTokens ?? metrics.totalIn,
       outputTokens: prev?.outputTokens ?? metrics.totalOut,
@@ -773,8 +779,16 @@ export class AgyAcpClient {
   ): void {
     const metrics = this.getOrCreateMetrics(sessionId);
     metrics.turnStartedAt = null;
+    const contextTokensFresh = metrics.contextUpdateReceived;
+    metrics.contextUpdateReceived = false;
     if (!raw) {
       metrics.speed.reset();
+      const previous = this.sessionUsage.get(sessionId);
+      if (previous && previous.contextTokensFresh !== contextTokensFresh) {
+        const usage = { ...previous, contextTokensFresh };
+        this.sessionUsage.set(sessionId, usage);
+        this.eventBus.emit({ type: 'acp/usageUpdate', payload: { sessionId, usage } });
+      }
       return;
     }
 
@@ -816,7 +830,12 @@ export class AgyAcpClient {
     const durationMs = finalized.durationMs;
 
     const updated: ContextUsageState = {
-      usedTokens: prev?.usedTokens ?? raw.totalTokens ?? turnIn + turnOut,
+      // Prompt response totals are billing/turn metrics, not an ACP usage_update.
+      // Keep the display estimate, but do not mark it as a fresh context measurement.
+      usedTokens: contextTokensFresh
+        ? (prev?.usedTokens ?? 0)
+        : (raw.totalTokens ?? (turnIn + turnOut || prev?.usedTokens || 0)),
+      contextTokensFresh,
       contextWindow: prev?.contextWindow ?? 1_048_576,
       inputTokens: metrics.totalIn,
       outputTokens: metrics.totalOut,

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 import type { PersistedTurn } from '@vscode-chat/shared/protocol';
 import { AgyAcpClient, type AcpEvent } from '../src/acpClient.js';
@@ -117,6 +117,44 @@ describe('AgyAcpClient protocol parsing', () => {
     });
     expect(client.getAvailableCommands()).toHaveLength(2);
     client.dispose();
+  });
+
+  it('distinguishes live speed and prompt totals from fresh context usage', () => {
+    const { client, access } = createClient();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      access.emitSessionUpdate('s1', {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'First chunk' },
+      });
+      now.mockReturnValue(2000);
+      access.emitSessionUpdate('s1', {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'Second chunk' },
+      });
+      expect(client.getSessionUsage('s1')).toMatchObject({
+        usedTokens: 0, contextTokensFresh: false,
+      });
+      access.applyPromptResponseUsage('s1', { totalTokens: 65535 });
+      expect(client.getSessionUsage('s1')).toMatchObject({
+        usedTokens: 65535, contextTokensFresh: false,
+      });
+
+      access.emitSessionUpdate('s1', { sessionUpdate: 'usage_update', used: 2000, size: 1000000 });
+      access.applyPromptResponseUsage('s1', { totalTokens: 70000 });
+      expect(client.getSessionUsage('s1')).toMatchObject({
+        usedTokens: 2000, contextTokensFresh: true,
+      });
+
+      // Another turn has no context update or prompt usage: retain the display value, not freshness.
+      access.applyPromptResponseUsage('s1');
+      expect(client.getSessionUsage('s1')).toMatchObject({
+        usedTokens: 2000, contextTokensFresh: false,
+      });
+    } finally {
+      now.mockRestore();
+      client.dispose();
+    }
   });
 
   it('tracks cumulative usage and detects cache drops across turns', () => {

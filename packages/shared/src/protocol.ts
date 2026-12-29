@@ -245,6 +245,8 @@ export function isSameCacheDrop(
 
 export interface ContextUsageState {
   usedTokens: number;
+  /** False when the current turn has no authoritative context-window measurement. */
+  contextTokensFresh?: boolean;
   contextWindow: number;
   inputTokens: number;
   outputTokens: number;
@@ -327,7 +329,10 @@ export interface HostInitPayload {
 export type ExtensionToWebviewMessage =
   | { type: 'host/init'; payload: HostInitPayload }
   | { type: 'host/pong'; payload: { timestamp: number } }
-  | { type: 'host/sessionsUpdated'; payload: { activeSessionId?: string | null; sessions: PersistedSession[] } }
+  | {
+      type: 'host/sessionsUpdated';
+      payload: { activeSessionId?: string | null; sessions: PersistedSession[] };
+    }
   | { type: 'host/historySessionsUpdated'; payload: { sessions: HistorySessionSummary[] } }
   | {
       type: 'host/activeSessionChanged';
@@ -358,11 +363,20 @@ export type ExtensionToWebviewMessage =
   | { type: 'host/slashItemsUpdated'; payload: { agentId?: AgentId; items: SlashCommandItem[] } }
   | { type: 'host/settingsUpdated'; payload: { settings: ChatUiSettings } }
   | { type: 'host/focusComposer' }
-  | { type: 'acp/connectionState'; payload: { agentId?: AgentId; state: AcpConnectionState; error?: string } }
+  | {
+      type: 'acp/connectionState';
+      payload: { agentId?: AgentId; state: AcpConnectionState; error?: string };
+    }
   | { type: 'acp/availableCommands'; payload: { agentId?: AgentId; items: SlashCommandItem[] } }
   | { type: 'acp/sessionCreated'; payload: { sessionId: string } }
-  | { type: 'acp/sessionConfig'; payload: { agentId?: AgentId; sessionId?: string; config: SessionConfigState } }
-  | { type: 'acp/usageUpdate'; payload: { agentId?: AgentId; sessionId: string; usage: ContextUsageState } }
+  | {
+      type: 'acp/sessionConfig';
+      payload: { agentId?: AgentId; sessionId?: string; config: SessionConfigState };
+    }
+  | {
+      type: 'acp/usageUpdate';
+      payload: { agentId?: AgentId; sessionId: string; usage: ContextUsageState };
+    }
   | { type: 'acp/agentMessageChunk'; payload: AcpTextChunkPayload }
   | { type: 'acp/agentThoughtChunk'; payload: AcpTextChunkPayload }
   | { type: 'acp/toolCall'; payload: AcpToolCallPayload }
@@ -374,8 +388,14 @@ export type WebviewToExtensionMessage =
   | { type: 'webview/ping' }
   | { type: 'webview/openTab' }
   | { type: 'webview/openSettings' }
-  | { type: 'webview/openDiff'; payload: { path: string; oldText?: string | null; newText: string; title?: string } }
-  | { type: 'webview/openFile'; payload: { path: string; line?: number | null; endLine?: number | null } }
+  | {
+      type: 'webview/openDiff';
+      payload: { path: string; oldText?: string | null; newText: string; title?: string };
+    }
+  | {
+      type: 'webview/openFile';
+      payload: { path: string; line?: number | null; endLine?: number | null };
+    }
   | { type: 'webview/searchFiles'; payload: { query: string } }
   | {
       type: 'webview/resolveDroppedFiles';
@@ -390,7 +410,10 @@ export type WebviewToExtensionMessage =
   | { type: 'acp/newSession' }
   | { type: 'acp/switchSession'; payload: { sessionId: string; agentId?: AgentId } }
   | { type: 'acp/deleteSession'; payload: { sessionId: string; agentId?: AgentId } }
-  | { type: 'acp/setConfigOption'; payload: { sessionId?: string; configId: string; value: string } }
+  | {
+      type: 'acp/setConfigOption';
+      payload: { sessionId?: string; configId: string; value: string };
+    }
   | {
       type: 'acp/sendPrompt';
       payload: {
@@ -434,4 +457,40 @@ export function formatPersonalAgentTurnText(text: string, isStreaming?: boolean)
   }
 
   return formatted.trim();
+}
+
+/** Derived display-only receipts. They are not sent back as model messages. */
+export function botReceiptTurns(
+  snapshot: import('./personalBot.js').BotSnapshot | undefined
+): PersistedTurn[] {
+  if (!snapshot) return [];
+  const dividers = snapshot.conversation.segments
+    .slice(1)
+    .filter((s) => s.startedAt)
+    .map((s) => ({
+      id: 'bot-divider:' + s.agentId + ':' + s.sessionId,
+      role: 'assistant' as const,
+      createdAt: s.startedAt!,
+      completedAt: s.startedAt!,
+      text: `Context renewed · ${s.agentId.toUpperCase()} · History retained`,
+    }));
+  const receipts = snapshot.runs
+    .filter((r) => r.conversationId === snapshot.conversation.id)
+    .flatMap((r) => {
+      const entries =
+        r.receipts ??
+        (r.finishedAt !== null && r.status !== 'running' && r.status !== 'queued'
+          ? [{ at: r.finishedAt, status: r.status, result: r.result, error: r.error }]
+          : []);
+      return entries
+        .filter((e) => e.result?.trim() !== '(no update)')
+        .map((e, i) => ({
+          id: `bot-receipt:${r.id}:${i}`,
+          role: 'assistant' as const,
+          createdAt: e.at,
+          completedAt: e.at,
+          text: `**Background · ${r.title}** · ${e.status}\n\n${e.result ?? e.error ?? 'Run ended.'}`,
+        }));
+    });
+  return [...dividers, ...receipts];
 }

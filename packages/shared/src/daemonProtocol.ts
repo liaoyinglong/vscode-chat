@@ -1,4 +1,11 @@
 import { Schema } from 'effect';
+import {
+  BotCommandSchema,
+  type BotCommand,
+  type BotCommandResult,
+  type BotSnapshot,
+} from './personalBot.js';
+export * from './personalBot.js';
 import type {
   AcpConnectionState,
   AcpTextChunkPayload,
@@ -68,11 +75,20 @@ export interface DaemonHealthResponse {
 }
 
 export type DaemonBroadcastEvent =
-  | { type: 'acp/connectionState'; payload: { agentId?: AgentId; state: AcpConnectionState; error?: string } }
+  | {
+      type: 'acp/connectionState';
+      payload: { agentId?: AgentId; state: AcpConnectionState; error?: string };
+    }
   | { type: 'acp/availableCommands'; payload: { agentId?: AgentId; items: SlashCommandItem[] } }
   | { type: 'acp/sessionCreated'; payload: { agentId?: AgentId; sessionId: string } }
-  | { type: 'acp/sessionConfig'; payload: { agentId?: AgentId; sessionId?: string; config: SessionConfigState } }
-  | { type: 'acp/usageUpdate'; payload: { agentId?: AgentId; sessionId: string; usage: ContextUsageState } }
+  | {
+      type: 'acp/sessionConfig';
+      payload: { agentId?: AgentId; sessionId?: string; config: SessionConfigState };
+    }
+  | {
+      type: 'acp/usageUpdate';
+      payload: { agentId?: AgentId; sessionId: string; usage: ContextUsageState };
+    }
   | { type: 'acp/agentMessageChunk'; payload: AcpTextChunkPayload }
   | { type: 'acp/agentThoughtChunk'; payload: AcpTextChunkPayload }
   | { type: 'acp/toolCall'; payload: AcpToolCallPayload }
@@ -92,7 +108,10 @@ export type DaemonBroadcastEvent =
         agentMessageFrom?: AgentMessageFrom;
       };
     }
-  | { type: 'daemon/keepaliveStatus'; payload: { sessionId: string; status: KeepaliveSessionStatus } }
+  | {
+      type: 'daemon/keepaliveStatus';
+      payload: { sessionId: string; status: KeepaliveSessionStatus };
+    }
   | {
       type: 'daemon/keepaliveCapped';
       payload: {
@@ -104,13 +123,16 @@ export type DaemonBroadcastEvent =
       };
     }
   | { type: 'daemon/configUpdated'; payload: { config: DaemonConfigPayload } }
-  | { type: 'daemon/quotaUpdated'; payload: { quotas: Partial<Record<'gemini' | 'claude_gpt', UsageQuotaState>> } }
+  | {
+      type: 'daemon/quotaUpdated';
+      payload: { quotas: Partial<Record<'gemini' | 'claude_gpt', UsageQuotaState>> };
+    }
   | { type: 'daemon/focusSession'; payload: { agentId: AgentId; sessionId: string } }
   | {
       type: 'daemon/personalAgentUpdated';
       payload: {
         personalAgentId: string;
-        reason: 'profile' | 'tasks' | 'approvals' | 'memories' | 'session';
+        reason: 'profile' | 'tasks' | 'approvals' | 'memories' | 'session' | 'bot';
       };
     };
 
@@ -258,6 +280,7 @@ export interface PersonalAgentStatePayload {
   events: PersonalAgentMilestoneEvent[];
   summaries: PersonalConversationSummary[];
   pastChats?: PersonalPastChatItem[];
+  bot?: BotSnapshot;
 }
 
 export type DaemonRpcMethod =
@@ -304,7 +327,8 @@ export type DaemonRpcMethod =
   | 'personalAgent/approvals/decide'
   | 'personalAgent/memories/create'
   | 'personalAgent/memories/delete'
-  | 'personalAgent/summaries/compact';
+  | 'personalAgent/summaries/compact'
+  | 'personalAgent/bot';
 
 export interface DaemonLanInfoPayload {
   lanEnabled: boolean;
@@ -445,6 +469,7 @@ export interface DaemonRpcRequestMap {
   };
   'personalAgent/memories/delete': { id: string };
   'personalAgent/summaries/compact': { personalAgentId?: string };
+  'personalAgent/bot': BotCommand;
 }
 
 export interface DaemonRpcResponseMap {
@@ -511,6 +536,7 @@ export interface DaemonRpcResponseMap {
   };
   'pairing/revokeToken': { ok: true; id: string };
   'personalAgent/get': PersonalAgentStatePayload;
+  'personalAgent/bot': BotCommandResult;
   'personalAgent/updateProfile': { profile: PersonalAgentProfile };
   'personalAgent/send': { ok: true; sessionId: string };
   'personalAgent/cancel': { ok: true };
@@ -664,6 +690,7 @@ export const DaemonRpcRequestSchemas = {
   'pairing/createToken': Schema.Struct({ label: Schema.optional(Schema.String) }),
   'pairing/revokeToken': Schema.Struct({ id: Schema.String.check(Schema.isMinLength(1)) }),
   'personalAgent/get': PersonalAgentIdParamsSchema,
+  'personalAgent/bot': BotCommandSchema,
   'personalAgent/updateProfile': Schema.Struct({
     personalAgentId: Schema.optional(Schema.String),
     name: Schema.optional(Schema.String),
@@ -768,6 +795,7 @@ export const DaemonRpcMethodSchema = Schema.Literals([
   'pairing/createToken',
   'pairing/revokeToken',
   'personalAgent/get',
+  'personalAgent/bot',
   'personalAgent/updateProfile',
   'personalAgent/send',
   'personalAgent/cancel',

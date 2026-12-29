@@ -4,7 +4,13 @@ import {
   applyPersonalAgentLiveEvent,
   type PersonalAgentStatePayload,
 } from '@vscode-chat/client-core';
-import type { DaemonBroadcastEvent } from '@vscode-chat/shared/daemonProtocol';
+import type {
+  DaemonBroadcastEvent,
+  BotCommand,
+  BotCommandResult,
+  BotRun,
+  BotRoutine,
+} from '@vscode-chat/shared/daemonProtocol';
 import { PersonalAgentNativeView } from '../src/PersonalAgentNativeView';
 import type { NativeImageAttachment } from '../src/NativeChatComposer';
 
@@ -69,7 +75,114 @@ const state = signal<PersonalAgentStatePayload>({
   memories: [],
   events: [],
   summaries: [],
+  bot: {
+    conversation: {
+      id: 'home',
+      title: 'Personal Agent',
+      createdAt: 1760000000000,
+      updatedAt: 1760000000000,
+      segments: [{ agentId: 'pi', sessionId: 'fixture', startedAt: 1760000000000 }],
+    },
+    conversations: [],
+    contextPolicy: { maxTokens: 64000, agyIdleMinutes: 5, idleMinTokens: 16000 },
+    runs: [
+      {
+        id: 'done',
+        conversationId: 'home',
+        title: 'Daily workspace review',
+        prompt: 'Read changes',
+        agentId: 'omp',
+        status: 'done',
+        workspaceCwd: '/bot/runs/done',
+        sessionId: 'worker',
+        routineId: null,
+        requestId: 'done',
+        createdAt: 1759999998000,
+        startedAt: 1759999999000,
+        finishedAt: 1759999999990,
+        result: 'Reviewed 3 PRs. Two need your approval.',
+        error: null,
+        approvalIds: [],
+      },
+    ],
+    routines: [
+      {
+        id: 'routine',
+        conversationId: 'home',
+        title: 'Daily Jira review',
+        prompt: 'Read assigned tickets',
+        agentId: 'pi',
+        schedule: { kind: 'daily', hour: 18, minute: 0, timeZone: 'Asia/Shanghai' },
+        enabled: true,
+        nextRunAt: 1760001000000,
+        lastRunAt: null,
+      },
+    ],
+  },
 });
+
+async function botCommand(command: BotCommand): Promise<BotCommandResult> {
+  const bot = state().bot!;
+  if (command.action === 'dispatch') {
+    const run: BotRun = {
+      id: 'run-' + bot.runs.length,
+      conversationId: bot.conversation.id,
+      title: command.title,
+      prompt: command.prompt,
+      agentId: 'pi',
+      status: 'queued',
+      workspaceCwd: '/bot/runs/new',
+      sessionId: null,
+      routineId: null,
+      requestId: 'new',
+      createdAt: Date.now(),
+      startedAt: null,
+      finishedAt: null,
+      result: null,
+      error: null,
+      approvalIds: [],
+    };
+    state.update((s) => ({ ...s, bot: { ...bot, runs: [run, ...bot.runs] } }));
+  }
+  if (command.action === 'routineControl')
+    state.update((s) => ({
+      ...s,
+      bot: {
+        ...bot,
+        routines: bot.routines.map((r) =>
+          r.id === command.id ? { ...r, enabled: command.operation === 'resume' } : r
+        ),
+      },
+    }));
+  if (command.action === 'contextPolicy')
+    state.update((s) => ({
+      ...s,
+      bot: {
+        ...bot,
+        contextPolicy: {
+          maxTokens: command.maxTokens,
+          agyIdleMinutes: command.agyIdleMinutes,
+          idleMinTokens: command.idleMinTokens,
+        },
+      },
+    }));
+  if (command.action === 'search' || command.action === 'history')
+    return {
+      bot,
+      messages: [
+        {
+          id: 'older-message',
+          conversationId: 'home',
+          sessionId: 'old',
+          agentId: 'agy',
+          role: 'user',
+          text: 'Cache key: GET and POST must remain distinct.',
+          createdAt: 1759900000000,
+        },
+      ],
+    };
+  return { bot: state().bot! };
+}
 
 function emit(event: DaemonBroadcastEvent) {
   state.set(
@@ -169,10 +282,25 @@ mount(() => (
         })
       }
       onNewChat={async (prompt, images) => {
-        state.update((s) => ({ ...s, session: { ...s.session!, turns: [] } }));
+        state.update((s) => ({
+          ...s,
+          bot: {
+            ...s.bot!,
+            conversation: {
+              ...s.bot!.conversation,
+              segments: [
+                ...s.bot!.conversation.segments,
+                { agentId: s.profile.backendAgentId, sessionId: 'next', startedAt: Date.now() },
+              ],
+            },
+          },
+        }));
         if (prompt || images?.length) await send(prompt ?? '', images);
       }}
       onSwitchChat={async () => {}}
+      onBot={botCommand}
+      onDecideApproval={async () => {}}
+      onManage={async () => {}}
       onConfig={async (id, value) =>
         state.update((s) => ({
           ...s,

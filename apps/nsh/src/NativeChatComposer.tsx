@@ -221,7 +221,7 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
               );
             }
           }}
-          placeholder="Ask anything…  /new to start a new chat"
+          placeholder="Ask anything…"
         />
         {error() ? <Text class="px-2 text-xs text-destructive">{error()}</Text> : null}
         <View class="flex-row items-center justify-between gap-2 px-1">
