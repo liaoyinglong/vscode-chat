@@ -482,9 +482,8 @@ export class DaemonServer {
       isActive: boolean;
       sessionCount: number;
     }> = [];
-    const personalWorkspaceKey = this.personalAgent.getProfile().workspaceKey;
     for (const ws of this.workspaceManager.list()) {
-      if (ws.workspaceKey === personalWorkspaceKey || this.personalAgent.isBotWorkspace(ws.cwd)) {
+      if (this.isPersonalOrBotWorkspace(ws)) {
         continue;
       }
       seen.add(ws.workspaceKey);
@@ -1343,6 +1342,11 @@ export class DaemonServer {
     return delivered;
   }
 
+  private isPersonalOrBotWorkspace(ws: { workspaceKey: string; cwd: string }): boolean {
+    const personalWorkspaceKey = this.personalAgent.getProfile().workspaceKey;
+    return ws.workspaceKey === personalWorkspaceKey || this.personalAgent.isBotWorkspace(ws.cwd);
+  }
+
   private findWorkspaceByKey(workspaceKey: string) {
     return this.workspaceManager.list().find((w) => w.workspaceKey === workspaceKey);
   }
@@ -1350,6 +1354,10 @@ export class DaemonServer {
   private syncKeepaliveForWorkspace(workspaceKey: string): void {
     const ws = this.findWorkspaceByKey(workspaceKey);
     if (!ws) {
+      return;
+    }
+    if (this.isPersonalOrBotWorkspace(ws)) {
+      ws.syncKeepaliveOpenSessions([]);
       return;
     }
     const openMap = new Map<string, OpenSessionDescriptor>();
@@ -1377,6 +1385,10 @@ export class DaemonServer {
     await this.personalAgent.tickBot();
     const now = Date.now();
     for (const ws of this.workspaceManager.list()) {
+      if (this.isPersonalOrBotWorkspace(ws)) {
+        ws.syncKeepaliveOpenSessions([]);
+        continue;
+      }
       this.syncKeepaliveForWorkspace(ws.workspaceKey);
 
       for (const notice of ws.keepalive.consumeNewlyCapped()) {

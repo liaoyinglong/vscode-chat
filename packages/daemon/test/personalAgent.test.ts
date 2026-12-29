@@ -1151,4 +1151,80 @@ describe('Personal Agent Daemon WS integration', () => {
         expect(done.bot.runs.find((x) => x.id === run.id)?.result).toBe('Scheduled result');
       })
   );
+  it.live(
+    'skips keepalive pings for personal agent workspaces while still pinging regular workspaces',
+    () =>
+      withPersonalAgentWs(async (ws) => {
+        const projectDir = makeTempDir('dune-pa-regular-ws-');
+        await sendRpc(ws, 'cfg-ka', 'dashboard/updateConfig', {
+          keepaliveAgents: ['agy'],
+          keepaliveIntervalSeconds: 30,
+          keepaliveMaxDurationMinutes: 60,
+        });
+
+        const initial = await sendRpc<PersonalAgentStatePayload>(ws, 'pa-init', 'personalAgent/get');
+        const paSent = await sendRpc<{ ok: true; sessionId: string }>(
+          ws,
+          'pa-send',
+          'personalAgent/send',
+          { prompt: 'Hello personal agent', displayPrompt: 'Hello personal agent' }
+        );
+        const paBackend = registry.find('agy', initial.profile.workspaceCwd)!;
+        paBackend.eventBus.emit({
+          type: 'acp/turnFinished',
+          payload: { sessionId: paSent.sessionId, stopReason: 'end_turn' },
+        });
+        ws.send(
+          JSON.stringify({
+            type: 'subscribe',
+            clientPanelId: 'panel-pa',
+            cwd: initial.profile.workspaceCwd,
+            agentId: 'agy',
+            sessionId: paSent.sessionId,
+          })
+        );
+
+        const created = await sendRpc<{ session: { id: string } }>(
+          ws,
+          'proj-create',
+          'sessions/create',
+          {
+            cwd: projectDir,
+            agentId: 'agy',
+          }
+        );
+        const projectSessionId = created.session.id;
+        await sendRpc(ws, 'proj-send', 'prompt/send', {
+          cwd: projectDir,
+          agentId: 'agy',
+          sessionId: projectSessionId,
+          prompt: 'Hello project',
+          displayPrompt: 'Hello project',
+        });
+        const projectBackend = registry.find('agy', projectDir)!;
+        projectBackend.eventBus.emit({
+          type: 'acp/turnFinished',
+          payload: { sessionId: projectSessionId, stopReason: 'end_turn' },
+        });
+        ws.send(
+          JSON.stringify({
+            type: 'subscribe',
+            clientPanelId: 'panel-proj',
+            cwd: projectDir,
+            agentId: 'agy',
+            sessionId: projectSessionId,
+          })
+        );
+
+        const now = Date.now();
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 60_000);
+        try {
+          await waitUntil(() => projectBackend.sendPrompt.mock.calls.length === 2);
+          expect(projectBackend.sendPrompt.mock.calls[1]![1]).toContain('[keepalive 1/');
+          expect(paBackend.sendPrompt.mock.calls).toHaveLength(1);
+        } finally {
+          clock.mockRestore();
+        }
+      })
+  );
 });
