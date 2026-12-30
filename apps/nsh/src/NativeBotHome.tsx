@@ -20,6 +20,7 @@ import {
   sameFocus,
   type BotFocus,
   type BotPage,
+  type ProjectRepoGroup,
   type ProjectSessionItem,
 } from './botNavigation';
 
@@ -35,6 +36,8 @@ interface Props {
   renew?: () => Promise<void>;
   projectSessions?: () => ProjectSessionItem[];
   onSelectProjectSession?: (session: ProjectSessionItem) => void;
+  archivedRepos?: () => ProjectRepoGroup[];
+  onRestoreRepo?: (repoKey: string) => void;
 }
 const button = 'rounded-lg bg-muted px-3 py-2 text-xs font-medium text-foreground hover:bg-accent';
 const primary = 'rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-40';
@@ -627,6 +630,25 @@ export function NativeBotHome(props: Props) {
                 Import existing archived history
               </Button>
               {info() ? <Text class={muted}>{info()}</Text> : null}
+              <Text class={heading}>Archived projects</Text>
+              {(props.archivedRepos?.() ?? []).length === 0 ? (
+                <Text class={muted}>No archived projects. Right-click a project in the sidebar to hide it.</Text>
+              ) : (
+                <View class="gap-1.5">
+                  {props.archivedRepos!().map((repo) => (
+                    <View class="flex-row items-center justify-between gap-2 rounded-xl bg-card px-3.5 py-2.5">
+                      <Text class="text-xs font-medium text-foreground">{repo.repoName}</Text>
+                      <Button
+                        testID={`restore-repo-${repo.repoName}`}
+                        class={button}
+                        onPress={() => props.onRestoreRepo?.(repo.repoKey)}
+                      >
+                        Restore
+                      </Button>
+                    </View>
+                  ))}
+                </View>
+              )}
               <Text class={heading}>Bot home</Text>
               <View selectable>
                 <Text class={muted}>{props.state()?.profile.workspaceCwd ?? ''}</Text>

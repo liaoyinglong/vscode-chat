@@ -10,14 +10,21 @@ import {
 } from '@vscode-chat/shared/protocol';
 import { NativeBotHome } from './NativeBotHome';
 import { NativeBotSidebar } from './NativeBotSidebar';
+import { NativeNewChatView } from './NativeNewChatView';
 import { NativeSelectionToolbar, type SelectedFragment } from './NativeSelectionToolbar';
 import {
   groupWorkspacesByRepo,
   type BotFocus,
   type BotPage,
   type ProjectSessionItem,
+  type ProjectSortMode,
   type ProjectWorktreeItem,
 } from './botNavigation';
+import {
+  formatKeepaliveTimeRange,
+  formatPingDuration,
+  groupNativeTimelineItems,
+} from './timelineItems';
 import type {
   BotCommand,
   BotCommandResult,
@@ -58,6 +65,9 @@ export interface PersonalAgentNativeViewProps {
   onCancelProject?: () => Promise<void>;
   onProjectConfig?: (id: string, value: string) => Promise<void>;
   onSwitchProjectBackend?: (id: AgentId) => Promise<void>;
+  archivedRepoKeys?: () => ReadonlySet<string>;
+  onArchiveRepo?: (repoKey: string) => void;
+  onRestoreRepo?: (repoKey: string) => void;
   onSwitchBackend: (id: AgentId) => Promise<void>;
   busy: () => boolean;
   onSend: (prompt: string, images?: NativeImageAttachment[]) => Promise<void>;
@@ -89,13 +99,39 @@ const FOLLOW_UPS = [
 
 export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
   const promptInput = signal('');
+  const launcherInput = signal('');
   const focusInput = signal(false);
   const images = signal<NativeImageAttachment[]>([]);
+  const launcherImages = signal<NativeImageAttachment[]>([]);
   const preview = signal<string | null>(null);
   const page = signal<BotPage>('chat');
   const focus = signal<BotFocus | null>(null);
   const selection = signal<SelectedFragment | null>(null);
+  const sidebarOpen = signal(true);
+  const sidebarWidth = signal(244);
+  const sortMode = signal<ProjectSortMode>('recent');
+  const localArchived = signal<string[]>([]);
+  const expandedKeepalive = signal<Record<string, boolean>>({});
+  const expandedThoughts = signal<Record<string, boolean>>({});
+  const expandedTools = signal<Record<string, boolean>>({});
+  const expandedToolDetails = signal<Record<string, boolean>>({});
+  let dragState: { startX: number; startWidth: number } | null = null;
+  const MIN_SIDEBAR_WIDTH = 188;
+  const MAX_SIDEBAR_WIDTH = 360;
   const compact = () => windowSize().width < 720;
+
+  const archivedRepoKeySet = (): ReadonlySet<string> =>
+    props.archivedRepoKeys ? props.archivedRepoKeys() : new Set(localArchived());
+
+  const archiveRepo = (repoKey: string) => {
+    if (props.onArchiveRepo) props.onArchiveRepo(repoKey);
+    else localArchived.update((prev) => (prev.includes(repoKey) ? prev : [...prev, repoKey]));
+  };
+
+  const restoreRepo = (repoKey: string) => {
+    if (props.onRestoreRepo) props.onRestoreRepo(repoKey);
+    else localArchived.update((prev) => prev.filter((k) => k !== repoKey));
+  };
 
   function dismissSelection() {
     const previous = selection();
@@ -119,6 +155,7 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
   }
 
   keymap.bind('mod+k', () => navigate('history'));
+  keymap.bind('mod+\\', () => sidebarOpen.update((v) => !v));
 
   const nearEnd = signal(true);
   const localSending = signal(false);
@@ -164,12 +201,19 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
     );
   };
 
+  const groupedProjects = () =>
+    groupWorkspacesByRepo(props.workspaces?.() ?? [], props.dashboard()?.sessions ?? [], {
+      sortMode: sortMode(),
+      archivedRepoKeys: archivedRepoKeySet(),
+    });
+
+  const timelineItems = () => groupNativeTimelineItems(turns());
+
   const allProjectSessions = () => {
-    const grouped = groupWorkspacesByRepo(
-      props.workspaces?.() ?? [],
-      props.dashboard()?.sessions ?? []
+    const grouped = groupedProjects();
+    return [...grouped.repos, ...grouped.archivedRepos].flatMap((r) =>
+      r.worktrees.flatMap((w) => w.sessions)
     );
-    return grouped.repos.flatMap((r) => r.worktrees.flatMap((w) => w.sessions));
   };
 
   async function handleSelectProject(session: ProjectSessionItem) {
@@ -263,19 +307,21 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
   const headerTitle = () =>
     isProjectView()
       ? props.activeProject!()!.title || 'Untitled session'
-      : page() === 'chat'
-        ? 'Main chat'
-        : page() === 'runs'
-          ? 'Today'
-          : page() === 'routines'
-            ? 'Settings · Routines'
-            : page() === 'history'
-              ? 'Search'
-              : page() === 'items'
-                ? 'Settings · Items'
-                : page() === 'memory'
-                  ? 'Settings · Memory'
-                  : 'Settings';
+      : page() === 'new-chat'
+        ? 'New chat'
+        : page() === 'chat'
+          ? 'Main chat'
+          : page() === 'runs'
+            ? 'Today'
+            : page() === 'routines'
+              ? 'Settings · Routines'
+              : page() === 'history'
+                ? 'Search'
+                : page() === 'items'
+                  ? 'Settings · Items'
+                  : page() === 'memory'
+                    ? 'Settings · Memory'
+                    : 'Settings';
 
   const sidebar = (isCompact: boolean) => (
     <NativeBotSidebar
@@ -302,41 +348,91 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
       onSelectProjectSession={(session) => void handleSelectProject(session)}
       onNewProjectSession={(wt, repoName) => void handleNewProject(wt, repoName)}
       onAddWorkspace={props.onAddWorkspace ? () => void props.onAddWorkspace!() : undefined}
+      sortMode={sortMode}
+      onChangeSortMode={(mode) => sortMode.set(mode)}
+      archivedRepoKeys={archivedRepoKeySet}
+      onArchiveRepo={archiveRepo}
       onDashboard={props.onDashboard}
       onSync={props.onSync}
       syncing={props.syncing}
       compact={isCompact}
+      width={sidebarWidth}
+      onToggleSidebar={() => sidebarOpen.update((v) => !v)}
     />
   );
 
+  const showDesktopSidebar = () => !compact() && sidebarOpen();
+
   return (
-    <View class="flex-1 bg-sidebar">
+    <View
+      class="flex-1 bg-sidebar"
+      onMouseMove={(e) => {
+        if (!dragState) return;
+        const next = Math.round(dragState.startWidth + (e.pagePosition.x - dragState.startX));
+        sidebarWidth.set(Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, next)));
+      }}
+      onMouseUp={() => {
+        dragState = null;
+      }}
+    >
       {compact() ? sidebar(true) : null}
       <View class="flex-1 min-h-0 flex-row">
-        {!compact() ? sidebar(false) : null}
-        {/* Floating rounded card surface for all views */}
+        {showDesktopSidebar() ? (
+          <>
+            {sidebar(false)}
+            <View
+              testID="sidebar-resize-handle"
+              class="w-[6px] shrink-0 items-center justify-center hover:bg-border/40"
+              style={{ cursor: 'col-resize' }}
+              onPressDown={(e) => {
+                dragState = { startX: e.pagePosition.x, startWidth: sidebarWidth() };
+              }}
+            />
+          </>
+        ) : null}
+        {/* Floating rounded card surface without double outer border */}
         <View
-          class={`flex-1 min-w-0 min-h-0 bg-background rounded-2xl border border-sidebar-border shadow-sm overflow-hidden ${
-            compact() ? 'mx-1.5 mb-1.5 mt-1' : 'mr-2.5 mt-2 mb-2.5'
+          class={`flex-1 min-w-0 min-h-0 bg-background rounded-2xl shadow-sm overflow-hidden ${
+            compact()
+              ? 'mx-1.5 mb-1.5 mt-1'
+              : showDesktopSidebar()
+                ? 'mr-2 mt-1.5 mb-2'
+                : 'mx-2 mt-1.5 mb-2'
           }`}
         >
-          <TitleBar class={`${isProjectView() ? 'h-[54px]' : 'h-[46px]'} flex-row items-center justify-between px-5`}>
-            <View class="flex-1 min-w-0 gap-0.5">
-              <View class="flex-row items-center gap-2">
-                {page() === 'chat' ? <BotIcon name="chat" size={15} /> : null}
-                <Text class="text-sm font-semibold text-foreground" style={{ numberOfLines: 1 }}>
-                  {headerTitle()}
-                </Text>
-              </View>
-              {isProjectView() ? (
-                <View class="flex-row items-center gap-1.5">
-                  <BotIcon name="folder" size={11} />
-                  <Text class="font-mono text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
-                    {props.activeProject!()!.repoName}
-                    {props.activeProject!()!.branch ? ` / ${props.activeProject!()!.branch}` : ''}
+          <TitleBar
+            class={`${isProjectView() ? 'h-[54px]' : 'h-[46px]'} flex-row items-center justify-between pr-5 ${
+              !compact() && !sidebarOpen() ? 'pl-[78px]' : 'pl-5'
+            }`}
+          >
+            <View class="flex-row items-center gap-2 flex-1 min-w-0">
+              {!compact() && !sidebarOpen() ? (
+                <Button
+                  testID="sidebar-toggle"
+                  accessibilityLabel="Expand sidebar (Cmd/Ctrl+\\)"
+                  class="rounded-md p-1.5 text-muted-foreground hover:bg-muted shrink-0"
+                  onPress={() => sidebarOpen.set(true)}
+                >
+                  <BotIcon name="sidebar" size={15} />
+                </Button>
+              ) : null}
+              <View class="flex-1 min-w-0 gap-0.5">
+                <View class="flex-row items-center gap-2">
+                  {page() === 'chat' ? <BotIcon name="chat" size={15} /> : null}
+                  <Text class="text-sm font-semibold text-foreground" style={{ numberOfLines: 1 }}>
+                    {headerTitle()}
                   </Text>
                 </View>
-              ) : null}
+                {isProjectView() ? (
+                  <View class="flex-row items-center gap-1.5">
+                    <BotIcon name="folder" size={11} />
+                    <Text class="font-mono text-[11px] text-muted-foreground" style={{ numberOfLines: 1 }}>
+                      {props.activeProject!()!.repoName}
+                      {props.activeProject!()!.branch ? ` / ${props.activeProject!()!.branch}` : ''}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
             </View>
             <View class="flex-row items-center gap-2 shrink-0">
               {isProjectView() && props.onNewProjectSession ? (
@@ -373,7 +469,43 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
             </View>
           </TitleBar>
 
-          {!isChatSurface() && props.onBot && props.onDecideApproval ? (
+          {page() === 'new-chat' ? (
+            <NativeNewChatView
+              repos={() => groupedProjects().repos}
+              archivedRepos={() => groupedProjects().archivedRepos}
+              initialRepoKey={() => {
+                const proj = props.activeProject?.();
+                if (!proj) return groupedProjects().repos[0]?.repoKey ?? null;
+                const match = [...groupedProjects().repos, ...groupedProjects().archivedRepos].find(
+                  (r) => r.worktrees.some((w) => w.workspaceKey === proj.workspaceKey)
+                );
+                return match?.repoKey ?? groupedProjects().repos[0]?.repoKey ?? null;
+              }}
+              initialWorktreeKey={() => props.activeProject?.()?.workspaceKey ?? null}
+              draft={launcherInput}
+              setDraft={(text) => launcherInput.set(text)}
+              focusRequested={focusInput}
+              onFocusHandled={() => focusInput.set(false)}
+              images={launcherImages}
+              addImages={(added) => launcherImages.update((current) => [...current, ...added])}
+              removeImage={(id) =>
+                launcherImages.update((current) => current.filter((img) => img.id !== id))
+              }
+              busy={busy}
+              config={() => props.state()?.sessionConfig ?? null}
+              backend={() => props.state()?.profile.backendAgentId ?? 'agy'}
+              onSwitchBackend={props.onSwitchBackend}
+              onConfig={props.onConfig}
+              onPreview={(url) => preview.set(url)}
+              onOpenFolder={props.onAddWorkspace}
+              onStartSession={async (wt, repoName, repoKey, wasArchived, prompt, imgs) => {
+                if (wasArchived) restoreRepo(repoKey);
+                await handleNewProject(wt, repoName);
+                launcherImages.set([]);
+                await props.onSendProject?.(prompt, imgs);
+              }}
+            />
+          ) : !isChatSurface() && props.onBot && props.onDecideApproval ? (
             <NativeBotHome
               state={props.state}
               page={page}
@@ -385,6 +517,8 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
               renew={() => props.onNewChat()}
               projectSessions={allProjectSessions}
               onSelectProjectSession={(session) => void handleSelectProject(session)}
+              archivedRepos={() => groupedProjects().archivedRepos}
+              onRestoreRepo={restoreRepo}
               onQuote={(text) => {
                 quote(text);
                 navigate('chat');
@@ -392,13 +526,13 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
             />
           ) : (
             <>
-              {turns().length ? (
+              {timelineItems().length ? (
                 <View class="flex-1 min-h-0">
                   <List
                     testID="chat-timeline"
                     class="flex-1"
-                    each={turns()}
-                    keyExtractor={(turn) => turn.id}
+                    each={timelineItems()}
+                    keyExtractor={(item) => item.id}
                     initialScrollAtEnd
                     maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 80 }}
                     ref={(ref) => {
@@ -411,8 +545,75 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
                     }}
                     contentClass="gap-6 pb-6 pt-4"
                   >
-                    {(turn, index) =>
-                      turn().id.startsWith('bot-divider:') ? (
+                    {(item) => {
+                      if (item().kind === 'keepaliveGroup') {
+                        const group = () =>
+                          item() as Extract<ReturnType<typeof timelineItems>[number], { kind: 'keepaliveGroup' }>;
+                        const isOpen = () => Boolean(expandedKeepalive()[group().id]);
+                        const count = () => group().entries.length;
+                        return (
+                          <View class="mx-auto w-full max-w-[1120px] px-4 gap-2 items-center">
+                            <View class="w-full flex-row items-center gap-2.5">
+                              <View class="flex-1 h-px bg-border" />
+                              <Button
+                                testID={`keepalive-toggle-${group().id}`}
+                                class="flex-row items-center gap-2 rounded-full border border-border bg-card px-3 py-1 hover:bg-accent"
+                                onPress={() =>
+                                  expandedKeepalive.update((prev) => ({
+                                    ...prev,
+                                    [group().id]: !prev[group().id],
+                                  }))
+                                }
+                              >
+                                <View class="h-1.5 w-1.5 rounded-full bg-link" />
+                                <Text class="text-[11px] font-medium text-muted-foreground">
+                                  Cache keepalive · {count()} {count() === 1 ? 'ping' : 'pings'}
+                                </Text>
+                                <Text class="text-[11px] text-muted-foreground">
+                                  {formatKeepaliveTimeRange(group().entries)}
+                                </Text>
+                                <Text class="text-[11px] text-muted-foreground">
+                                  {isOpen() ? '▴' : '▾'}
+                                </Text>
+                              </Button>
+                              <View class="flex-1 h-px bg-border" />
+                            </View>
+                            {isOpen() ? (
+                              <View
+                                testID={`keepalive-list-${group().id}`}
+                                class="w-full max-w-[520px] rounded-xl border border-border bg-card px-3 py-2 gap-1"
+                              >
+                                {group().entries.map((entry) => (
+                                  <View class="flex-row items-center justify-between gap-2">
+                                    <View class="flex-row items-center gap-2">
+                                      <Text class="font-mono text-[11px] text-muted-foreground">
+                                        {entry.count}/{entry.maxCount}
+                                      </Text>
+                                      <Text class="font-mono text-[11px] text-muted-foreground">
+                                        {entry.time}
+                                      </Text>
+                                      <Text class="font-mono text-[11px] text-foreground">
+                                        {entry.replyText}
+                                      </Text>
+                                    </View>
+                                    <Text class="font-mono text-[11px] text-muted-foreground">
+                                      {formatPingDuration(entry.durationMs)}
+                                    </Text>
+                                  </View>
+                                ))}
+                              </View>
+                            ) : null}
+                          </View>
+                        );
+                      }
+                      const turnItem = () =>
+                        item() as Extract<ReturnType<typeof timelineItems>[number], { kind: 'turn' }>;
+                      const turn = () => turnItem().turn;
+                      const turnIndex = () => turnItem().turnIndex;
+                      const scopeKey = () =>
+                        isProjectView() ? `proj:${props.activeProject!()!.sessionId}` : 'main';
+                      const turnExpandKey = () => `${scopeKey()}:${turnIndex()}`;
+                      return turn().id.startsWith('bot-divider:') ? (
                         <View class="mx-auto w-full max-w-[1120px] px-4 flex-row items-center gap-3">
                           <View class="flex-1 h-px bg-border" />
                           <Text class="text-[11px] text-muted-foreground">{turn().text}</Text>
@@ -424,6 +625,23 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
                           onQuote={quote}
                           onSelection={changeSelection}
                           onEdit={editTurn}
+                          isThoughtOpen={() => Boolean(expandedThoughts()[turnExpandKey()])}
+                          onToggleThought={() => {
+                            const key = turnExpandKey();
+                            expandedThoughts.update((prev) => ({ ...prev, [key]: !prev[key] }));
+                          }}
+                          isToolsOpen={() => Boolean(expandedTools()[turnExpandKey()])}
+                          onToggleTools={() => {
+                            const key = turnExpandKey();
+                            expandedTools.update((prev) => ({ ...prev, [key]: !prev[key] }));
+                          }}
+                          isToolDetailOpen={(callId) =>
+                            Boolean(expandedToolDetails()[`${scopeKey()}:${callId}`])
+                          }
+                          onToggleToolDetail={(callId) => {
+                            const key = `${scopeKey()}:${callId}`;
+                            expandedToolDetails.update((prev) => ({ ...prev, [key]: !prev[key] }));
+                          }}
                           workspaceRoot={() =>
                             isProjectView()
                               ? props.activeProject!()!.cwd
@@ -439,11 +657,11 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
                             !turn().id.startsWith('bot-receipt:') &&
                             !busy() &&
                             !streaming() &&
-                            index() === turns().length - 1
+                            turnIndex() === turns().length - 1
                           }
                           onRetry={() => {
                             const previous = turns()
-                              .slice(0, index())
+                              .slice(0, turnIndex())
                               .reverse()
                               .find((t) => t.role === 'user');
                             if (previous) {
@@ -452,8 +670,8 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
                             }
                           }}
                         />
-                      )
-                    }
+                      );
+                    }}
                   </List>
                   {!nearEnd() ? (
                     <View class="items-center">

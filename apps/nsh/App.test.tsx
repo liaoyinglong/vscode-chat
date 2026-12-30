@@ -38,11 +38,16 @@ test('sends a prompt, renders streamed thought/tool/text, and stops without bott
   expect(app.texts('id:sent-prompt').join('')).toContain('Explain this');
   expect(app.value('id:chat-input')).toBe('');
   await app.press('Emit tool');
+  // Expand Show Work while streaming and verify subsequent chunks/finish keep it expanded.
+  await app.press('text:Running Read notes (0/1)');
+  await app.waitFor('id:tool-live');
   await app.press('Emit chunk');
   await app.waitFor('text:Streaming reply');
+  expect(app.layout('id:tool-live')).toBeTruthy();
   expect(app.texts().join('\n')).toContain('Quoted result.');
   await app.press('id:stop');
   await app.waitFor('id:send');
+  expect(app.layout('id:tool-live')).toBeTruthy();
 });
 
 test('drops a file path into the native composer and submits using Return', async () => {
@@ -59,7 +64,7 @@ test('drops a file path into the native composer and submits using Return', asyn
   expect(app.texts('id:sent-prompt').join('')).toContain('/repo/my notes.md');
 });
 
-test('pastes an image attachment and sends it as a separate content block', async () => {
+test('pastes an image attachment, inserts [#image1] token into draft, and sends it as a separate content block', async () => {
   const app = await open('./test-fixtures/PersonalChat.tsx', {
     width: 1000,
     height: 840,
@@ -67,7 +72,8 @@ test('pastes an image attachment and sends it as a separate content block', asyn
   });
   await app.paste('id:chat-input', { files: ['test-fixtures/sample.png'], text: 'Inspect image' });
   await app.waitFor('text:sample.png');
-  expect(app.value('id:chat-input')).toBe('Inspect image');
+  expect(app.value('id:chat-input')).toContain('Inspect image');
+  expect(app.value('id:chat-input')).toContain('[#image1]');
   await app.submit('id:chat-input');
   await app.waitFor('id:stop');
   expect(app.texts('id:sent-images').join('')).toBe('1');
@@ -183,8 +189,48 @@ test('sidebar pins Active sessions, groups Repo -> Worktree -> Sessions, and ope
   expect(app.texts().join('\n')).toContain('NSH sidebar and worktree UI');
   expect(app.texts().join('\n')).toContain('vscode-chat / feat/nsh-multi-chat');
 
+  // Consecutive keepalive ping+pong turns collapse into a single expandable divider pill.
+  expect(app.texts().join(' ')).toContain('Cache keepalive · 2 pings');
+  expect(app.texts().join(' ')).not.toContain('Automated cache ping');
+  await app.press('id:keepalive-toggle-keepalive-proj-sess-1-ka1-u');
+  await app.waitFor('id:keepalive-list-keepalive-proj-sess-1-ka1-u');
+  expect(app.texts('id:keepalive-list-keepalive-proj-sess-1-ka1-u').join(' ')).toContain('13:29:16');
+
+  // Project sort dropdown lets the user pick Recent, Status, or Name.
+  expect(app.texts('id:sidebar-sort-projects').join('')).toContain('Recent');
+  await app.press('id:sidebar-sort-projects');
+  await app.waitFor('id:sidebar-sort-menu');
+  await app.press('id:sort-opt-status');
+  expect(app.texts('id:sidebar-sort-projects').join('')).toContain('Status');
+  await app.press('id:sidebar-sort-projects');
+  await app.waitFor('id:sidebar-sort-menu');
+  await app.press('id:sort-opt-name');
+  expect(app.texts('id:sidebar-sort-projects').join('')).toContain('Name');
+
+  // New chat launcher lets the user pick a repo + worktree and start a session.
+  await app.press('id:bot-tab-new-chat');
+  await app.waitFor('id:new-chat-target-card');
+  await app.press('id:new-chat-repo-vscode-chat');
+  await app.press('id:new-chat-wt-main');
+  await app.type('id:chat-input', 'Start from launcher');
+  await app.submit('id:chat-input');
+  await app.waitFor('id:project-new-session');
+  expect(app.texts('id:sent-prompt').join('')).toBe('Start from launcher');
+
   await app.press('id:bot-tab-chat');
   expect(app.value('id:chat-input')).toBe('Keep this draft');
+
+  // Empty single-worktree project opens a new session directly instead of toggling an empty tree.
+  await app.press('id:sidebar-repo-btn-empty-repo');
+  await app.waitFor('text:New session in empty-repo');
+
+  // Sidebar supports collapse/expand toggle and exposes a drag resize handle.
+  expect(app.layout('id:sidebar-resize-handle')).toBeTruthy();
+  await app.press('id:sidebar-toggle');
+  expect(app.layout('id:sidebar-resize-handle')).toBeFalsy();
+  await app.press('id:sidebar-toggle');
+  expect(app.layout('id:sidebar-resize-handle')).toBeTruthy();
+
   await app.keyboard.press('Cmd+k');
   await app.waitFor('id:bot-search-input');
 });

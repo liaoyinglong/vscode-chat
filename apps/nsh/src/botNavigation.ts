@@ -7,7 +7,8 @@ import type {
 import type { AgentId } from '@vscode-chat/shared/protocol';
 import type { DashboardSession } from '@vscode-chat/client-core';
 
-export type BotPage = 'chat' | 'project' | 'runs' | 'routines' | 'history' | 'items' | 'memory' | 'settings';
+export type BotPage = 'chat' | 'new-chat' | 'project' | 'runs' | 'routines' | 'history' | 'items' | 'memory' | 'settings';
+export type ProjectSortMode = 'recent' | 'status' | 'name';
 export type SettingsSection = 'general' | 'context' | 'memory' | 'routines' | 'identity';
 export type BotFocus = { kind: 'run' | 'approval'; id: string };
 export type ActivityRow =
@@ -52,9 +53,14 @@ export interface ActiveProjectSelection {
 
 export function groupWorkspacesByRepo(
   workspaces: readonly DaemonKnownWorkspacePayload[],
-  dashboardSessions: readonly DashboardSession[]
+  dashboardSessions: readonly DashboardSession[],
+  options?: {
+    sortMode?: ProjectSortMode;
+    archivedRepoKeys?: ReadonlySet<string>;
+  }
 ): {
   repos: ProjectRepoGroup[];
+  archivedRepos: ProjectRepoGroup[];
   activeSessions: ProjectSessionItem[];
 } {
   const byWorkspaceKey = new Map<string, DaemonKnownWorkspacePayload>();
@@ -126,14 +132,34 @@ export function groupWorkspacesByRepo(
     }),
   }));
 
-  repos.sort((a, b) => {
+  const sortMode = options?.sortMode ?? 'recent';
+  const compareRepos = (a: ProjectRepoGroup, b: ProjectRepoGroup) => {
+    if (sortMode === 'name') {
+      return a.repoName.localeCompare(b.repoName);
+    }
+    if (sortMode === 'status') {
+      const aActive = a.worktrees.some((w) => w.sessions.some((s) => s.isStreaming)) ? 1 : 0;
+      const bActive = b.worktrees.some((w) => w.sessions.some((s) => s.isStreaming)) ? 1 : 0;
+      if (aActive !== bActive) return bActive - aActive;
+    }
     const aLatest = Math.max(0, ...a.worktrees.flatMap((w) => w.sessions.map((s) => s.updatedAt)));
     const bLatest = Math.max(0, ...b.worktrees.flatMap((w) => w.sessions.map((s) => s.updatedAt)));
     if (aLatest !== bLatest) return bLatest - aLatest;
     return a.repoName.localeCompare(b.repoName);
-  });
+  };
 
-  return { repos, activeSessions };
+  repos.sort(compareRepos);
+
+  const archivedSet = options?.archivedRepoKeys;
+  if (!archivedSet || archivedSet.size === 0) {
+    return { repos, archivedRepos: [], activeSessions };
+  }
+
+  return {
+    repos: repos.filter((r) => !archivedSet.has(r.repoKey)),
+    archivedRepos: repos.filter((r) => archivedSet.has(r.repoKey)),
+    activeSessions,
+  };
 }
 
 export const activityGroups = [

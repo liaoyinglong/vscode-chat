@@ -1,6 +1,6 @@
 import { effect, mount, Notifications, signal, Text, View } from 'nsh';
 import { Button, TitleBar } from 'nsh/base';
-import { Tray, Window } from 'nsh/desktop';
+import { FileDialog, Tray, Window } from 'nsh/desktop';
 import websocket from 'websocket';
 import {
   applyPersonalAgentLiveEvent,
@@ -39,6 +39,7 @@ function App() {
   const dashboardState = signal<DashboardPayload | null>(null);
   const workspaces = signal<DaemonKnownWorkspacePayload[]>([]);
   const activeProject = signal<ActiveProjectChatState | null>(null);
+  const archivedRepoKeys = signal<string[]>([]);
 
   let didInitialSync = false;
   let refreshRequest = 0;
@@ -216,7 +217,10 @@ function App() {
   }
 
   async function sendPersonalPrompt(prompt: string, images: NativeImageAttachment[] = []) {
-    const displayPrompt = [prompt, ...images.map((_, i) => `[#image${i + 1}]`)].filter(Boolean).join(' ');
+    const missingTokens = images
+      .map((img, i) => img.token ?? `[#image${i + 1}]`)
+      .filter((token) => !prompt.includes(token));
+    const displayPrompt = [prompt, ...missingTokens].filter(Boolean).join(' ');
     return client.sendPersonalMessage(images.length ? [
       ...(prompt ? [{ type: 'text', text: prompt }] : []),
       ...images.map(({ mimeType, data }) => ({ type: 'image', mimeType, data })),
@@ -403,9 +407,10 @@ function App() {
     sending.set(true);
     notice.set(null);
     try {
-      const displayPrompt = [prompt, ...images.map((_, i) => `[#image${i + 1}]`)]
-        .filter(Boolean)
-        .join(' ');
+      const missingTokens = images
+        .map((img, i) => img.token ?? `[#image${i + 1}]`)
+        .filter((token) => !prompt.includes(token));
+      const displayPrompt = [prompt, ...missingTokens].filter(Boolean).join(' ');
       await client.sendWorkspacePrompt(
         proj.cwd,
         proj.agentId,
@@ -471,6 +476,18 @@ function App() {
       },
       proj.repoName
     );
+  }
+
+  async function handleAddWorkspace() {
+    try {
+      const folder = await FileDialog.openFolder();
+      if (!folder) return;
+      await client.addWorkspace(folder);
+      const wsRes = await client.listWorkspaces();
+      workspaces.set(wsRes.workspaces ?? []);
+    } catch (err) {
+      notice.set(err instanceof Error ? err.message : String(err));
+    }
   }
 
   async function handleFocusSession(workspaceKey: string, agentId: AgentId, sessionId: string) {
@@ -623,10 +640,18 @@ function App() {
             activeProject={activeProject}
             onSelectProjectSession={handleSelectProjectSession}
             onNewProjectSession={handleNewProjectSession}
+            onAddWorkspace={handleAddWorkspace}
             onSendProject={handleSendProject}
             onCancelProject={handleCancelProject}
             onProjectConfig={handleProjectConfig}
             onSwitchProjectBackend={handleSwitchProjectBackend}
+            archivedRepoKeys={() => new Set(archivedRepoKeys())}
+            onArchiveRepo={(repoKey) =>
+              archivedRepoKeys.update((prev) => (prev.includes(repoKey) ? prev : [...prev, repoKey]))
+            }
+            onRestoreRepo={(repoKey) =>
+              archivedRepoKeys.update((prev) => prev.filter((k) => k !== repoKey))
+            }
             onSwitchBackend={handleSwitchBackend}
             busy={sending}
             onSend={handleSendPersonal}

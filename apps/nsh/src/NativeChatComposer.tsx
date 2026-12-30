@@ -19,6 +19,7 @@ const AGENT_NAMES: Record<AgentId, string> = {
 
 export interface NativeImageAttachment {
   id: number;
+  token?: string;
   name: string;
   mimeType: string;
   data: string;
@@ -104,6 +105,26 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
   const actionClass =
     'rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent active:bg-accent';
 
+  function nextImageToken(existing: NativeImageAttachment[], added: NativeImageAttachment[]) {
+    const used = new Set(
+      [...existing, ...added].map((img) => img.token).filter((t): t is string => Boolean(t))
+    );
+    let idx = 1;
+    while (used.has(`[#image${idx}]`)) idx += 1;
+    return `[#image${idx}]`;
+  }
+
+  function removeTokenFromDraft(token?: string) {
+    if (!token) return;
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const next = props
+      .draft()
+      .replace(new RegExp(`\\s*${escaped}\\s*`, 'g'), ' ')
+      .replace(/ {2,}/g, ' ')
+      .trim();
+    props.setDraft(next);
+  }
+
   function insert(text: string) {
     if (text) input?.insertText(text);
   }
@@ -113,6 +134,7 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
     error.set('');
     const failures = [...initialFailures];
     const added: NativeImageAttachment[] = [];
+    const existing = props.images();
     try {
       for (const file of pasted) {
         if (!file.type.startsWith('image/')) {
@@ -125,6 +147,7 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
           if (file.size > MAX_IMAGE_BYTES) throw new Error('image exceeds 5 MB');
           added.push({
             id: ++nextImageId,
+            token: nextImageToken(existing, added),
             name: file.name,
             mimeType: file.type,
             data: encode(new Uint8Array(await file.arrayBuffer())),
@@ -145,6 +168,7 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
           if (data.length > MAX_IMAGE_BYTES) throw new Error('image exceeds 5 MB');
           added.push({
             id: ++nextImageId,
+            token: nextImageToken(existing, added),
             name: path.split(/[/\\\\]/).pop() || path,
             mimeType,
             data: encode(data),
@@ -153,7 +177,18 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
           failures.push(`${path}: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
-      props.addImages(added);
+      if (added.length > 0) {
+        props.addImages(added);
+        const tokens = added
+          .map((img) => img.token)
+          .filter((t): t is string => Boolean(t))
+          .join(' ');
+        if (tokens) {
+          const current = props.draft();
+          const prefix = current.length > 0 && !/\s$/.test(current) ? ' ' : '';
+          insert(`${prefix}${tokens} `);
+        }
+      }
     } finally {
       attaching.set(false);
       error.set(failures.join('\n'));
@@ -199,10 +234,10 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
   };
 
   return (
-    <View class="mx-auto w-full max-w-[1120px] px-4 pb-4 pt-2">
+    <View class="mx-auto w-full max-w-[1120px] px-3.5 pb-3 pt-1.5">
       <View
         testID="chat-composer"
-        class={`gap-1 rounded-2xl border bg-popover px-3 py-2 shadow-sm ${dragging() ? 'border-primary' : 'border-input'}`}
+        class={`gap-1 rounded-2xl bg-card px-3 py-2 ${dragging() ? 'border border-primary' : 'border border-border/50'}`}
         onFileDragEnter={() => dragging.set(true)}
         onFileDragLeave={() => dragging.set(false)}
         onFileDrop={(event) => {
@@ -224,12 +259,22 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
                   class="flex-row items-center gap-1"
                 >
                   <Image src={imageUrl(img)} class="h-8 w-8 rounded-md" />
-                  <Text class="max-w-[110px] text-xs text-muted-foreground">{img.name}</Text>
+                  <View class="gap-0.5">
+                    {img.token ? (
+                      <Text class="font-mono text-[10px] font-semibold text-link">{img.token}</Text>
+                    ) : null}
+                    <Text class="max-w-[110px] text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+                      {img.name}
+                    </Text>
+                  </View>
                 </View>
                 <Button
                   class={actionClass}
                   accessibilityLabel={`Remove ${img.name}`}
-                  onPress={() => props.removeImage(img.id)}
+                  onPress={() => {
+                    removeTokenFromDraft(img.token);
+                    props.removeImage(img.id);
+                  }}
                 >
                   ×
                 </Button>

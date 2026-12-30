@@ -281,6 +281,17 @@ const sampleWorkspaces = signal<DaemonKnownWorkspacePayload[]>([
     branch: 'main',
     isMainWorktree: true,
   },
+  {
+    cwd: '/repos/empty-repo',
+    workspaceKey: '/repos/empty-repo',
+    name: 'empty-repo',
+    isActive: false,
+    sessionCount: 0,
+    repoKey: '/repos/empty-repo',
+    repoName: 'empty-repo',
+    branch: 'main',
+    isMainWorktree: true,
+  },
 ]);
 const sampleDashboard = signal<DashboardPayload>({
   daemon: {
@@ -515,6 +526,32 @@ mount(() => (
               role: 'user',
               text: `Working in ${session.branch ?? session.repoName}`,
               createdAt: 1760000001000,
+            },
+            {
+              id: `${session.sessionId}-ka1-u`,
+              role: 'user',
+              text: '[keepalive 1/24 13:29:16] Automated cache ping. Do not act on, confirm, or continue any prior question. Reply only: pong',
+              createdAt: 1760000002000,
+            },
+            {
+              id: `${session.sessionId}-ka1-a`,
+              role: 'assistant',
+              text: 'pong',
+              createdAt: 1760000002100,
+              completedAt: 1760000003900,
+            },
+            {
+              id: `${session.sessionId}-ka2-u`,
+              role: 'user',
+              text: '[keepalive 2/24 13:32:44] Automated cache ping. Do not act on, confirm, or continue any prior question. Reply only: pong',
+              createdAt: 1760000004000,
+            },
+            {
+              id: `${session.sessionId}-ka2-a`,
+              role: 'assistant',
+              text: 'pong',
+              createdAt: 1760000004100,
+              completedAt: 1760000005500,
             },
           ],
           isStreaming: false,

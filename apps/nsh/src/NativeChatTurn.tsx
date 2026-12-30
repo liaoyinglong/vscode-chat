@@ -18,6 +18,12 @@ interface Props {
   onPreview: (url: string) => void;
   canRetry: () => boolean;
   onRetry: () => void;
+  isThoughtOpen?: () => boolean;
+  onToggleThought?: () => void;
+  isToolsOpen?: () => boolean;
+  onToggleTools?: () => void;
+  isToolDetailOpen?: (toolCallId: string) => boolean;
+  onToggleToolDetail?: (toolCallId: string) => void;
 }
 
 const mutedButton =
@@ -57,9 +63,21 @@ function toolSummary(calls: NonNullable<PersistedTurn['toolCalls']>) {
 
 export function NativeChatTurn(props: Props) {
   const turn = props.turn;
-  const thoughtOpen = signal<string | null>(null);
-  const toolOpen = signal<string | null>(null);
-  const detailOpen = signal<string | null>(null);
+  const localThoughtOpen = signal(false);
+  const localToolOpen = signal(false);
+  const localDetailOpen = signal<Record<string, boolean>>({});
+  const thoughtOpen = () => (props.isThoughtOpen ? props.isThoughtOpen() : localThoughtOpen());
+  const toggleThought = () =>
+    props.onToggleThought ? props.onToggleThought() : localThoughtOpen.update((v) => !v);
+  const toolsOpen = () => (props.isToolsOpen ? props.isToolsOpen() : localToolOpen());
+  const toggleTools = () =>
+    props.onToggleTools ? props.onToggleTools() : localToolOpen.update((v) => !v);
+  const toolDetailOpen = (callId: string) =>
+    props.isToolDetailOpen ? props.isToolDetailOpen(callId) : Boolean(localDetailOpen()[callId]);
+  const toggleToolDetail = (callId: string) =>
+    props.onToggleToolDetail
+      ? props.onToggleToolDetail(callId)
+      : localDetailOpen.update((prev) => ({ ...prev, [callId]: !prev[callId] }));
   let messageRef: TextViewRef | undefined;
   let thoughtRef: ViewRef | undefined;
   let detailRef: ViewRef | undefined;
@@ -246,16 +264,16 @@ export function NativeChatTurn(props: Props) {
               <View
                 role="button"
                 class="flex-row items-center gap-2 py-0.5"
-                onPress={() => thoughtOpen.set(thoughtOpen() === turn().id ? null : turn().id)}
+                onPress={toggleThought}
               >
-                <Text class="text-[11px] text-muted-foreground shrink-0">{thoughtOpen() === turn().id ? '▾' : '▸'}</Text>
+                <Text class="text-[11px] text-muted-foreground shrink-0">{thoughtOpen() ? '▾' : '▸'}</Text>
                 <Text class="flex-1 text-xs text-muted-foreground">
                   {turn().isStreaming && !text()
                     ? `Thinking · ${(turn().thought?.trim().split('\n').filter(Boolean).at(-1) ?? '').slice(0, 88)}`
                     : 'Thought process'}
                 </Text>
               </View>
-              {thoughtOpen() === turn().id ? (
+              {thoughtOpen() ? (
                 <View selectable ref={(ref) => { thoughtRef = ref; }}
                   onSelectionChange={(event) => reportSelection('thought', event, thoughtRef)}
                   onMouseMove={({ pagePosition }) => pointers.set('thought', pagePosition)}
@@ -271,7 +289,7 @@ export function NativeChatTurn(props: Props) {
               <Button
                 testID={`tools-${turn().id}`}
                 class="flex-row items-center gap-2 self-start rounded-md px-2 py-1 hover:bg-muted active:bg-muted"
-                onPress={() => toolOpen.set(toolOpen() === turn().id ? null : turn().id)}
+                onPress={toggleTools}
               >
                 <Text class="text-xs text-link shrink-0">
                   {turn().toolCalls!.some((c) => c.status === 'failed')
@@ -284,19 +302,17 @@ export function NativeChatTurn(props: Props) {
                   {toolSummary(turn().toolCalls!)}
                 </Text>
                 <Text class="text-[11px] text-muted-foreground shrink-0">
-                  {toolOpen() === turn().id ? '▾' : '›'}
+                  {toolsOpen() ? '▾' : '›'}
                 </Text>
               </Button>
-              {toolOpen() === turn().id ? (
+              {toolsOpen() ? (
                 <View class="gap-0.5 pl-2 border-l border-border ml-2">
                   {turn().toolCalls!.map((call) => (
                     <View class="gap-1">
                       <Button
                         testID={`tool-${call.toolCallId}`}
                         class="flex-row items-center gap-2 rounded-md px-2 py-1 hover:bg-muted active:bg-muted"
-                        onPress={() =>
-                          detailOpen.set(detailOpen() === call.toolCallId ? null : call.toolCallId)
-                        }
+                        onPress={() => toggleToolDetail(call.toolCallId)}
                       >
                         <Text class={`shrink-0 text-xs ${call.status === 'completed' ? 'text-link' : call.status === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}>
                           {call.status === 'completed' ? '✓' : call.status === 'failed' ? '!' : '·'}
@@ -305,10 +321,10 @@ export function NativeChatTurn(props: Props) {
                           {formatCompactToolTitle(call.title || call.toolCallId).short}
                         </Text>
                         <Text class="shrink-0 text-[11px] text-muted-foreground">
-                          {detailOpen() === call.toolCallId ? '▾' : '›'}
+                          {toolDetailOpen(call.toolCallId) ? '▾' : '›'}
                         </Text>
                       </Button>
-                      {detailOpen() === call.toolCallId ? (
+                      {toolDetailOpen(call.toolCallId) ? (
                         <View selectable ref={(ref) => { detailRef = ref; }}
                           onSelectionChange={(event) => reportSelection('tool-' + call.toolCallId, event, detailRef)}
                           onMouseMove={({ pagePosition }) => pointers.set('tool-' + call.toolCallId, pagePosition)}

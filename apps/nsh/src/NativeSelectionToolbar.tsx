@@ -47,7 +47,8 @@ export function NativeSelectionToolbar(props: {
       { when: 'notEditing' }
     );
   });
-  const tool = 'h-8 px-2 rounded-md items-center justify-center hover:bg-accent active:bg-accent text-xs text-foreground';
+  const tool =
+    'h-7 w-7 rounded-md items-center justify-center hover:bg-accent active:bg-accent text-foreground';
   const tip = (label: string) => (
     <Tooltip offset={6} class="rounded-md border border-border bg-popover px-2 py-1 shadow-md">
       <Text class="text-xs text-popover-foreground">{label}</Text>
@@ -57,23 +58,23 @@ export function NativeSelectionToolbar(props: {
     <Overlay
       anchor={props.selection()!.anchor}
       placement="top"
-      offset={8}
+      offset={6}
       margin={12}
       onCancel={cancel}
       onPressOutside={props.dismiss}
     >
-      <View class="rounded-xl border border-border bg-popover p-1 shadow-md gap-1">
+      <View class="rounded-lg border border-border/80 bg-popover p-0.5 shadow-md gap-1">
         <View class="flex-row items-center gap-0.5" testID="selection-toolbar">
           <Button testID="selection-quote" class={tool} tooltip={tip('Quote selected text')} accessibilityLabel="Quote selected text" onPress={() => quote()}>
-            <BotIcon name="quote" tone="foreground" />
+            <BotIcon name="quote" size={14} tone="foreground" />
           </Button>
           <Button testID="selection-quick" class={tool + (menu() ? ' bg-accent' : '')} tooltip={tip('Quick feedback actions')} accessibilityLabel="Quick feedback actions" onPress={() => menu.update((v) => !v)}>
-            <BotIcon name="quick" tone="foreground" />
+            <BotIcon name="quick" size={14} tone="foreground" />
           </Button>
           <Button testID="selection-like" class={tool} tooltip={tip('Looks good')} accessibilityLabel="Looks good" onPress={() => quote('Looks good.')}>
-            👍
+            <BotIcon name="thumbsUp" size={14} tone="foreground" />
           </Button>
-          <View class="h-4 w-px bg-border" />
+          <View class="mx-0.5 h-3.5 w-px bg-border/70" />
           <Button testID="selection-copy" class={tool} tooltip={tip('Copy selected text')} accessibilityLabel="Copy selected text" onPress={() => {
             const value = props.selection()?.text;
             if (!value) return;
@@ -84,14 +85,14 @@ export function NativeSelectionToolbar(props: {
               copyTimer = setTimeout(() => copied.set(false), 1200);
             }).catch(() => {});
           }}>
-            <BotIcon name={copied() ? 'check' : 'copy'} tone="foreground" />
+            <BotIcon name={copied() ? 'check' : 'copy'} size={14} tone="foreground" />
           </Button>
-          <Button testID="selection-delete" class={tool + ' text-destructive'} tooltip={tip('Request deletion')} accessibilityLabel="Request deletion" onPress={() => quote('请删除这部分内容。')}>
-            <BotIcon name="delete" tone="destructive" />
+          <Button testID="selection-delete" class={tool} tooltip={tip('Request deletion')} accessibilityLabel="Request deletion" onPress={() => quote('请删除这部分内容。')}>
+            <BotIcon name="delete" size={14} tone="destructive" />
           </Button>
-          <View class="h-4 w-px bg-border" />
+          <View class="mx-0.5 h-3.5 w-px bg-border/70" />
           <Button testID="selection-dismiss" class={tool} tooltip={tip('Dismiss')} accessibilityLabel="Dismiss selection toolbar" onPress={props.dismiss}>
-            <BotIcon name="close" />
+            <BotIcon name="close" size={13} tone="muted-foreground" />
           </Button>
         </View>
         {menu() ? (

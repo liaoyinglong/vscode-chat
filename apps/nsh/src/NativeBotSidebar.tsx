@@ -1,4 +1,4 @@
-import { Scroll, signal, Text, View } from 'nsh';
+import { Overlay, Scroll, signal, Text, View, type Point, type ViewRef } from 'nsh';
 import { Button, TitleBar, Tooltip } from 'nsh/base';
 import { BotIcon, type BotIconName } from './BotIcon';
 import type {
@@ -12,9 +12,18 @@ import {
   type ActiveProjectSelection,
   type BotFocus,
   type BotPage,
+  type ProjectRepoGroup,
   type ProjectSessionItem,
+  type ProjectSortMode,
   type ProjectWorktreeItem,
 } from './botNavigation';
+
+const SORT_CYCLE: ProjectSortMode[] = ['recent', 'status', 'name'];
+const SORT_LABELS: Record<ProjectSortMode, string> = {
+  recent: 'Recent',
+  status: 'Status',
+  name: 'Name',
+};
 
 export function NativeBotSidebar(props: {
   state: () => PersonalAgentStatePayload | null;
@@ -27,18 +36,31 @@ export function NativeBotSidebar(props: {
   onSelectProjectSession?: (session: ProjectSessionItem) => void;
   onNewProjectSession?: (worktree: ProjectWorktreeItem, repoName: string) => void;
   onAddWorkspace?: () => void;
+  sortMode?: () => ProjectSortMode;
+  onChangeSortMode?: (mode: ProjectSortMode) => void;
+  archivedRepoKeys?: () => ReadonlySet<string>;
+  onArchiveRepo?: (repoKey: string) => void;
   onDashboard?: () => void;
   onSync?: () => void;
   syncing?: () => boolean;
   compact?: boolean;
+  width?: () => number;
+  onToggleSidebar?: () => void;
 }) {
   const collapsedRepos = signal<Record<string, boolean>>({});
   const expandedInactive = signal<Record<string, boolean>>({});
+  const contextRepo = signal<{ repo: ProjectRepoGroup; anchor: Point } | null>(null);
+  const sortMenuOpen = signal(false);
+  let sortTriggerRef: ViewRef | undefined;
 
   const groups = () => activityRows(props.state());
   const needCount = () => groups().needs.length;
+  const currentSort = () => props.sortMode?.() ?? 'recent';
   const projectData = () =>
-    groupWorkspacesByRepo(props.workspaces?.() ?? [], props.dashboardSessions?.() ?? []);
+    groupWorkspacesByRepo(props.workspaces?.() ?? [], props.dashboardSessions?.() ?? [], {
+      sortMode: currentSort(),
+      archivedRepoKeys: props.archivedRepoKeys?.(),
+    });
 
   const isNavSelected = (page: BotPage) => props.page() === page && !props.focus();
 
@@ -110,8 +132,8 @@ export function NativeBotSidebar(props: {
     props.page() === 'project' && props.activeProject?.()?.sessionId === sessionId;
 
   return (
-    <View class="w-[244px] shrink-0 bg-sidebar">
-      <TitleBar class="h-[44px] items-center justify-end gap-1.5 pr-3">
+    <View class="shrink-0 bg-sidebar" style={{ width: props.width?.() ?? 244 }}>
+      <TitleBar class="h-[44px] items-center justify-end gap-1 pr-2">
         <Text class="text-xs font-semibold text-muted-foreground">Dune</Text>
         <Button
           testID="bot-tab-history"
@@ -121,15 +143,43 @@ export function NativeBotSidebar(props: {
               <Text class="text-xs text-popover-foreground">Search projects & history (Cmd/Ctrl+K)</Text>
             </Tooltip>
           }
-          class="rounded-md px-2 py-1 text-base text-muted-foreground hover:bg-sidebar-accent"
+          class="rounded-md px-1.5 py-1 text-base text-muted-foreground hover:bg-sidebar-accent"
           onPress={() => props.navigate('history')}
         >
-          <BotIcon name="search" />
+          <BotIcon name="search" size={15} />
         </Button>
+        {props.onToggleSidebar ? (
+          <Button
+            testID="sidebar-toggle"
+            accessibilityLabel="Collapse sidebar (Cmd/Ctrl+\\)"
+            tooltip={
+              <Tooltip offset={6} class="rounded-md border border-border bg-popover px-2 py-1 shadow-md">
+                <Text class="text-xs text-popover-foreground">Toggle sidebar (Cmd/Ctrl+\)</Text>
+              </Tooltip>
+            }
+            class="rounded-md px-1.5 py-1 text-muted-foreground hover:bg-sidebar-accent"
+            onPress={props.onToggleSidebar}
+          >
+            <BotIcon name="sidebar" size={15} />
+          </Button>
+        ) : null}
       </TitleBar>
 
-      {/* Top primary nav: Main chat / Today / Dashboard */}
+      {/* Top primary nav: New chat + Main chat / Today / Dashboard */}
       <View class="px-2.5 pt-1 pb-2 gap-0.5">
+        <Button
+          testID="bot-tab-new-chat"
+          accessibilityLabel="New chat"
+          class={`mb-1 flex-row items-center gap-2 rounded-lg border px-2.5 py-2 ${
+            isNavSelected('new-chat')
+              ? 'border-input bg-background shadow-sm'
+              : 'border-border bg-background/80 hover:bg-background'
+          }`}
+          onPress={() => props.navigate('new-chat')}
+        >
+          <BotIcon name="newChat" size={14} tone="foreground" />
+          <Text class="flex-1 text-sm font-semibold text-foreground">New chat</Text>
+        </Button>
         {nav('chat', 'chat', 'Main chat', () => props.navigate('chat'), isNavSelected('chat'))}
         {nav('runs', 'today', 'Today', () => props.navigate('runs'), isNavSelected('runs'), needCount())}
         {props.onDashboard
@@ -168,18 +218,34 @@ export function NativeBotSidebar(props: {
         ) : null}
 
         <View class="gap-1">
-          <View class="flex-row items-center justify-between px-2 py-0.5">
+          <View class="flex-row items-center justify-between pl-2 pr-1 py-0.5">
             <Text class="text-[11px] font-semibold text-muted-foreground">PROJECTS</Text>
-            {props.onAddWorkspace ? (
-              <Button
-                testID="sidebar-add-workspace"
-                accessibilityLabel="Add project folder"
-                class="h-5 w-5 items-center justify-center rounded-md hover:bg-sidebar-accent"
-                onPress={props.onAddWorkspace}
-              >
-                <BotIcon name="plus" size={12} />
-              </Button>
-            ) : null}
+            <View class="flex-row items-center gap-1">
+              {props.onChangeSortMode ? (
+                <View ref={(ref) => { sortTriggerRef = ref; }}>
+                  <Button
+                    testID="sidebar-sort-projects"
+                    accessibilityLabel="Sort projects"
+                    class="h-6 flex-row items-center gap-0.5 rounded-md px-1.5 hover:bg-sidebar-accent"
+                    onPress={() => sortMenuOpen.update((v) => !v)}
+                  >
+                    <Text class="text-[11px] font-medium text-muted-foreground">
+                      {SORT_LABELS[currentSort()]} ▾
+                    </Text>
+                  </Button>
+                </View>
+              ) : null}
+              {props.onAddWorkspace ? (
+                <Button
+                  testID="sidebar-add-workspace"
+                  accessibilityLabel="Add project folder"
+                  class="h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-sidebar-accent"
+                  onPress={props.onAddWorkspace}
+                >
+                  <BotIcon name="plus" size={12} />
+                </Button>
+              ) : null}
+            </View>
           </View>
 
           {projectData().repos.length === 0 ? (
@@ -189,6 +255,7 @@ export function NativeBotSidebar(props: {
               const isCollapsed = () => Boolean(collapsedRepos()[repo.repoKey]);
               const isSingleWorktree = repo.worktrees.length === 1;
               const singleWt = repo.worktrees[0]!;
+              const hasExpandableChildren = !isSingleWorktree || singleWt.sessions.length > 0;
               const visibleWts = repo.worktrees.filter(
                 (wt) => wt.isMainWorktree || wt.sessions.length > 0
               );
@@ -199,8 +266,10 @@ export function NativeBotSidebar(props: {
 
               const renderWorktreeRow = (wt: ProjectWorktreeItem, muted = false) => (
                 <View class="gap-0.5">
-                  <View class="flex-row items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-sidebar-accent">
-                    <BotIcon name={wt.isMainWorktree ? 'home' : 'branch'} size={12} />
+                  <View class="flex-row items-center gap-1.5 rounded-md pl-1.5 pr-1 py-1 hover:bg-sidebar-accent">
+                    <View class="w-4 shrink-0 items-center justify-center">
+                      <BotIcon name={wt.isMainWorktree ? 'home' : 'branch'} size={12} />
+                    </View>
                     <Text
                       class={`flex-1 font-mono text-[11px] ${muted ? 'text-muted-foreground' : 'text-foreground'}`}
                       style={{ numberOfLines: 1 }}
@@ -210,16 +279,16 @@ export function NativeBotSidebar(props: {
                     <Button
                       testID={`worktree-new-${wt.workspaceKey}`}
                       accessibilityLabel={`New session in ${wt.branch || wt.cwd}`}
-                      class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-accent"
+                      class="h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-accent"
                       onPress={() => props.onNewProjectSession?.(wt, repo.repoName)}
                     >
-                      <BotIcon name="plus" size={11} />
+                      <BotIcon name="plus" size={12} />
                     </Button>
                   </View>
                   {wt.sessions.slice(0, 6).map((session) => (
                     <Button
                       testID={`sidebar-session-${session.sessionId}`}
-                      class={`flex-row items-center gap-2 rounded-md px-2 py-1.5 ${isSessionActive(session.sessionId) ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent'}`}
+                      class={`flex-row items-center gap-2 rounded-md pl-3 pr-2 py-1.5 ${isSessionActive(session.sessionId) ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent'}`}
                       onPress={() => props.onSelectProjectSession?.(session)}
                     >
                       <View
@@ -237,14 +306,34 @@ export function NativeBotSidebar(props: {
               );
 
               return (
-                <View class="gap-0.5" testID={`sidebar-repo-${repo.repoName}`}>
-                  <View class="flex-row items-center gap-1">
+                <View
+                  class="gap-0.5"
+                  testID={`sidebar-repo-${repo.repoName}`}
+                  onContextMenu={(e) => {
+                    if (!props.onArchiveRepo) return;
+                    contextRepo.set({ repo, anchor: e.pagePosition });
+                  }}
+                >
+                  <View class="flex-row items-center gap-1 pr-1">
                     <Button
-                      class="flex-1 flex-row items-center gap-1.5 rounded-md px-1.5 py-1.5 hover:bg-sidebar-accent"
-                      onPress={() => toggleRepo(repo.repoKey)}
+                      testID={`sidebar-repo-btn-${repo.repoName}`}
+                      class="flex-1 min-w-0 flex-row items-center gap-1.5 rounded-md pl-1.5 pr-1 py-1.5 hover:bg-sidebar-accent"
+                      onPress={() => {
+                        if (hasExpandableChildren) {
+                          toggleRepo(repo.repoKey);
+                        } else {
+                          props.onNewProjectSession?.(singleWt, repo.repoName);
+                        }
+                      }}
                     >
-                      <BotIcon name={isCollapsed() ? 'chevronRight' : 'chevronDown'} size={12} />
-                      <BotIcon name="folder" size={13} tone="foreground" />
+                      <View class="w-4 shrink-0 items-center justify-center">
+                        {hasExpandableChildren ? (
+                          <BotIcon name={isCollapsed() ? 'chevronRight' : 'chevronDown'} size={12} />
+                        ) : null}
+                      </View>
+                      <View class="w-4 shrink-0 items-center justify-center">
+                        <BotIcon name="folder" size={13} tone="foreground" />
+                      </View>
                       <Text class="flex-1 text-xs font-semibold text-foreground" style={{ numberOfLines: 1 }}>
                         {repo.repoName}
                       </Text>
@@ -253,21 +342,21 @@ export function NativeBotSidebar(props: {
                       <Button
                         testID={`worktree-new-${singleWt.workspaceKey}`}
                         accessibilityLabel={`New session in ${repo.repoName}`}
-                        class="h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-sidebar-accent"
+                        class="h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-sidebar-accent"
                         onPress={() => props.onNewProjectSession?.(singleWt, repo.repoName)}
                       >
-                        <BotIcon name="plus" size={11} />
+                        <BotIcon name="plus" size={12} />
                       </Button>
                     ) : null}
                   </View>
 
-                  {!isCollapsed() ? (
-                    <View class="pl-3.5 gap-1">
+                  {hasExpandableChildren && !isCollapsed() ? (
+                    <View class="pl-5 gap-0.5">
                       {isSingleWorktree ? (
                         singleWt.sessions.slice(0, 6).map((session) => (
                           <Button
                             testID={`sidebar-session-${session.sessionId}`}
-                            class={`flex-row items-center gap-2 rounded-md px-2 py-1.5 ${isSessionActive(session.sessionId) ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent'}`}
+                            class={`flex-row items-center gap-2 rounded-md pl-2 pr-2 py-1.5 ${isSessionActive(session.sessionId) ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent'}`}
                             onPress={() => props.onSelectProjectSession?.(session)}
                           >
                             <View
@@ -288,10 +377,12 @@ export function NativeBotSidebar(props: {
                             <View class="gap-0.5">
                               <Button
                                 testID={`toggle-inactive-${repo.repoName}`}
-                                class="flex-row items-center gap-1 px-1.5 py-1 hover:bg-sidebar-accent rounded-md"
+                                class="flex-row items-center gap-1.5 pl-1.5 pr-1 py-1 hover:bg-sidebar-accent rounded-md"
                                 onPress={() => toggleInactive(repo.repoKey)}
                               >
-                                <BotIcon name={showInactive() ? 'chevronDown' : 'chevronRight'} size={11} />
+                                <View class="w-4 shrink-0 items-center justify-center">
+                                  <BotIcon name={showInactive() ? 'chevronDown' : 'chevronRight'} size={11} />
+                                </View>
                                 <Text class="text-[11px] text-muted-foreground">
                                   {inactiveWts.length} inactive {inactiveWts.length === 1 ? 'worktree' : 'worktrees'}
                                 </Text>
@@ -310,8 +401,8 @@ export function NativeBotSidebar(props: {
         </View>
       </Scroll>
 
-      {/* Compact single-row footer: Daemon status left + Settings gear icon right */}
-      <View class="h-[42px] flex-row items-center justify-between px-3">
+      {/* Compact single-row footer aligned with right action column */}
+      <View class="h-[42px] flex-row items-center justify-between pl-3 pr-3.5">
         <Button
           class="flex-row items-center gap-1.5 rounded-md px-1.5 py-1 hover:bg-sidebar-accent"
           disabled={props.syncing?.()}
@@ -336,7 +427,7 @@ export function NativeBotSidebar(props: {
               <Text class="text-xs text-popover-foreground">Settings</Text>
             </Tooltip>
           }
-          class={`h-7 w-7 items-center justify-center rounded-md ${['settings', 'memory', 'routines', 'items'].includes(props.page()) ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent'}`}
+          class={`h-6 w-6 items-center justify-center rounded-md ${['settings', 'memory', 'routines', 'items'].includes(props.page()) ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent'}`}
           onPress={() => props.navigate('settings')}
         >
           <BotIcon
@@ -346,6 +437,87 @@ export function NativeBotSidebar(props: {
           />
         </Button>
       </View>
+
+      {/* Sort dropdown menu */}
+      {sortMenuOpen() && sortTriggerRef ? (
+        <Overlay
+          anchor={sortTriggerRef}
+          placement="bottom"
+          offset={4}
+          margin={8}
+          onCancel={() => sortMenuOpen.set(false)}
+          onPressOutside={() => sortMenuOpen.set(false)}
+        >
+          <View
+            testID="sidebar-sort-menu"
+            class="w-[136px] rounded-xl border border-border bg-popover p-1 shadow-md gap-0.5"
+          >
+            {SORT_CYCLE.map((mode) => {
+              const active = () => currentSort() === mode;
+              return (
+                <Button
+                  testID={`sort-opt-${mode}`}
+                  class={`flex-row items-center justify-between gap-2 rounded-md px-2.5 py-1.5 ${active() ? 'bg-sidebar-accent' : 'hover:bg-accent'}`}
+                  onPress={() => {
+                    props.onChangeSortMode?.(mode);
+                    sortMenuOpen.set(false);
+                  }}
+                >
+                  <Text class={`text-xs ${active() ? 'font-semibold text-foreground' : 'text-foreground'}`}>
+                    {SORT_LABELS[mode]}
+                  </Text>
+                  {active() ? <BotIcon name="check" size={12} tone="foreground" /> : null}
+                </Button>
+              );
+            })}
+          </View>
+        </Overlay>
+      ) : null}
+      {/* Right-click context menu for project archiving */}
+      {contextRepo() ? (
+        <Overlay
+          anchor={contextRepo()!.anchor}
+          placement="bottom"
+          offset={4}
+          margin={8}
+          onCancel={() => contextRepo.set(null)}
+          onPressOutside={() => contextRepo.set(null)}
+        >
+          <View
+            testID="repo-context-menu"
+            class="w-[196px] rounded-xl border border-border bg-popover p-1 shadow-md gap-0.5"
+          >
+            <Button
+              class="flex-row items-center gap-2 rounded-md px-2.5 py-1.5 hover:bg-accent"
+              onPress={() => {
+                const target = contextRepo()!.repo;
+                contextRepo.set(null);
+                if (target.worktrees[0]) {
+                  props.onNewProjectSession?.(target.worktrees[0], target.repoName);
+                }
+              }}
+            >
+              <BotIcon name="plus" size={12} tone="foreground" />
+              <Text class="text-xs text-foreground">New session</Text>
+            </Button>
+            <Button
+              testID="repo-context-archive"
+              class="flex-row items-center gap-2 rounded-md px-2.5 py-1.5 hover:bg-accent"
+              onPress={() => {
+                const key = contextRepo()!.repo.repoKey;
+                contextRepo.set(null);
+                props.onArchiveRepo?.(key);
+              }}
+            >
+              <BotIcon name="archive" size={12} tone="foreground" />
+              <Text class="text-xs text-foreground">Archive from sidebar</Text>
+            </Button>
+            <Text class="px-2.5 pb-1 text-[10px] text-muted-foreground">
+              Hides from sidebar only; files stay untouched.
+            </Text>
+          </View>
+        </Overlay>
+      ) : null}
     </View>
   );
 }
