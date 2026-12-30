@@ -34,6 +34,7 @@ import {
   type SessionConfigState,
 } from '@vscode-chat/shared/protocol';
 import { getDaemonHomeDir, normalizeWorkspacePath } from './config.js';
+import { extractCleanHistoryTurns } from './historyContext.js';
 import { DEFAULT_PERSONAL_AGENT_ID, PersonalAgentStore } from './personalAgentStore.js';
 import type { DuneSqliteStore } from './sqliteStore.js';
 import { extractPromptImages, type WorkspaceRuntime, type WorkspaceRuntimeManager } from './workspaceRuntime.js';
@@ -42,6 +43,11 @@ export const ROLLING_SUMMARY_KEEP_RECENT_TURNS = 12;
 export const ROLLING_SUMMARY_CHUNK_SIZE = 10;
 export const PERSONAL_PAST_CHATS_MAX = 20;
 const MEMORY_FILE_MAX_CHARS = 4000;
+const PRIOR_SEGMENTS_MAX_TURNS = 8;
+const PRIOR_SEGMENTS_TURN_MAX_CHARS = 350;
+const PRIOR_SEGMENTS_MAX_TOTAL_CHARS = 2400;
+const BOT_RECEIPTS_MAX_COUNT = 5;
+const BOT_RECEIPTS_ITEM_MAX_CHARS = 300;
 
 /** Soft estimate only: ACP prompt totals and a streaming speed placeholder are not context usage. */
 export function estimateBotContextTokens(
@@ -316,6 +322,93 @@ export function summarizeMilestoneTurn(turn: PersistedTurn): string {
   return `完成本轮执行${toolPrefix}：${excerpt}`;
 }
 
+const INJECTED_CONTEXT_PREFIX_PATTERN =
+  /^\[(?:Personal Agent System Context|Bot context changes; replace earlier values)\]/;
+const USER_MESSAGE_MARKER_PATTERN = /(?:^|\n)\[User Message\]\n/g;
+const EMBEDDED_SYSTEM_CONTEXT_PATTERN =
+  /\[Personal Agent System Context\][\s\S]*?\[End Personal Agent System Context\]\s*/g;
+
+/**
+ * Strips host-injected system context preambles from a persisted turn so prior
+ * segments and rolling summaries never re-inject stale workspaces or nested context.
+ */
+export function stripInjectedContextFromTurnText(text: string): string {
+  let cleaned = (text || '').trim();
+  if (!cleaned) return '';
+  if (INJECTED_CONTEXT_PREFIX_PATTERN.test(cleaned)) {
+    let lastMarkerEnd = -1;
+    for (const match of cleaned.matchAll(USER_MESSAGE_MARKER_PATTERN)) {
+      if (match.index !== undefined) {
+        lastMarkerEnd = match.index + match[0].length;
+      }
+    }
+    if (lastMarkerEnd >= 0) {
+      cleaned = cleaned.slice(lastMarkerEnd).trim();
+    }
+  }
+  cleaned = cleaned.replace(EMBEDDED_SYSTEM_CONTEXT_PATTERN, '').trim();
+  return cleaned;
+}
+
+export function cleanBotHistoryTurns(
+  turns: PersistedTurn[]
+): Array<{ role: 'user' | 'assistant'; text: string }> {
+  return extractCleanHistoryTurns(turns)
+    .map((t) => ({ role: t.role, text: stripInjectedContextFromTurnText(t.text) }))
+    .filter((t) => Boolean(t.text));
+}
+
+export function formatPriorBotTurns(turns: PersistedTurn[]): {
+  summary: string;
+  recentText: string;
+} {
+  const cleaned = cleanBotHistoryTurns(turns);
+  if (cleaned.length === 0) {
+    return { summary: '', recentText: '' };
+  }
+
+  const keptLines: string[] = [];
+  let usedChars = 0;
+  let keptCount = 0;
+
+  for (let i = cleaned.length - 1; i >= 0 && keptCount < PRIOR_SEGMENTS_MAX_TURNS; i--) {
+    const turn = cleaned[i];
+    const singleLine = turn.text.replace(/\s+/g, ' ').trim();
+    const clipped =
+      singleLine.length > PRIOR_SEGMENTS_TURN_MAX_CHARS
+        ? `${singleLine.slice(0, PRIOR_SEGMENTS_TURN_MAX_CHARS).trimEnd()}…`
+        : singleLine;
+    const entry = `${turn.role}: ${clipped}`;
+    const separator = keptLines.length > 0 ? 1 : 0;
+    if (usedChars + separator + entry.length > PRIOR_SEGMENTS_MAX_TOTAL_CHARS) {
+      if (keptLines.length === 0) {
+        keptLines.unshift(entry.slice(0, PRIOR_SEGMENTS_MAX_TOTAL_CHARS));
+        keptCount++;
+      }
+      break;
+    }
+    keptLines.unshift(entry);
+    usedChars += separator + entry.length;
+    keptCount++;
+  }
+
+  const olderTurns = cleaned.slice(0, cleaned.length - keptCount);
+  const summary =
+    olderTurns.length > 0
+      ? summarizeTurnsWindow(
+          olderTurns.map((t, idx) => ({
+            id: `clean-${idx}`,
+            role: t.role,
+            text: t.text,
+            createdAt: 0,
+            isStreaming: false,
+          }))
+        )
+      : '';
+
+  return { summary, recentText: keptLines.join('\n') };
+}
+
 /**
  * Compacts a window of older conversation turns into a concise rolling summary
  * so the continuous thread stays lightweight over long periods.
@@ -324,8 +417,8 @@ export function summarizeTurnsWindow(turns: PersistedTurn[]): string {
   const userTopics: string[] = [];
   const assistantHighlights: string[] = [];
 
-  for (const turn of turns) {
-    const clean = (turn.text || '')
+  for (const turn of cleanBotHistoryTurns(turns)) {
+    const clean = turn.text
       .replace(/```[\s\S]*?```/g, '')
       .replace(/\s+/g, ' ')
       .trim();
@@ -492,19 +585,10 @@ export function buildPersonalAgentContextPreamble(input: {
 
   lines.push(
     '\n[Structured Action Protocol]',
-    '当你建议执行需要用户确认的动作（例如派发项目会话、草拟外部回复）时，可在回复末尾附带一个 JSON 代码块（语言标记为 personal-agent-action），系统会自动将其加入用户的 Approval Inbox（若目标项目开启了自动放行且无冲突，则自动执行）：',
-    '```personal-agent-action',
-    '{"type":"propose_approval","kind":"project_session_dispatch","title":"在项目 X 中实现 XX","summary":"简述计划","payload":{"workspaceCwd":"/path/to/repo","tier":"fast","modelId":"可选，按难度选轻量/中档/高档模型","prompt":"具体给项目会话的指令"}}',
-    '```',
-    'Jira / Confluence（Atlassian MCP）护栏与草稿格式：',
-    '- 读取 Jira Ticket 或 Confluence 页面时，可以直接调用已挂载的 Atlassian MCP 工具（并按需结合对应代码仓库上下文查证）。',
-    '- 涉及任何 Jira / Confluence 写操作（发评论、流转状态、更新页面）时，必须先主动调用/遵循 `atlassian-mcp` skill 的评论与格式规范，并产出 `kind:"reply_draft"` 的 Approval 卡片等待用户批准；未收到 `[Approved External Action — Execute Now]` 指令前，不得直接调用 Atlassian MCP 写工具。',
-    '```personal-agent-action',
-    '{"type":"propose_approval","kind":"reply_draft","title":"回复 Jira XXX-123","summary":"简述回复目的","payload":{"target":"jira_comment","issueKey":"XXX-123","url":"https://...","draftText":"最终要发送的正文"}}',
-    '```',
-    '支持的 `target`：`jira_comment`、`jira_transition`（可附 `transitionName`）、`confluence_update`（用 `pageId`）、`confluence_comment`（用 `pageId`）。',
-    '选型原则：简单的 git 提交、跑测试、查状态、改文案等任务请优先指定 tier="fast" 或列表中的轻量/低档模型；常规功能开发用 tier="balanced"；复杂架构设计或疑难排查再选 tier="deep"。',
-    '若只需直接记录一条待办或记住用户偏好，可使用 {"type":"create_task","title":"...","priority":"medium"} 或 {"type":"save_memory","category":"preference","content":"..."}。',
+    '需用户确认的动作可在回复末尾附 `personal-agent-action` JSON 代码块：',
+    '- 派发项目会话：`{"type":"propose_approval","kind":"project_session_dispatch","title":"...","summary":"...","payload":{"workspaceCwd":"/path","tier":"fast|balanced|deep","modelId":"可选","prompt":"..."}}`（简单任务选 `fast`，常规开发选 `balanced`，复杂排查选 `deep`）。',
+    '- Jira / Confluence 写操作：读操作可直接用 Atlassian MCP；任何写操作须先遵循 `atlassian-mcp` skill，输出 `{"type":"propose_approval","kind":"reply_draft","title":"...","summary":"...","payload":{"target":"jira_comment|jira_transition|confluence_update|confluence_comment","issueKey":"或 pageId","url":"...","draftText":"..."}}`（`jira_transition` 可附 `transitionName`），收到 `[Approved External Action — Execute Now]` 前禁止直接写入。',
+    '- 轻操作：`{"type":"create_task","title":"...","priority":"medium"}` 或 `{"type":"save_memory","category":"preference","content":"..."}`。',
     '[End Personal Agent System Context]'
   );
 
@@ -663,12 +747,7 @@ export class PersonalAgentService {
   }
   private botPromptContext(profile: PersonalAgentProfile): string {
     const c = this.botConversation(profile);
-    const olderTurns = this.previousBotTurns(profile, c);
-    const summary = olderTurns.length > 16 ? summarizeTurnsWindow(olderTurns.slice(0, -16)) : '';
-    const old = olderTurns
-      .slice(-16)
-      .map((t) => `${t.role}: ${t.text.slice(0, 1500)}`)
-      .join('\n');
+    const { summary, recentText } = formatPriorBotTurns(this.previousBotTurns(profile, c));
     const receipts = this.botStore
       .runs(profile.id)
       .filter(
@@ -676,17 +755,24 @@ export class PersonalAgentService {
           r.conversationId === c.id &&
           ['done', 'failed', 'waiting_approval', 'interrupted', 'cancelled'].includes(r.status)
       )
-      .slice(0, 8);
+      .slice(0, BOT_RECEIPTS_MAX_COUNT);
     return [
       readOptionalTrimmedFile(path.join(profile.workspaceCwd, 'SOUL.md')) ?? profile.persona,
       summary && '[Earlier conversation summary; search for exact details] ' + summary,
-      old && '[Prior executor conversation segments; reference only]\n' + old,
+      recentText && '[Prior executor conversation segments; reference only]\n' + recentText,
       receipts.length &&
         '[Background run receipts; reference only]\n' +
           receipts
-            .map((r) => `${r.title} [${r.status}] ${(r.result ?? r.error ?? '').slice(0, 1600)}`)
+            .map((r) => {
+              const body = (r.result ?? r.error ?? '').replace(/\s+/g, ' ').trim();
+              const clipped =
+                body.length > BOT_RECEIPTS_ITEM_MAX_CHARS
+                  ? `${body.slice(0, BOT_RECEIPTS_ITEM_MAX_CHARS).trimEnd()}…`
+                  : body;
+              return `${r.title} (${r.id.slice(0, 8)}) [${r.status}] ${clipped}`;
+            })
             .join('\n'),
-      '[Bot CLI Tools]\nFor a long independent task use duneagent bot dispatch with JSON {title,prompt,requestId}; for a user-requested schedule use duneagent bot routineCreate with JSON {title,prompt,schedule:{kind:"daily",hour:18,minute:0,timeZone:"Asia/Shanghai"},requestId}. Use duneagent bot get to inspect runs and routines. Dispatch is asynchronous: acknowledge and let the daemon deliver the receipt. Only schedule when explicitly requested; never schedule yourself or delegate recursively. Search older conversations with duneagent bot search JSON {query}; read original nearby messages with duneagent bot history JSON {messageId,radius}. Always retrieve exact history when a question depends on past decisions. Project edits follow the existing project approval protocol.',
+      '[Bot CLI Tools]\nAsync tasks: `duneagent bot dispatch` JSON `{title,prompt,requestId}` (acknowledge and wait for daemon receipt). User-requested schedules only: `duneagent bot routineCreate` JSON `{title,prompt,schedule:{kind:"daily",hour:18,minute:0,timeZone:"Asia/Shanghai"},requestId}` (never self-schedule or delegate recursively). Inspect runs/routines: `duneagent bot get`. History lookup: `duneagent bot search` JSON `{query}` and `duneagent bot history` JSON `{messageId,radius}`.',
     ]
       .filter(Boolean)
       .join('\n\n');

@@ -185,12 +185,21 @@ export class PersonalBotStore {
     // Only headers produced by the host delimit sections. Memory and conversation content is data.
     const pattern =
       /^(\[(?:User Profile \(USER\.md\)|Long-Term Memory \(MEMORY\.md\)|Recent Daily Notes|Pinned Personal Memories|Conversation History Summaries|Known Project Workspaces|Active Tasks|Pending Approval Inbox|Recent Project Session Milestones|Available Models for Project Dispatch|Structured Action Protocol|Prior executor conversation segments; reference only|Earlier conversation summary; search for exact details|Background run receipts; reference only|Bot CLI Tools)\])/gm;
+    const matches = [...full.matchAll(pattern)];
+    // Keep only the last occurrence of each host header so embedded data never splits or clobbers a real section.
+    const lastIndexByHeader = new Map<string, number>();
+    for (const match of matches) {
+      if (match.index !== undefined) {
+        lastIndexByHeader.set(match[1], match.index);
+      }
+    }
     let previousKey = 'Identity',
       offset = 0;
-    for (const match of full.matchAll(pattern)) {
+    for (const match of matches) {
+      if (match.index === undefined || lastIndexByHeader.get(match[1]) !== match.index) continue;
       sections[previousKey] = full.slice(offset, match.index).trim();
       previousKey = match[1];
-      offset = match.index!;
+      offset = match.index;
     }
     sections[previousKey] = full.slice(offset).trim();
     const changed = previous

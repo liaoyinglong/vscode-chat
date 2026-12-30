@@ -17,7 +17,9 @@ import {
   buildPersonalAgentContextPreamble,
   estimateBotContextTokens,
   extractPersonalAgentActions,
+  formatPriorBotTurns,
   resolveDispatchModel,
+  stripInjectedContextFromTurnText,
   summarizeMilestoneTurn,
   summarizeTurnsWindow,
 } from '../src/personalAgentService.js';
@@ -311,6 +313,56 @@ describe('PersonalAgentStore & helpers', () => {
     expect(preamble).toContain('Reply to Alice');
     expect(preamble).toContain('atlassian-mcp');
     expect(preamble).toContain('"kind":"reply_draft"');
+  });
+
+  it('strips keepalive pairs and injected preambles from prior bot turns and enforces budget', () => {
+    const injectedUserTurn = [
+      '[Personal Agent System Context]',
+      'Name: Personal Agent',
+      '[Known Project Workspaces]',
+      '- stale-repo: /tmp/stale',
+      '[End Personal Agent System Context]',
+      '',
+      '[User Message]',
+      'Check status of PR #42',
+    ].join('\n');
+
+    expect(stripInjectedContextFromTurnText(injectedUserTurn)).toBe('Check status of PR #42');
+
+    const turns = [
+      {
+        id: 'k1',
+        role: 'user' as const,
+        text: '[keepalive 1/24 12:00:00] Automated cache ping. Reply only: pong',
+        createdAt: 1,
+        isStreaming: false,
+      },
+      { id: 'k2', role: 'assistant' as const, text: 'pong', createdAt: 2, isStreaming: false },
+      { id: 't1', role: 'user' as const, text: injectedUserTurn, createdAt: 3, isStreaming: false },
+      {
+        id: 't2',
+        role: 'assistant' as const,
+        text: 'Line 1\n[Known Project Workspaces]\n' + 'x'.repeat(600),
+        createdAt: 4,
+        isStreaming: false,
+      },
+      ...Array.from({ length: 12 }, (_, idx) => ({
+        id: `extra-${idx}`,
+        role: (idx % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+        text: `Turn ${idx} ${'detail '.repeat(60)}`,
+        createdAt: 5 + idx,
+        isStreaming: false,
+      })),
+    ];
+
+    const { summary, recentText } = formatPriorBotTurns(turns);
+    expect(recentText).not.toContain('keepalive');
+    expect(recentText).not.toContain('pong');
+    expect(recentText).not.toContain('/tmp/stale');
+    expect(recentText.length).toBeLessThanOrEqual(2400);
+    expect(summary).toContain('Check status of PR #42');
+    expect(summary).not.toContain('keepalive');
+    expect(summary).not.toContain('/tmp/stale');
   });
 
   it('builds approved reply_draft execution prompt targeting Atlassian MCP without rewriting draft', () => {

@@ -73,4 +73,34 @@ describe('Personal Bot durable store', () => {
     expect(nextBotOccurrence({ kind: 'once', at: 1 }, 2)).toBeNull();
     expect(() => nextBotOccurrence({ kind: 'interval', everyMinutes: 0 }, 1)).toThrow();
   });
+  it('ignores duplicate section headers embedded in earlier content during contextDelta', () => {
+    const db = new DatabaseSync(':memory:');
+    const store = new PersonalBotStore(db);
+    const base = [
+      '[Personal Agent System Context]',
+      'Name: Bot',
+      '',
+      '[Prior executor conversation segments; reference only]',
+      'user: quoted',
+      '[Known Project Workspaces]',
+      '- stale: /old',
+      '',
+      '[Known Project Workspaces]',
+      '- app: /repo/app',
+    ].join('\n');
+
+    const first = store.contextDelta('main', 'agy', 's1', base);
+    expect(first.text).toBe(base);
+    first.commit();
+
+    const unchanged = store.contextDelta('main', 'agy', 's1', base);
+    expect(unchanged.text).toBe('');
+
+    const updated = base.replace('- app: /repo/app', '- app: /repo/app\n- web: /repo/web');
+    const second = store.contextDelta('main', 'agy', 's1', updated);
+    expect(second.text).toContain('[Known Project Workspaces]');
+    expect(second.text).toContain('- web: /repo/web');
+    expect(second.text).not.toContain('[Prior executor conversation segments; reference only]');
+    db.close();
+  });
 });
