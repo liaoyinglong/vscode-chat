@@ -409,3 +409,71 @@ test('captures native chat evidence: light appearance and compact layout', async
   });
   await capture(compact, '12-compact-thread');
 });
+
+test('shows slash command popup on / and inserts selected skill or command', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', {
+    width: 1040,
+    height: 840,
+    platform: 'macos',
+  });
+  await app.type('id:chat-input', '/');
+  await app.waitFor('id:slash-command-popup');
+  const composerBox = app.layout('id:chat-composer')!;
+  const popupBox = app.layout('id:slash-command-popup')!;
+  expect(Math.abs(popupBox.x - composerBox.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(popupBox.width - composerBox.width)).toBeLessThanOrEqual(2);
+  expect(app.layout('id:slash-item-new')).toBeTruthy();
+  expect(app.layout('id:slash-item-compact')).toBeTruthy();
+  expect(app.layout('id:slash-item-fstack-build')).toBeTruthy();
+
+  await app.type('id:chat-input', 'fstack');
+  expect(app.layout('id:slash-item-fstack-build')).toBeTruthy();
+  expect(app.layout('id:slash-item-compact')).toBeFalsy();
+
+  await app.press('id:slash-item-fstack-build');
+  expect(app.value('id:chat-input')).toBe('/skill:fstack-build ');
+  expect(app.layout('id:slash-command-popup')).toBeFalsy();
+});
+
+test('navigates slash command popup with down/up arrows and Tab while input is focused', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', {
+    width: 1040,
+    height: 840,
+    platform: 'macos',
+  });
+  await app.type('id:chat-input', '/');
+  await app.waitFor('id:slash-command-popup');
+  // Item 0 is /new, item 1 is /compact. Pressing Down + Tab should insert /compact.
+  await app.keyboard.press('down');
+  await app.keyboard.press('tab');
+  expect(app.value('id:chat-input')).toBe('/compact ');
+  expect(app.layout('id:slash-command-popup')).toBeFalsy();
+});
+
+test('triggers skills-only popup for $ mid-sentence and supports /new in project chat', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', {
+    width: 1040,
+    height: 840,
+    platform: 'macos',
+  });
+  await app.type('id:chat-input', 'please run $break');
+  await app.waitFor('id:slash-command-popup');
+  expect(app.layout('id:slash-item-break-ui')).toBeTruthy();
+  expect(app.layout('id:slash-item-new')).toBeFalsy();
+  await app.press('id:slash-item-break-ui');
+  expect(app.value('id:chat-input')).toBe('please run /skill:break-ui ');
+
+  // Switch to a project session in a clean window and invoke /new from the slash popup.
+  const projApp = await open('./test-fixtures/PersonalChat.tsx', {
+    width: 1040,
+    height: 840,
+    platform: 'macos',
+  });
+  await projApp.press('id:sidebar-active-proj-sess-1');
+  await projApp.waitFor('id:project-new-session');
+  await projApp.type('id:chat-input', '/new');
+  await projApp.waitFor('id:slash-command-popup');
+  await projApp.press('id:slash-item-new');
+  expect(projApp.value('id:chat-input')).toBe('');
+  expect(projApp.texts().join(' ')).toContain('New session');
+});

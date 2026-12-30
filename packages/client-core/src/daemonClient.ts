@@ -518,12 +518,20 @@ export class DaemonRpcClient {
     return this.rpc('sessions/load', { cwd, agentId, sessionId });
   }
 
+  public getSlashCommands(
+    cwd: string,
+    agentId: AgentId
+  ): Promise<DaemonRpcResponseMap['slashCommands/get']> {
+    return this.rpc('slashCommands/get', { cwd, agentId });
+  }
+
   public sendWorkspacePrompt(
     cwd: string,
     agentId: AgentId,
     sessionId: string,
     prompt: string | unknown[],
-    displayPrompt?: string
+    displayPrompt?: string,
+    skillRefs?: DaemonRpcRequestMap['prompt/send']['skillRefs']
   ): Promise<DaemonRpcResponseMap['prompt/send']> {
     return this.rpc(
       'prompt/send',
@@ -533,6 +541,7 @@ export class DaemonRpcClient {
         sessionId,
         prompt,
         displayPrompt: displayPrompt ?? (typeof prompt === 'string' ? prompt : ''),
+        ...(skillRefs && skillRefs.length > 0 ? { skillRefs } : {}),
       },
       30 * 60_000
     );

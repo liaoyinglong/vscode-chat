@@ -1,9 +1,19 @@
-import { effect, Image, Overlay, Scroll, signal, Text, View, type InputRef, type ViewRef } from 'nsh';
+import { effect, Image, keymap, Overlay, Scroll, signal, Text, View, type InputRef, type ScrollRef, type ViewRef } from 'nsh';
 import { Button, Input } from 'nsh/base';
 import { BotIcon } from './BotIcon';
 import { FileDialog } from 'nsh/desktop';
 import { readFile, stat } from 'fs/promises';
-import { AGENT_IDS, type AgentId, type SessionConfigState } from '@vscode-chat/shared/protocol';
+import {
+  AGENT_IDS,
+  type AgentId,
+  type SessionConfigState,
+  type SlashCommandItem,
+} from '@vscode-chat/shared/protocol';
+import {
+  detectSlashTrigger,
+  filterAndRankSlashItems,
+  mergeWithBuiltinSlashCommands,
+} from '@vscode-chat/shared/slashCommands';
 
 const AGENT_GLYPHS: Record<AgentId, string> = {
   agy: 'A',
@@ -43,6 +53,8 @@ export interface NativeChatComposerProps {
   onSend: () => Promise<void>;
   onCancel: () => Promise<void>;
   onPreview: (url: string) => void;
+  slashItems?: () => SlashCommandItem[];
+  onNewSession?: () => Promise<void> | void;
   placeholder?: () => string;
 }
 
@@ -81,21 +93,123 @@ export function imageUrl(img: NativeImageAttachment) {
 
 export function NativeChatComposer(props: NativeChatComposerProps) {
   const height = signal(48);
+  const composerWidth = signal(460);
   const error = signal('');
   const dragging = signal(false);
   const attaching = signal(false);
   const pickerOpen = signal(false);
   const modelQuery = signal('');
+  const cursor = signal(0);
+  const slashSelectedIndex = signal(0);
+  const dismissedSlashKey = signal<string | null>(null);
   let input: InputRef | undefined;
+  let composerRef: ViewRef | undefined;
   let triggerRef: ViewRef | undefined;
+  let slashScroll: ScrollRef | undefined;
   effect(() => {
     if (!props.focusRequested()) return;
     queueMicrotask(() => {
       if (!input || !props.focusRequested()) return;
       input.focus();
-      input.setSelection(props.draft().length);
+      const end = props.draft().length;
+      cursor.set(end);
+      input.setSelection(end);
       props.onFocusHandled();
     });
+  });
+
+  const slashMatch = () => {
+    const text = props.draft();
+    const pos = Math.min(cursor(), text.length);
+    if (dismissedSlashKey() === `${text}:${pos}`) return null;
+    return detectSlashTrigger(text, pos);
+  };
+
+  const matchedSlashItems = () => {
+    const match = slashMatch();
+    if (!match) return [];
+    const merged = mergeWithBuiltinSlashCommands(props.slashItems?.() ?? []);
+    return filterAndRankSlashItems(merged, match, 20);
+  };
+
+  const showSlashPopup = () =>
+    !pickerOpen() &&
+    !props.busy() &&
+    !props.streaming() &&
+    slashMatch() !== null &&
+    matchedSlashItems().length > 0;
+
+  function dismissSlashPopup() {
+    const text = props.draft();
+    const pos = Math.min(cursor(), text.length);
+    dismissedSlashKey.set(`${text}:${pos}`);
+  }
+
+  function applySlashItem(item: SlashCommandItem) {
+    const match = slashMatch();
+    if (!match) return;
+    if (item.source === 'builtin' && item.name === 'new' && match.isAtPromptStart && props.onNewSession) {
+      props.setDraft('');
+      cursor.set(0);
+      dismissedSlashKey.set(null);
+      slashSelectedIndex.set(0);
+      void props.onNewSession();
+      return;
+    }
+    const insertToken =
+      item.insertText ??
+      (item.kind === 'skill' ? `/skill:${item.name}` : `/${item.name}`);
+    const current = props.draft();
+    const before = current.slice(0, match.rangeStart);
+    const after = current.slice(match.rangeEnd);
+    const trailingSpace = after.startsWith(' ') ? '' : ' ';
+    const nextText = `${before}${insertToken}${trailingSpace}${after}`;
+    const nextCursor = before.length + insertToken.length + trailingSpace.length;
+    props.setDraft(nextText);
+    cursor.set(nextCursor);
+    dismissedSlashKey.set(null);
+    slashSelectedIndex.set(0);
+    queueMicrotask(() => {
+      if (!input) return;
+      input.focus();
+      input.setSelection(nextCursor);
+    });
+  }
+
+  function moveSlashSelection(delta: number) {
+    const len = matchedSlashItems().length;
+    if (len <= 0) return;
+    const next = (slashSelectedIndex() + delta + len) % len;
+    slashSelectedIndex.set(next);
+    slashScroll?.scrollTo({ y: Math.max(0, next * 32 - 96), animated: false });
+  }
+
+  effect(() => {
+    if (!showSlashPopup()) return;
+    const offArrows = keymap.bind(
+      {
+        down: () => moveSlashSelection(1),
+        up: () => moveSlashSelection(-1),
+      },
+      { when: 'always', overFocused: true, repeat: true }
+    );
+    const offActions = keymap.bind(
+      {
+        tab: () => {
+          const items = matchedSlashItems();
+          const picked = items[slashSelectedIndex()] ?? items[0];
+          if (picked) applySlashItem(picked);
+        },
+        escape: () => {
+          dismissSlashPopup();
+        },
+      },
+      { when: 'always', overFocused: true }
+    );
+    return () => {
+      offArrows();
+      offActions();
+    };
   });
   const canSend = () =>
     !props.busy() &&
@@ -204,6 +318,14 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
   }
 
   function submit() {
+    if (showSlashPopup()) {
+      const items = matchedSlashItems();
+      const picked = items[slashSelectedIndex()] ?? items[0];
+      if (picked) {
+        applySlashItem(picked);
+        return;
+      }
+    }
     if (!canSend()) return;
     input?.commitComposition();
     void props.onSend();
@@ -236,7 +358,13 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
   return (
     <View class="mx-auto w-full max-w-[1120px] px-3.5 pb-3 pt-1.5">
       <View
+        ref={(ref) => {
+          composerRef = ref;
+        }}
         testID="chat-composer"
+        onLayout={(e) => {
+          if (e.bounds.size.width > 0) composerWidth.set(e.bounds.size.width);
+        }}
         class={`gap-1 rounded-2xl bg-card px-3 py-2 ${dragging() ? 'border border-primary' : 'border border-border/50'}`}
         onFileDragEnter={() => dragging.set(true)}
         onFileDragLeave={() => dragging.set(false)}
@@ -294,7 +422,23 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
           autoCapitalize="none"
           submitBehavior="submit"
           value={props.draft()}
-          onChange={(e) => props.setDraft(e.value)}
+          onChange={(e) => {
+            const prev = props.draft();
+            const prevCursor = cursor();
+            const delta = e.value.length - prev.length;
+            const nextCursor =
+              prevCursor <= prev.length
+                ? Math.max(0, Math.min(e.value.length, prevCursor + delta))
+                : e.value.length;
+            props.setDraft(e.value);
+            cursor.set(nextCursor);
+            dismissedSlashKey.set(null);
+            slashSelectedIndex.set(0);
+          }}
+          onSelectionChange={(e) => {
+            cursor.set(e.end);
+            dismissedSlashKey.set(null);
+          }}
           onContentSizeChange={({ size }) =>
             height.set(Math.min(180, Math.max(48, size.height + 16)))
           }
@@ -318,7 +462,7 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
               );
             }
           }}
-          placeholder={props.placeholder?.() ?? 'Ask anything… (/new to reset context)'}
+          placeholder={props.placeholder?.() ?? 'Ask anything… / commands & skills'}
         />
         {error() ? <Text class="px-2 text-xs text-destructive">{error()}</Text> : null}
         <View class="flex-row items-center justify-between gap-2 px-1">
@@ -374,10 +518,80 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
         </View>
       </View>
 
+      {showSlashPopup() && composerRef ? (
+        <Overlay
+          anchor={composerRef}
+          placement="top"
+          align="start"
+          offset={6}
+          margin={12}
+          onCancel={dismissSlashPopup}
+          onPressOutside={dismissSlashPopup}
+        >
+          <View
+            testID="slash-command-popup"
+            style={{ width: composerWidth() }}
+            class="max-h-[260px] rounded-xl border border-border bg-popover shadow-md overflow-hidden"
+          >
+            <Scroll
+              ref={(ref) => {
+                slashScroll = ref;
+              }}
+              class="max-h-[260px]"
+              contentClass="p-1.5 gap-0.5"
+            >
+              {matchedSlashItems().map((item, idx) => {
+                const active = () => idx === slashSelectedIndex();
+                const displayToken =
+                  item.insertText ??
+                  (item.kind === 'skill' ? `/skill:${item.name}` : `/${item.name}`);
+                return (
+                  <Button
+                    testID={`slash-item-${item.name}`}
+                    class={`flex-row items-center justify-between gap-2.5 rounded-lg px-2.5 py-1.5 ${
+                      active() ? 'bg-sidebar-accent' : 'hover:bg-accent'
+                    }`}
+                    onPress={() => applySlashItem(item)}
+                  >
+                    <View class="flex-row items-center gap-1.5 shrink-0">
+                      <Text class="font-mono text-xs font-medium text-foreground">
+                        {displayToken}
+                      </Text>
+                      <View
+                        class={`rounded px-1.5 py-0.5 ${
+                          item.kind === 'skill' ? 'bg-accent' : 'bg-muted'
+                        }`}
+                      >
+                        <Text
+                          class={`text-[10px] font-medium ${
+                            item.kind === 'skill' ? 'text-link' : 'text-muted-foreground'
+                          }`}
+                        >
+                          {item.kind === 'skill' ? 'skill' : 'cmd'}
+                        </Text>
+                      </View>
+                    </View>
+                    {item.description ? (
+                      <Text
+                        class="flex-1 text-right text-[11px] text-muted-foreground"
+                        style={{ numberOfLines: 1 }}
+                      >
+                        {item.description}
+                      </Text>
+                    ) : null}
+                  </Button>
+                );
+              })}
+            </Scroll>
+          </View>
+        </Overlay>
+      ) : null}
+
       {pickerOpen() && triggerRef ? (
         <Overlay
           anchor={triggerRef}
           placement="top"
+          align="start"
           offset={8}
           margin={12}
           onCancel={() => pickerOpen.set(false)}

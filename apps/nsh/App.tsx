@@ -12,7 +12,11 @@ import {
   type PersonalAgentStatePayload,
   type UsageRange,
 } from '@vscode-chat/client-core';
-import type { AgentId } from '@vscode-chat/shared/protocol';
+import type { AgentId, SlashCommandItem } from '@vscode-chat/shared/protocol';
+import {
+  appendReferencedSkillsToPrompt,
+  resolveReferencedSkills,
+} from '@vscode-chat/shared/slashCommands';
 import type { DaemonKnownWorkspacePayload } from '@vscode-chat/shared/daemonProtocol';
 import {
   PersonalAgentNativeView,
@@ -39,6 +43,7 @@ function App() {
   const dashboardState = signal<DashboardPayload | null>(null);
   const workspaces = signal<DaemonKnownWorkspacePayload[]>([]);
   const activeProject = signal<ActiveProjectChatState | null>(null);
+  const personalSlashCommands = signal<SlashCommandItem[]>([]);
   const archivedRepoKeys = signal<string[]>([]);
 
   let didInitialSync = false;
@@ -71,10 +76,47 @@ function App() {
     void refreshPersonalOnly();
   });
 
+  async function refreshPersonalSlashCommands(state: PersonalAgentStatePayload | null) {
+    if (!state) return;
+    try {
+      const res = await client.getSlashCommands(
+        state.profile.workspaceCwd,
+        state.profile.backendAgentId
+      );
+      personalSlashCommands.set(res.commands ?? []);
+    } catch {
+      // Keep existing slash commands if refresh fails.
+    }
+  }
+
+  async function refreshActiveProjectSlashCommands(proj: ActiveProjectChatState | null) {
+    if (!proj) return;
+    try {
+      const res = await client.getSlashCommands(proj.cwd, proj.agentId);
+      activeProject.update((curr) =>
+        curr && curr.workspaceKey === proj.workspaceKey && curr.agentId === proj.agentId
+          ? { ...curr, slashCommands: res.commands ?? [] }
+          : curr
+      );
+    } catch {
+      // Keep existing slash commands if refresh fails.
+    }
+  }
+
   client.onEvent((env) => {
     const evtType = env.event?.type ?? '';
     if (evtType.startsWith('dashboard') || evtType.startsWith('quota') || evtType === 'daemon/sessionsUpdated') {
       scheduleDashboardRefresh();
+    }
+    if (evtType === 'acp/availableCommands') {
+      const pa = personalState();
+      if (pa && env.workspaceKey === pa.profile.workspaceKey && env.agentId === pa.profile.backendAgentId) {
+        void refreshPersonalSlashCommands(pa);
+      }
+      const proj = activeProject();
+      if (proj && env.workspaceKey === proj.workspaceKey && env.agentId === proj.agentId) {
+        void refreshActiveProjectSlashCommands(proj);
+      }
     }
     const applied = applyPersonalAgentLiveEvent(personalState(), env);
     if (applied.next !== personalState()) {
@@ -167,6 +209,13 @@ function App() {
       }
       personalState.set(next);
       subscribePersonalSession(next);
+      if (
+        personalSlashCommands().length === 0 ||
+        before?.profile.backendAgentId !== next.profile.backendAgentId ||
+        before?.profile.workspaceCwd !== next.profile.workspaceCwd
+      ) {
+        void refreshPersonalSlashCommands(next);
+      }
     } catch (err) {
       notice.set(err instanceof Error ? err.message : String(err));
     }
@@ -202,6 +251,7 @@ function App() {
       dashboardState.set(dash);
       workspaces.set(wsRes.workspaces ?? []);
       subscribePersonalSession(pa);
+      void refreshPersonalSlashCommands(pa);
     } catch (err) {
       notice.set(err instanceof Error ? err.message : String(err));
     } finally {
@@ -230,10 +280,12 @@ function App() {
       .map((img, i) => img.token ?? `[#image${i + 1}]`)
       .filter((token) => !prompt.includes(token));
     const displayPrompt = [prompt, ...missingTokens].filter(Boolean).join(' ');
+    const skillRefs = resolveReferencedSkills(prompt, personalSlashCommands());
+    const effectivePrompt = appendReferencedSkillsToPrompt(prompt, skillRefs);
     return client.sendPersonalMessage(images.length ? [
-      ...(prompt ? [{ type: 'text', text: prompt }] : []),
+      ...(effectivePrompt ? [{ type: 'text', text: effectivePrompt }] : []),
       ...images.map(({ mimeType, data }) => ({ type: 'image', mimeType, data })),
-    ] : prompt, undefined, displayPrompt);
+    ] : effectivePrompt, undefined, displayPrompt);
   }
 
   async function handleSendPersonal(prompt: string, images?: NativeImageAttachment[]) {
@@ -344,6 +396,7 @@ function App() {
               title: loaded.session?.title || curr.title,
               isStreaming: turns.some((t) => Boolean(t.isStreaming)),
               sessionConfig: loaded.sessionConfig ?? curr.sessionConfig,
+              slashCommands: loaded.slashCommands ?? curr.slashCommands,
             }
           : curr
       );
@@ -373,6 +426,7 @@ function App() {
         turns,
         isStreaming: session.isStreaming || turns.some((t) => Boolean(t.isStreaming)),
         sessionConfig: loadRes.sessionConfig ?? initRes.sessionConfig ?? null,
+        slashCommands: loadRes.slashCommands ?? initRes.slashCommands ?? [],
       });
       client.subscribe(session.cwd, session.agentId, resolvedId);
     } catch (err) {
@@ -399,7 +453,8 @@ function App() {
         title: created.session.title || 'New session',
         turns: created.session.turns ?? [],
         isStreaming: false,
-        sessionConfig: initRes.sessionConfig ?? null,
+        sessionConfig: created.sessionConfig ?? initRes.sessionConfig ?? null,
+        slashCommands: created.slashCommands ?? initRes.slashCommands ?? [],
       });
       client.subscribe(worktree.cwd, agentId, created.session.id);
       void refreshDashboardOnly();
@@ -420,17 +475,23 @@ function App() {
         .map((img, i) => img.token ?? `[#image${i + 1}]`)
         .filter((token) => !prompt.includes(token));
       const displayPrompt = [prompt, ...missingTokens].filter(Boolean).join(' ');
+      const skillRefs = resolveReferencedSkills(
+        prompt,
+        proj.slashCommands ?? personalSlashCommands()
+      );
+      const effectivePrompt = appendReferencedSkillsToPrompt(prompt, skillRefs);
       await client.sendWorkspacePrompt(
         proj.cwd,
         proj.agentId,
         proj.sessionId,
         images.length
           ? [
-              ...(prompt ? [{ type: 'text', text: prompt }] : []),
+              ...(effectivePrompt ? [{ type: 'text', text: effectivePrompt }] : []),
               ...images.map(({ mimeType, data }) => ({ type: 'image', mimeType, data })),
             ]
-          : prompt,
-        displayPrompt
+          : effectivePrompt,
+        displayPrompt,
+        skillRefs
       );
       void refreshDashboardOnly();
     } catch (err) {
@@ -647,6 +708,7 @@ function App() {
             dashboard={dashboardState}
             workspaces={workspaces}
             activeProject={activeProject}
+            slashCommands={personalSlashCommands}
             onSelectProjectSession={handleSelectProjectSession}
             onNewProjectSession={handleNewProjectSession}
             onAddWorkspace={handleAddWorkspace}

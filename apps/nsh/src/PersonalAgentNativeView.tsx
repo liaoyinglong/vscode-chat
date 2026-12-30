@@ -7,6 +7,7 @@ import {
   type AgentId,
   type PersistedTurn,
   type SessionConfigState,
+  type SlashCommandItem,
 } from '@vscode-chat/shared/protocol';
 import { NativeBotHome } from './NativeBotHome';
 import { NativeBotSidebar } from './NativeBotSidebar';
@@ -51,6 +52,7 @@ export interface ActiveProjectChatState {
   turns: PersistedTurn[];
   isStreaming: boolean;
   sessionConfig: SessionConfigState | null;
+  slashCommands?: SlashCommandItem[];
 }
 
 export interface PersonalAgentNativeViewProps {
@@ -58,6 +60,7 @@ export interface PersonalAgentNativeViewProps {
   dashboard: () => DashboardPayload | null;
   workspaces?: () => DaemonKnownWorkspacePayload[];
   activeProject?: () => ActiveProjectChatState | null;
+  slashCommands?: () => SlashCommandItem[];
   onSelectProjectSession?: (session: ProjectSessionItem) => Promise<void>;
   onNewProjectSession?: (worktree: ProjectWorktreeItem, repoName: string) => Promise<void>;
   onAddWorkspace?: () => Promise<void>;
@@ -234,13 +237,28 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
     }
   }
 
+  async function startNewCurrentProjectSession() {
+    const proj = props.activeProject?.();
+    if (!proj || !props.onNewProjectSession) return;
+    await handleNewProject(
+      {
+        cwd: proj.cwd,
+        workspaceKey: proj.workspaceKey,
+        branch: proj.branch,
+        isMainWorktree: true,
+        sessions: [],
+      },
+      proj.repoName
+    );
+  }
+
   async function handleSend(overrideText?: string, overrideImages: NativeImageAttachment[] = []) {
     if (busy() || streaming()) return;
     dismissSelection();
     const text = (overrideText ?? promptInput()).trim();
     const attachments = overrideText === undefined ? images() : overrideImages;
     if (!text && !attachments.length) return;
-    const newCmd = isProjectView() ? { matched: false, rest: '' } : parseNewChatCommand(text);
+    const newCmd = parseNewChatCommand(text);
     localSending.set(true);
     if (overrideText === undefined) {
       promptInput.set('');
@@ -250,7 +268,14 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
     list?.scrollToEnd({ animated: false });
     try {
       if (isProjectView()) {
-        await props.onSendProject?.(text, attachments);
+        if (newCmd.matched) {
+          await startNewCurrentProjectSession();
+          if (newCmd.rest || attachments.length) {
+            await props.onSendProject?.(newCmd.rest, attachments);
+          }
+        } else {
+          await props.onSendProject?.(text, attachments);
+        }
       } else if (newCmd.matched) {
         await props.onNewChat(newCmd.rest || undefined, attachments);
       } else {
@@ -496,6 +521,7 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
               backend={() => props.state()?.profile.backendAgentId ?? 'agy'}
               onSwitchBackend={props.onSwitchBackend}
               onConfig={props.onConfig}
+              slashItems={() => props.slashCommands?.() ?? []}
               onPreview={(url) => preview.set(url)}
               onOpenFolder={props.onAddWorkspace}
               onStartSession={async (wt, repoName, repoKey, wasArchived, prompt, imgs) => {
@@ -805,10 +831,18 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
                     : props.onCancel()
                 }
                 onPreview={(url) => preview.set(url)}
+                slashItems={() =>
+                  isProjectView()
+                    ? (props.activeProject?.()?.slashCommands ?? props.slashCommands?.() ?? [])
+                    : (props.slashCommands?.() ?? [])
+                }
+                onNewSession={() =>
+                  isProjectView() ? startNewCurrentProjectSession() : props.onNewChat()
+                }
                 placeholder={() =>
                   isProjectView()
-                    ? `Message in ${props.activeProject!()!.branch ?? props.activeProject!()!.repoName}…`
-                    : 'Ask anything… (/new to reset context)'
+                    ? `Message in ${props.activeProject!()!.branch ?? props.activeProject!()!.repoName}… / commands & skills`
+                    : 'Ask anything… / commands & skills'
                 }
               />
             </>

@@ -2,7 +2,7 @@ import { Scroll, signal, Text, View } from 'nsh';
 import { Button, Input } from 'nsh/base';
 import { BotIcon } from './BotIcon';
 import { NativeChatComposer, type NativeImageAttachment } from './NativeChatComposer';
-import type { AgentId, SessionConfigState } from '@vscode-chat/shared/protocol';
+import type { AgentId, SessionConfigState, SlashCommandItem } from '@vscode-chat/shared/protocol';
 import type { ProjectRepoGroup, ProjectWorktreeItem } from './botNavigation';
 
 export interface NativeNewChatViewProps {
@@ -22,6 +22,7 @@ export interface NativeNewChatViewProps {
   backend: () => AgentId;
   onSwitchBackend: (id: AgentId) => Promise<void>;
   onConfig: (id: string, value: string) => Promise<void>;
+  slashItems?: () => SlashCommandItem[];
   onPreview: (url: string) => void;
   onOpenFolder?: () => Promise<void>;
   onStartSession: (
@@ -250,7 +251,8 @@ export function NativeNewChatView(props: NativeNewChatViewProps) {
           onConfig={props.onConfig}
           onCancel={async () => {}}
           onPreview={props.onPreview}
-          placeholder={() => `Message in ${targetLabel()}…`}
+          slashItems={props.slashItems}
+          placeholder={() => `Message in ${targetLabel()}… / commands & skills`}
           onSend={async () => {
             const repo = selectedRepo();
             const wt = selectedWorktree();

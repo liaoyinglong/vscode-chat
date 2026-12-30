@@ -235,6 +235,32 @@ const sent = signal('');
 const attachmentCount = signal(0);
 const copiedText = signal('');
 const renewedCount = signal(0);
+const sampleSlashCommands = [
+  {
+    name: 'compact',
+    description: 'Compact conversation history',
+    kind: 'command' as const,
+    insertText: '/compact',
+    source: 'backend' as const,
+  },
+  {
+    name: 'fstack-build',
+    description: 'Execute an approved PLAN.md step by step',
+    kind: 'skill' as const,
+    insertText: '/skill:fstack-build',
+    filePath: '/skills/fstack-build/SKILL.md',
+    source: 'local' as const,
+  },
+  {
+    name: 'break-ui',
+    description: 'Stress-test UI with worst-case data',
+    kind: 'skill' as const,
+    insertText: '/skill:break-ui',
+    filePath: '/skills/break-ui/SKILL.md',
+    source: 'local' as const,
+  },
+];
+
 const sampleWorkspaces = signal<DaemonKnownWorkspacePayload[]>([
   {
     cwd: '/repos/vscode-chat',
@@ -511,6 +537,7 @@ mount(() => (
       dashboard={sampleDashboard}
       workspaces={sampleWorkspaces}
       activeProject={activeProject}
+      slashCommands={() => sampleSlashCommands}
       onSelectProjectSession={async (session) => {
         activeProject.set({
           cwd: session.cwd,

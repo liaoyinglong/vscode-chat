@@ -21,6 +21,10 @@
     "./daemonProtocol": {
       "types": "./dist/daemonProtocol.d.ts",
       "default": "./dist/daemonProtocol.js"
+    },
+    "./slashCommands": {
+      "types": "./dist/slashCommands.d.ts",
+      "default": "./dist/slashCommands.js"
     }
   },
   "scripts": {
