@@ -14,6 +14,7 @@ import {
   type DaemonClientMessage,
   type DaemonConfigPayload,
   type DaemonHealthResponse,
+  type DaemonKnownWorkspacePayload,
   type DaemonRpcMethod,
   type DaemonRpcRequestMap,
   DaemonRpcRequestSchemas,
@@ -50,6 +51,7 @@ import { makePairingServiceLayer, PairingService } from './pairingService.js';
 import { type DashboardUsageRange, resolveUsageRange } from './sqliteStore.js';
 import { DaemonQuotaCache } from './usageService.js';
 import { type WorkspaceRuntime, WorkspaceRuntimeManager } from './workspaceRuntime.js';
+import { discoverWorktreesForPaths } from './worktreeDiscovery.js';
 import { makeWsGatewayService, type WsGatewayServiceApi } from './wsGateway.js';
 
 export const DAEMON_VERSION = '0.1.0';
@@ -463,32 +465,22 @@ export class DaemonServer {
     );
   }
 
-  private listKnownWorkspaces(): Array<{
-    cwd: string;
-    workspaceKey: string;
-    name: string;
-    isActive: boolean;
-    sessionCount: number;
-  }> {
+  private listKnownWorkspaces(): DaemonKnownWorkspacePayload[] {
     const activeMap = new Map<string, WorkspaceRuntime>();
     for (const ws of this.workspaceManager.list()) {
       activeMap.set(ws.workspaceKey, ws);
     }
     const seen = new Set<string>();
-    const results: Array<{
-      cwd: string;
-      workspaceKey: string;
-      name: string;
-      isActive: boolean;
-      sessionCount: number;
-    }> = [];
+    const results: DaemonKnownWorkspacePayload[] = [];
     for (const ws of this.workspaceManager.list()) {
       if (this.isPersonalOrBotWorkspace(ws)) {
         continue;
       }
       seen.add(ws.workspaceKey);
-      const sessionCount =
-        AGENT_IDS.reduce((sum, agentId) => sum + ws.getRuntime(agentId).store.getSessions().length, 0);
+      const sessionCount = AGENT_IDS.reduce(
+        (sum, agentId) => sum + ws.getRuntime(agentId).store.getSessions().length,
+        0
+      );
       results.push({
         cwd: ws.cwd,
         workspaceKey: ws.workspaceKey,
@@ -511,6 +503,41 @@ export class DaemonServer {
         sessionCount: 0,
       });
     }
+
+    const { byWorkspaceKey, discoveredSiblings } = discoverWorktreesForPaths(
+      results.map((item) => item.cwd),
+      normalizeWorkspacePath
+    );
+
+    for (const item of results) {
+      const meta = byWorkspaceKey.get(item.workspaceKey);
+      if (meta) {
+        item.repoKey = meta.repoKey;
+        item.repoName = meta.repoName;
+        item.branch = meta.branch;
+        item.isMainWorktree = meta.isMainWorktree;
+      }
+    }
+
+    for (const sibling of discoveredSiblings) {
+      if (seen.has(sibling.workspaceKey) || this.personalAgent.isBotWorkspace(sibling.cwd)) {
+        continue;
+      }
+      seen.add(sibling.workspaceKey);
+      results.push({
+        cwd: sibling.cwd,
+        workspaceKey: sibling.workspaceKey,
+        name: path.basename(sibling.cwd) || sibling.cwd,
+        isActive: activeMap.has(sibling.workspaceKey),
+        sessionCount: 0,
+        repoKey: sibling.repoKey,
+        repoName: sibling.repoName,
+        branch: sibling.branch,
+        isMainWorktree: sibling.isMainWorktree,
+        discoveredWorktree: true,
+      });
+    }
+
     return results;
   }
 

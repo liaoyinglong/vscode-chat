@@ -487,4 +487,78 @@ export class DaemonRpcClient {
   public deleteMemory(id: string): Promise<DaemonRpcResponseMap['personalAgent/memories/delete']> {
     return this.rpc('personalAgent/memories/delete', { id });
   }
+
+  public listWorkspaces(): Promise<DaemonRpcResponseMap['workspaces/list']> {
+    return this.rpc('workspaces/list', {});
+  }
+
+  public addWorkspace(cwd: string): Promise<DaemonRpcResponseMap['workspaces/add']> {
+    return this.rpc('workspaces/add', { cwd });
+  }
+
+  public initWorkspace(
+    cwd: string,
+    agentId?: AgentId
+  ): Promise<DaemonRpcResponseMap['workspace/init']> {
+    return this.rpc('workspace/init', { cwd, ...(agentId ? { agentId } : {}) });
+  }
+
+  public createSession(
+    cwd: string,
+    agentId: AgentId
+  ): Promise<DaemonRpcResponseMap['sessions/create']> {
+    return this.rpc('sessions/create', { cwd, agentId });
+  }
+
+  public loadSession(
+    cwd: string,
+    agentId: AgentId,
+    sessionId: string
+  ): Promise<DaemonRpcResponseMap['sessions/load']> {
+    return this.rpc('sessions/load', { cwd, agentId, sessionId });
+  }
+
+  public sendWorkspacePrompt(
+    cwd: string,
+    agentId: AgentId,
+    sessionId: string,
+    prompt: string | unknown[],
+    displayPrompt?: string
+  ): Promise<DaemonRpcResponseMap['prompt/send']> {
+    return this.rpc(
+      'prompt/send',
+      {
+        cwd,
+        agentId,
+        sessionId,
+        prompt,
+        displayPrompt: displayPrompt ?? (typeof prompt === 'string' ? prompt : ''),
+      },
+      30 * 60_000
+    );
+  }
+
+  public cancelWorkspacePrompt(
+    cwd: string,
+    agentId: AgentId,
+    sessionId: string
+  ): Promise<DaemonRpcResponseMap['prompt/cancel']> {
+    return this.rpc('prompt/cancel', { cwd, agentId, sessionId });
+  }
+
+  public setWorkspaceConfigOption(
+    cwd: string,
+    agentId: AgentId,
+    configId: string,
+    value: string,
+    sessionId: string
+  ): Promise<DaemonRpcResponseMap['config/setOption']> {
+    return this.rpc('config/setOption', {
+      cwd,
+      agentId,
+      sessionId,
+      configId,
+      value,
+    });
+  }
 }

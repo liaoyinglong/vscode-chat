@@ -344,6 +344,11 @@ export interface DaemonKnownWorkspacePayload {
   name: string;
   isActive: boolean;
   sessionCount: number;
+  repoKey?: string;
+  repoName?: string;
+  branch?: string | null;
+  isMainWorktree?: boolean;
+  discoveredWorktree?: boolean;
 }
 
 export interface DaemonRpcRequestMap {
