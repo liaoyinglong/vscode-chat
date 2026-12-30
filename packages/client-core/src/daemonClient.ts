@@ -570,4 +570,18 @@ export class DaemonRpcClient {
       value,
     });
   }
+
+  public setSessionKeepalive(
+    workspaceKey: string,
+    agentId: AgentId,
+    sessionId: string,
+    enabled: boolean
+  ): Promise<DaemonRpcResponseMap['keepalive/session']> {
+    return this.rpc('keepalive/session', {
+      workspaceKey,
+      agentId,
+      sessionId,
+      enabled,
+    });
+  }
 }

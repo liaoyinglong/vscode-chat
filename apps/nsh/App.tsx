@@ -569,6 +569,20 @@ function App() {
     }
   }
 
+  async function handleToggleProjectKeepalive(
+    workspaceKey: string,
+    agentId: AgentId,
+    sessionId: string,
+    enabled: boolean
+  ) {
+    try {
+      await client.setSessionKeepalive(workspaceKey, agentId, sessionId, enabled);
+      await refreshDashboardOnly();
+    } catch (err) {
+      notice.set(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   effect(() => {
     const off = Notifications.on('press', () => {
       activeTab.set('personal');
@@ -716,6 +730,7 @@ function App() {
             onCancelProject={handleCancelProject}
             onProjectConfig={handleProjectConfig}
             onSwitchProjectBackend={handleSwitchProjectBackend}
+            onToggleProjectKeepalive={handleToggleProjectKeepalive}
             archivedRepoKeys={() => new Set(archivedRepoKeys())}
             onArchiveRepo={(repoKey) =>
               archivedRepoKeys.update((prev) => (prev.includes(repoKey) ? prev : [...prev, repoKey]))

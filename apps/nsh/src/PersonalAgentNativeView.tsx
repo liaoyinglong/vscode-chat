@@ -68,6 +68,12 @@ export interface PersonalAgentNativeViewProps {
   onCancelProject?: () => Promise<void>;
   onProjectConfig?: (id: string, value: string) => Promise<void>;
   onSwitchProjectBackend?: (id: AgentId) => Promise<void>;
+  onToggleProjectKeepalive?: (
+    workspaceKey: string,
+    agentId: AgentId,
+    sessionId: string,
+    enabled: boolean
+  ) => Promise<void>;
   archivedRepoKeys?: () => ReadonlySet<string>;
   onArchiveRepo?: (repoKey: string) => void;
   onRestoreRepo?: (repoKey: string) => void;
@@ -127,6 +133,16 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
     props.archivedRepoKeys ? props.archivedRepoKeys() : new Set(localArchived());
 
   const archiveRepo = (repoKey: string) => {
+    if (props.onToggleProjectKeepalive) {
+      const repo = groupedProjects().repos.find((r) => r.repoKey === repoKey);
+      const workspaceKeys = new Set(repo?.worktrees.map((w) => w.workspaceKey) ?? []);
+      const sessions = props.dashboard()?.sessions ?? [];
+      for (const s of sessions) {
+        if (workspaceKeys.has(s.workspaceKey) && s.hasActivity && s.keepaliveEnabled && !s.paused && !s.capped) {
+          void props.onToggleProjectKeepalive(s.workspaceKey, s.agentId, s.sessionId, false);
+        }
+      }
+    }
     if (props.onArchiveRepo) props.onArchiveRepo(repoKey);
     else localArchived.update((prev) => (prev.includes(repoKey) ? prev : [...prev, repoKey]));
   };
@@ -167,6 +183,19 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
   let restoredId = -1;
 
   const isProjectView = () => page() === 'project' && Boolean(props.activeProject?.());
+  const activeProjectKeepaliveActive = () => {
+    const proj = props.activeProject?.();
+    if (!proj) return false;
+    const match = props
+      .dashboard()
+      ?.sessions?.find(
+        (s) =>
+          s.workspaceKey === proj.workspaceKey &&
+          s.agentId === proj.agentId &&
+          s.sessionId === proj.sessionId
+      );
+    return Boolean(match && match.hasActivity && match.keepaliveEnabled && !match.paused && !match.capped);
+  };
   const isChatSurface = () => page() === 'chat' || isProjectView();
 
   const streaming = () =>
@@ -460,6 +489,30 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
               </View>
             </View>
             <View class="flex-row items-center gap-2 shrink-0">
+              {isProjectView() && props.onToggleProjectKeepalive ? (
+                <Button
+                  testID="project-keepalive-toggle"
+                  class="flex-row items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5 hover:bg-accent active:bg-accent"
+                  onPress={() => {
+                    const proj = props.activeProject!()!;
+                    void props.onToggleProjectKeepalive!(
+                      proj.workspaceKey,
+                      proj.agentId,
+                      proj.sessionId,
+                      !activeProjectKeepaliveActive()
+                    );
+                  }}
+                >
+                  <View
+                    class={`h-2 w-2 rounded-full ${
+                      activeProjectKeepaliveActive() ? 'bg-green-500' : 'bg-muted-foreground/40'
+                    }`}
+                  />
+                  <Text class="text-xs font-medium text-foreground">
+                    {activeProjectKeepaliveActive() ? 'Keepalive' : 'Keepalive off'}
+                  </Text>
+                </Button>
+              ) : null}
               {isProjectView() && props.onNewProjectSession ? (
                 <Button
                   testID="project-new-session"
