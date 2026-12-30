@@ -44,7 +44,7 @@ import {
   type SendSessionOptions,
   type SendSessionResult,
 } from './sessionMessaging.js';
-import { formatKeepalivePrompt, type OpenSessionDescriptor } from './keepalive.js';
+import type { OpenSessionDescriptor } from './keepalive.js';
 import { ModelPricingService } from './modelPricingService.js';
 import { makePairingServiceLayer, PairingService } from './pairingService.js';
 import { type DashboardUsageRange, resolveUsageRange } from './sqliteStore.js';
@@ -1406,13 +1406,17 @@ export class DaemonServer {
 
       const due = ws.keepalive.dueSessions(now);
       for (const item of due) {
-        const preStatus = ws.getKeepaliveStatus(item.agentId, item.sessionId);
-        const promptText = formatKeepalivePrompt(
-          preStatus?.count ?? 0,
-          preStatus?.maxCount ?? ws.keepalive.getMaxCount(),
-          now
-        );
-        ws.keepalive.markPingStarted(item.agentId, item.sessionId, now);
+        const tickNow = Date.now();
+        if (
+          ws.getRuntime(item.agentId).store.isSessionStreaming(item.sessionId) ||
+          !ws.keepalive.isSessionDue(item.agentId, item.sessionId, tickNow)
+        ) {
+          continue;
+        }
+        const promptText = ws.keepalive.markPingStarted(item.agentId, item.sessionId, tickNow);
+        if (!promptText) {
+          continue;
+        }
         const startedStatus = ws.getKeepaliveStatus(item.agentId, item.sessionId);
         if (startedStatus) {
           this.broadcastToWorkspace(ws.workspaceKey, item.agentId, {
@@ -1427,7 +1431,7 @@ export class DaemonServer {
             payload: {
               sessionId: item.sessionId,
               prompt: promptText,
-              timestamp: now,
+              timestamp: tickNow,
               isKeepalive: true,
             },
           });

@@ -28,8 +28,12 @@ interface TrackedSession {
   idleSince: number | null;
   lastPingAt: number | null;
   nextPingAt: number | null;
+  isStreaming: boolean;
+  pendingUserTurn: boolean;
   sending: boolean;
   inKeepaliveTurn: boolean;
+  generation: number;
+  activePingGeneration: number | null;
   lastError: string | null;
 }
 
@@ -161,7 +165,7 @@ export class KeepaliveManager {
       } else {
         session.capped = false;
         this.notifiedCapped.delete(key);
-        if (!session.sending && !session.inKeepaliveTurn) {
+        if (!session.sending && !session.inKeepaliveTurn && !session.isStreaming && !session.pendingUserTurn) {
           const anchor = session.lastPingAt ?? session.idleSince;
           session.nextPingAt = anchor + intervalMs;
         }
@@ -180,6 +184,12 @@ export class KeepaliveManager {
       const existing = this.sessions.get(key);
       if (existing) {
         existing.title = item.title || existing.title;
+        if (!existing.inKeepaliveTurn && !existing.sending) {
+          existing.isStreaming = item.isStreaming;
+          if (item.isStreaming) {
+            existing.nextPingAt = null;
+          }
+        }
       }
     }
 
@@ -201,21 +211,45 @@ export class KeepaliveManager {
       return;
     }
     const key = sessionKey(agentId, sessionId);
+    const existing = this.sessions.get(key);
     this.notifiedCapped.delete(key);
     this.sessions.set(key, {
       agentId,
       sessionId,
-      title: title || 'Thread',
+      title: title || existing?.title || 'Thread',
       hasActivity: true,
       count: 0,
       capped: false,
       idleSince: null,
       lastPingAt: null,
       nextPingAt: null,
-      sending: false,
-      inKeepaliveTurn: false,
+      isStreaming: true,
+      pendingUserTurn: true,
+      sending: existing?.sending ?? false,
+      inKeepaliveTurn: existing?.inKeepaliveTurn ?? false,
+      generation: (existing?.generation ?? 0) + 1,
+      activePingGeneration: existing?.activePingGeneration ?? null,
       lastError: null,
     });
+  }
+
+  public recordAgentActivity(agentId: AgentId, sessionId: string, _now = Date.now()): void {
+    if (!this.isAgentEnabled(agentId)) {
+      return;
+    }
+    const key = sessionKey(agentId, sessionId);
+    const session = this.sessions.get(key);
+    if (!session || session.inKeepaliveTurn || session.sending) {
+      return;
+    }
+    session.isStreaming = true;
+    session.generation += 1;
+    session.count = 0;
+    session.capped = false;
+    session.idleSince = null;
+    session.nextPingAt = null;
+    session.lastError = null;
+    this.notifiedCapped.delete(key);
   }
 
   public recordTurnFinished(agentId: AgentId, sessionId: string, now = Date.now()): void {
@@ -234,6 +268,9 @@ export class KeepaliveManager {
 
     if (session.inKeepaliveTurn) {
       session.inKeepaliveTurn = false;
+      if (session.pendingUserTurn || session.activePingGeneration !== session.generation) {
+        return;
+      }
       if (!session.sending) {
         const exceededDuration =
           session.idleSince !== null && now - session.idleSince >= maxDurationMs + intervalMs;
@@ -248,6 +285,8 @@ export class KeepaliveManager {
     }
 
     // Normal user turn finished -> start a fresh idle streak.
+    session.pendingUserTurn = false;
+    session.isStreaming = false;
     session.count = 0;
     session.capped = false;
     session.idleSince = now;
@@ -263,7 +302,8 @@ export class KeepaliveManager {
     title: string,
     lastActivityAt: number,
     hasTurns: boolean,
-    now = Date.now()
+    now = Date.now(),
+    isStreaming = false
   ): void {
     if (!this.isAgentEnabled(agentId) || !hasTurns) {
       return;
@@ -275,6 +315,10 @@ export class KeepaliveManager {
     const existing = this.sessions.get(key);
     if (existing) {
       existing.title = title || existing.title;
+      if (isStreaming && !existing.inKeepaliveTurn && !existing.sending) {
+        existing.isStreaming = true;
+        existing.nextPingAt = null;
+      }
       return;
     }
     const elapsed = Math.max(0, now - lastActivityAt);
@@ -289,11 +333,15 @@ export class KeepaliveManager {
       hasActivity: true,
       count: 0,
       capped: false,
-      idleSince: lastActivityAt,
+      idleSince: isStreaming ? null : lastActivityAt,
       lastPingAt: null,
-      nextPingAt: now + this.getIntervalMs(),
+      nextPingAt: isStreaming ? null : now + this.getIntervalMs(),
+      isStreaming,
+      pendingUserTurn: false,
       sending: false,
       inKeepaliveTurn: false,
+      generation: 0,
+      activePingGeneration: null,
       lastError: null,
     });
   }
@@ -310,46 +358,72 @@ export class KeepaliveManager {
       return;
     }
     if (session.inKeepaliveTurn) {
+      const superseded =
+        session.pendingUserTurn || session.activePingGeneration !== session.generation;
       session.inKeepaliveTurn = false;
       session.sending = false;
+      session.activePingGeneration = null;
+      if (superseded) {
+        return;
+      }
       session.lastError = error;
       session.nextPingAt = session.capped ? null : now + KEEPALIVE_RETRY_MS;
     } else if (session.hasActivity && session.idleSince === null) {
+      session.pendingUserTurn = false;
+      session.isStreaming = false;
       session.idleSince = now;
       session.nextPingAt = now + this.getIntervalMs();
     }
+  }
+
+  public isSessionDue(agentId: AgentId, sessionId: string, now = Date.now()): boolean {
+    if (this.paused || !this.isAgentEnabled(agentId)) {
+      return false;
+    }
+    const key = sessionKey(agentId, sessionId);
+    if (this.pausedSessions.has(key)) {
+      return false;
+    }
+    const session = this.sessions.get(key);
+    if (!session) {
+      return false;
+    }
+    if (
+      !session.hasActivity ||
+      session.capped ||
+      session.sending ||
+      session.inKeepaliveTurn ||
+      session.isStreaming ||
+      session.pendingUserTurn
+    ) {
+      return false;
+    }
+    if (session.nextPingAt === null || now < session.nextPingAt) {
+      return false;
+    }
+    const maxCount = this.getMaxCount();
+    const maxDurationMs = this.getMaxDurationMs();
+    const exceededDuration =
+      session.idleSince !== null &&
+      now - session.idleSince >= maxDurationMs + this.getIntervalMs();
+    if (session.count >= maxCount || exceededDuration) {
+      session.capped = true;
+      session.nextPingAt = null;
+      return false;
+    }
+    return true;
   }
 
   public dueSessions(now = Date.now()): Array<{ agentId: AgentId; sessionId: string }> {
     if (this.paused) {
       return [];
     }
-    const maxCount = this.getMaxCount();
-    const maxDurationMs = this.getMaxDurationMs();
     const due: Array<{ agentId: AgentId; sessionId: string }> = [];
 
     for (const session of this.sessions.values()) {
-      if (!this.isAgentEnabled(session.agentId)) {
-        continue;
+      if (this.isSessionDue(session.agentId, session.sessionId, now)) {
+        due.push({ agentId: session.agentId, sessionId: session.sessionId });
       }
-      if (this.pausedSessions.has(sessionKey(session.agentId, session.sessionId))) {
-        continue;
-      }
-      if (!session.hasActivity || session.capped || session.sending || session.inKeepaliveTurn) {
-        continue;
-      }
-      if (session.nextPingAt === null || now < session.nextPingAt) {
-        continue;
-      }
-      const exceededDuration =
-        session.idleSince !== null &&
-        now - session.idleSince >= maxDurationMs + this.getIntervalMs();
-      if (session.count >= maxCount || exceededDuration) {
-        session.capped = true;
-        session.nextPingAt = null;
-        continue;
-      }
-      due.push({ agentId: session.agentId, sessionId: session.sessionId });
     }
     return due;
   }
@@ -361,6 +435,7 @@ export class KeepaliveManager {
     }
     session.sending = true;
     session.inKeepaliveTurn = true;
+    session.activePingGeneration = session.generation;
     session.lastError = null;
     return formatKeepalivePrompt(session.count, this.getMaxCount(), now);
   }
@@ -370,9 +445,17 @@ export class KeepaliveManager {
     if (!session) {
       return;
     }
+    const superseded =
+      session.pendingUserTurn ||
+      session.isStreaming ||
+      session.activePingGeneration !== session.generation;
+    session.sending = false;
+    session.activePingGeneration = null;
+    if (superseded) {
+      return;
+    }
     const maxCount = this.getMaxCount();
     const maxDurationMs = this.getMaxDurationMs();
-    session.sending = false;
     session.count += 1;
     session.lastPingAt = now;
     session.lastError = null;
@@ -398,8 +481,16 @@ export class KeepaliveManager {
     if (!session) {
       return;
     }
+    const superseded =
+      session.pendingUserTurn ||
+      session.isStreaming ||
+      session.activePingGeneration !== session.generation;
     session.sending = false;
     session.inKeepaliveTurn = false;
+    session.activePingGeneration = null;
+    if (superseded) {
+      return;
+    }
     session.lastError = error;
     session.nextPingAt = session.capped ? null : now + KEEPALIVE_RETRY_MS;
   }
@@ -445,7 +536,10 @@ export class KeepaliveManager {
       maxCount: this.getMaxCount(),
       maxDurationMinutes: this.config.maxDurationMinutes,
       capped: session.capped,
-      nextPingAt: effectivePaused ? null : session.nextPingAt,
+      nextPingAt:
+        effectivePaused || session.isStreaming || session.pendingUserTurn
+          ? null
+          : session.nextPingAt,
       lastPingAt: session.lastPingAt,
       sending: session.sending,
       lastError: session.lastError,
@@ -482,7 +576,10 @@ export class KeepaliveManager {
         paused: effectivePaused,
         idleSince: session.idleSince,
         lastPingAt: session.lastPingAt,
-        nextPingAt: effectivePaused ? null : session.nextPingAt,
+        nextPingAt:
+          effectivePaused || session.isStreaming || session.pendingUserTurn
+            ? null
+            : session.nextPingAt,
         sending: session.sending,
         lastError: session.lastError,
       });

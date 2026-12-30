@@ -156,4 +156,63 @@ describe('KeepaliveManager', () => {
     expect(mgr.getSessionStatus('agy', 'fresh')?.nextPingAt).toBe(660_000);
     expect(mgr.dueSessions(660_000)).toEqual([{ agentId: 'agy', sessionId: 'fresh' }]);
   });
+
+  it('does not ping while streaming via syncOpenSessions, reactive agent activity, or resume', () => {
+    const mgr = new KeepaliveManager({
+      enabledAgents: ['agy'],
+      intervalSeconds: 60,
+      maxDurationMinutes: 10,
+    });
+
+    mgr.recordUserPrompt('agy', 's1', 'Reactive', 0);
+    mgr.recordTurnFinished('agy', 's1', 1_000);
+    expect(mgr.dueSessions(61_000)).toEqual([{ agentId: 'agy', sessionId: 's1' }]);
+
+    // Reactive / background turn starts without a user prompt.
+    mgr.recordAgentActivity('agy', 's1', 30_000);
+    expect(mgr.dueSessions(120_000)).toEqual([]);
+    expect(mgr.getSessionStatus('agy', 's1')?.nextPingAt).toBeNull();
+
+    // Streaming flag reported by syncOpenSessions also blocks pings.
+    mgr.recordUserPrompt('agy', 's2', 'Streaming', 0);
+    mgr.recordTurnFinished('agy', 's2', 1_000);
+    mgr.syncOpenSessions([
+      { agentId: 'agy', sessionId: 's1', title: 'Reactive', isStreaming: true },
+      { agentId: 'agy', sessionId: 's2', title: 'Streaming', isStreaming: true },
+    ]);
+    expect(mgr.dueSessions(120_000)).toEqual([]);
+
+    // Resuming an already-streaming session must not schedule a ping.
+    mgr.recordResumedSession('agy', 's3', 'Resumed Streaming', 50_000, true, 60_000, true);
+    expect(mgr.dueSessions(200_000)).toEqual([]);
+    expect(mgr.getSessionStatus('agy', 's3')?.nextPingAt).toBeNull();
+  });
+
+  it('does not let an in-flight keepalive completion schedule pings during a concurrent user turn', () => {
+    const mgr = new KeepaliveManager({
+      enabledAgents: ['agy'],
+      intervalSeconds: 60,
+      maxDurationMinutes: 10,
+    });
+
+    mgr.recordUserPrompt('agy', 's1', 'Race', 0);
+    mgr.recordTurnFinished('agy', 's1', 1_000);
+
+    // Keepalive ping starts.
+    expect(mgr.markPingStarted('agy', 's1', 61_000)).toContain('[keepalive 1/10');
+    // User sends a real prompt while keepalive is still in flight.
+    mgr.recordUserPrompt('agy', 's1', 'Race', 62_000);
+    // Keepalive turn finishes and its sendPrompt resolves before the user turn ends.
+    mgr.recordTurnFinished('agy', 's1', 63_000);
+    mgr.markPingSent('agy', 's1', 63_500);
+
+    // Must remain suppressed while the user turn is still running.
+    expect(mgr.dueSessions(300_000)).toEqual([]);
+    expect(mgr.getSessionStatus('agy', 's1')?.nextPingAt).toBeNull();
+
+    // Once the user turn actually finishes, idle countdown resumes normally.
+    mgr.recordTurnFinished('agy', 's1', 100_000);
+    expect(mgr.dueSessions(159_999)).toEqual([]);
+    expect(mgr.dueSessions(160_000)).toEqual([{ agentId: 'agy', sessionId: 's1' }]);
+  });
 });

@@ -212,12 +212,15 @@ export class WorkspaceRuntime {
     switch (event.type) {
       case 'acp/agentMessageChunk':
         runtime.store.appendAssistantChunk(event.payload.sessionId, event.payload.text);
+        this.keepalive.recordAgentActivity(agentId, event.payload.sessionId);
         break;
       case 'acp/agentThoughtChunk':
         runtime.store.appendThoughtChunk(event.payload.sessionId, event.payload.text);
+        this.keepalive.recordAgentActivity(agentId, event.payload.sessionId);
         break;
       case 'acp/toolCall':
         runtime.store.upsertToolCall(event.payload.sessionId, event.payload);
+        this.keepalive.recordAgentActivity(agentId, event.payload.sessionId);
         break;
       case 'acp/turnFinished':
         runtime.store.finishTurn(event.payload.sessionId, event.payload.stopReason);
@@ -739,12 +742,15 @@ export class WorkspaceRuntime {
     if (!session) {
       return;
     }
+    const isStreaming = this.runtimes[agentId].store.isSessionStreaming(sessionId);
     this.keepalive.recordResumedSession(
       agentId,
       sessionId,
       session.title,
       session.updatedAt,
-      session.turns.length > 0
+      session.turns.length > 0,
+      Date.now(),
+      isStreaming
     );
   }
 
