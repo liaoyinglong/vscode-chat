@@ -57,8 +57,13 @@ function toolSummary(calls: NonNullable<PersistedTurn['toolCalls']>) {
   const active = calls.find((call) => call.status !== 'completed' && call.status !== 'failed');
   const failed = calls.filter((call) => call.status === 'failed').length;
   const completed = calls.filter((call) => call.status === 'completed').length;
-  if (active) return `Running ${formatCompactToolTitle(active.title || active.toolCallId).short} (${completed}/${calls.length})`;
-  return failed ? `Show Work · ${failed} failed` : 'Show Work';
+  if (active) {
+    return `Running ${formatCompactToolTitle(active.title || active.toolCallId).short} (${completed}/${calls.length})`;
+  }
+  const unit = calls.length === 1 ? 'tool' : 'tools';
+  return failed
+    ? `Show Work · ${calls.length} ${unit} · ${failed} failed`
+    : `Show Work · ${calls.length} ${unit}`;
 }
 
 export function NativeChatTurn(props: Props) {
@@ -267,7 +272,7 @@ export function NativeChatTurn(props: Props) {
                 onPress={toggleThought}
               >
                 <Text class="text-[11px] text-muted-foreground shrink-0">{thoughtOpen() ? '▾' : '▸'}</Text>
-                <Text class="flex-1 text-xs text-muted-foreground">
+                <Text class="flex-1 text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
                   {turn().isStreaming && !text()
                     ? `Thinking · ${(turn().thought?.trim().split('\n').filter(Boolean).at(-1) ?? '').slice(0, 88)}`
                     : 'Thought process'}
@@ -288,7 +293,7 @@ export function NativeChatTurn(props: Props) {
             <View class="gap-1">
               <Button
                 testID={`tools-${turn().id}`}
-                class="flex-row items-center gap-2 self-start rounded-md px-2 py-1 hover:bg-muted active:bg-muted"
+                class="flex-row items-center gap-2 self-start max-w-full rounded-md px-2 py-1 hover:bg-muted active:bg-muted"
                 onPress={toggleTools}
               >
                 <Text class="text-xs text-link shrink-0">
@@ -298,7 +303,7 @@ export function NativeChatTurn(props: Props) {
                       ? '✓'
                       : '·'}
                 </Text>
-                <Text class="text-xs font-medium text-muted-foreground" style={{ numberOfLines: 1 }}>
+                <Text class="shrink text-xs font-medium text-muted-foreground" style={{ numberOfLines: 1 }}>
                   {toolSummary(turn().toolCalls!)}
                 </Text>
                 <Text class="text-[11px] text-muted-foreground shrink-0">

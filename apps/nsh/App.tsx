@@ -43,6 +43,15 @@ function App() {
 
   let didInitialSync = false;
   let refreshRequest = 0;
+  let dashboardRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function scheduleDashboardRefresh() {
+    if (dashboardRefreshTimer !== null) return;
+    dashboardRefreshTimer = setTimeout(() => {
+      dashboardRefreshTimer = null;
+      void refreshDashboardOnly();
+    }, 800);
+  }
 
   const client = new DaemonRpcClient({
     baseUrl: DEFAULT_DAEMON_URL,
@@ -65,7 +74,7 @@ function App() {
   client.onEvent((env) => {
     const evtType = env.event?.type ?? '';
     if (evtType.startsWith('dashboard') || evtType.startsWith('quota') || evtType === 'daemon/sessionsUpdated') {
-      void refreshDashboardOnly();
+      scheduleDashboardRefresh();
     }
     const applied = applyPersonalAgentLiveEvent(personalState(), env);
     if (applied.next !== personalState()) {

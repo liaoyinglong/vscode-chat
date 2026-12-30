@@ -722,16 +722,18 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
               )}
 
               {streaming() ? (
-                <View class="mx-auto w-full max-w-[1120px] px-4 py-1">
-                  <Text class="text-xs text-muted-foreground">
+                <View class="mx-auto w-full max-w-[1120px] h-6 justify-center px-4">
+                  <Text class="text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
                     {(() => {
                       const latest = turns().at(-1);
                       const active = latest?.toolCalls?.filter(
                         (call) => call.status === 'in_progress' || call.status === 'pending'
                       );
-                      return active?.length
-                        ? `Working · ${active.map((call) => call.title).join(', ')}`
-                        : 'Responding…';
+                      if (!active?.length) return 'Responding…';
+                      const first = (active[0]!.title || active[0]!.toolCallId).replace(/\s+/g, ' ').trim();
+                      return active.length > 1
+                        ? `Working · ${first} (+${active.length - 1})`
+                        : `Working · ${first}`;
                     })()}
                   </Text>
                 </View>
