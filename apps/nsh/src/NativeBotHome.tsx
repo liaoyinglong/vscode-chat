@@ -1,5 +1,6 @@
 import { Scroll, Text, View, signal } from 'nsh';
 import { Button, Input, TextView } from 'nsh/base';
+import { BotIcon, type BotIconName } from './BotIcon';
 import type {
   BotCommand,
   BotCommandResult,
@@ -12,7 +13,15 @@ import type {
   DaemonRpcRequestMap,
 } from '@vscode-chat/shared/daemonProtocol';
 
-import { activityGroups, activityRows, rowFocus, sameFocus, type BotFocus, type BotPage } from './botNavigation';
+import {
+  activityGroups,
+  activityRows,
+  rowFocus,
+  sameFocus,
+  type BotFocus,
+  type BotPage,
+  type ProjectSessionItem,
+} from './botNavigation';
 
 interface Props {
   page: () => BotPage;
@@ -24,6 +33,8 @@ interface Props {
   onQuote: (text: string) => void;
   manage?: (method: DaemonRpcMethod, params: DaemonRpcRequestMap[DaemonRpcMethod]) => Promise<void>;
   renew?: () => Promise<void>;
+  projectSessions?: () => ProjectSessionItem[];
+  onSelectProjectSession?: (session: ProjectSessionItem) => void;
 }
 const button = 'rounded-lg bg-muted px-3 py-2 text-xs font-medium text-foreground hover:bg-accent';
 const primary = 'rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-40';
@@ -180,18 +191,50 @@ export function NativeBotHome(props: Props) {
       </View>
     );
   }
+  const isSettingsGroup = () => ['settings', 'memory', 'routines', 'items'].includes(tab());
+  const settingsNavItems: Array<{ page: BotPage; icon: BotIconName; label: string; testID: string }> = [
+    { page: 'settings', icon: 'settings', label: 'Identity & Context', testID: 'settings-settings' },
+    { page: 'memory', icon: 'memory', label: 'Memory', testID: 'settings-memory' },
+    { page: 'routines', icon: 'routine', label: 'Routines', testID: 'settings-routines' },
+    { page: 'items', icon: 'items', label: 'Items', testID: 'settings-items' },
+  ];
+  const matchingProjectSessions = () => {
+    const q = query().trim().toLowerCase();
+    const all = props.projectSessions?.() ?? [];
+    if (!q) return all.slice(0, 6);
+    return all
+      .filter(
+        (s) =>
+          s.title.toLowerCase().includes(q) ||
+          s.repoName.toLowerCase().includes(q) ||
+          (s.branch ?? '').toLowerCase().includes(q)
+      )
+      .slice(0, 12);
+  };
+
   return (
-    <View class="flex-1 min-h-0 bg-background">
-      {['settings', 'memory', 'items'].includes(tab()) ? (
-        <View class="flex-row gap-1 px-5 py-2 border-b border-border">
-          {(['settings', 'memory', 'items'] as const).map((page) => (
-            <Button testID={`settings-${page}`} class={`rounded-lg px-3 py-2 text-xs ${tab() === page ? 'bg-muted text-foreground' : 'text-muted-foreground'}`} onPress={() => props.onNavigate(page)}>
-              {page === 'settings' ? 'Identity & Context' : page === 'memory' ? 'Memory' : 'Items'}
-            </Button>
-          ))}
+    <View class={`flex-1 min-h-0 bg-background ${isSettingsGroup() ? 'flex-row' : ''}`}>
+      {isSettingsGroup() ? (
+        <View class="w-[196px] shrink-0 border-r border-border bg-card/50 p-3 gap-0.5">
+          <Text class="px-2.5 pb-1.5 text-[11px] font-semibold text-muted-foreground">SETTINGS</Text>
+          {settingsNavItems.map((item) => {
+            const active = () => tab() === item.page;
+            return (
+              <Button
+                testID={item.testID}
+                class={`flex-row items-center gap-2 rounded-lg px-2.5 py-2 ${active() ? 'bg-sidebar-accent' : 'hover:bg-accent'}`}
+                onPress={() => props.onNavigate(item.page)}
+              >
+                <BotIcon name={item.icon} size={14} tone={active() ? 'foreground' : 'muted-foreground'} />
+                <Text class={`text-xs ${active() ? 'font-semibold text-foreground' : 'text-muted-foreground'}`}>
+                  {item.label}
+                </Text>
+              </Button>
+            );
+          })}
         </View>
       ) : null}
-      <Scroll class="flex-1">
+      <Scroll class="flex-1 min-w-0">
         <View class="mx-auto w-full max-w-[1040px] gap-5 px-6 py-5">
           {error() ? <Text class="text-sm text-destructive">{error()}</Text> : null}
           {tab() === 'runs' ? (
@@ -350,8 +393,8 @@ export function NativeBotHome(props: Props) {
             </>
           ) : tab() === 'history' ? (
             <>
-              <Text class="text-2xl font-semibold text-foreground">Search history</Text>
-              <Text class={muted}>Find original messages from your long-running conversation.</Text>
+              <Text class="text-2xl font-semibold text-foreground">Search</Text>
+              <Text class={muted}>Jump to project sessions or search messages from your long-running conversation.</Text>
               <View class="flex-row gap-2">
                 <Input
                   testID="bot-search-input"
@@ -359,7 +402,7 @@ export function NativeBotHome(props: Props) {
                   value={query()}
                   onChange={(e) => query.set(e.value)}
                   onSubmit={() => void action({ action: 'search', query: query() })}
-                  placeholder="Search exact words"
+                  placeholder="Search projects, branches, or history…"
                 />
                 <Button
                   testID="bot-search"
@@ -367,9 +410,28 @@ export function NativeBotHome(props: Props) {
                   disabled={busy() || !query().trim()}
                   onPress={() => void action({ action: 'search', query: query() })}
                 >
-                  Search
+                  Search history
                 </Button>
               </View>
+              {matchingProjectSessions().length > 0 ? (
+                <View class="gap-1.5">
+                  <Text class="text-[11px] font-semibold text-muted-foreground">PROJECT SESSIONS</Text>
+                  {matchingProjectSessions().map((s) => (
+                    <Button
+                      class="flex-row items-center justify-between gap-2 rounded-xl bg-card px-3.5 py-2.5 hover:bg-accent"
+                      onPress={() => props.onSelectProjectSession?.(s)}
+                    >
+                      <View class="flex-1 min-w-0 gap-0.5">
+                        <Text class="text-sm font-medium text-foreground" style={{ numberOfLines: 1 }}>{s.title}</Text>
+                        <Text class="font-mono text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>
+                          {s.repoName}{s.branch ? ` / ${s.branch}` : ''}
+                        </Text>
+                      </View>
+                      {s.isStreaming ? <Text class="text-xs text-link">Active</Text> : null}
+                    </Button>
+                  ))}
+                </View>
+              ) : null}
               {hits().map((m) => (
                 <View class="rounded-xl bg-card p-4 gap-2">
                   <Text class={muted}>

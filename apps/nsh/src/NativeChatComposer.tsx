@@ -1,9 +1,21 @@
-import { effect, Image, signal, Text, View, type InputRef } from 'nsh';
-import { Button, Input, Select } from 'nsh/base';
+import { effect, Image, Overlay, Scroll, signal, Text, View, type InputRef, type ViewRef } from 'nsh';
+import { Button, Input } from 'nsh/base';
 import { BotIcon } from './BotIcon';
 import { FileDialog } from 'nsh/desktop';
 import { readFile, stat } from 'fs/promises';
 import { AGENT_IDS, type AgentId, type SessionConfigState } from '@vscode-chat/shared/protocol';
+
+const AGENT_GLYPHS: Record<AgentId, string> = {
+  agy: 'A',
+  pi: 'π',
+  omp: 'Ω',
+};
+
+const AGENT_NAMES: Record<AgentId, string> = {
+  agy: 'AGY',
+  pi: 'PI',
+  omp: 'OMP',
+};
 
 export interface NativeImageAttachment {
   id: number;
@@ -30,6 +42,7 @@ export interface NativeChatComposerProps {
   onSend: () => Promise<void>;
   onCancel: () => Promise<void>;
   onPreview: (url: string) => void;
+  placeholder?: () => string;
 }
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -70,7 +83,10 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
   const error = signal('');
   const dragging = signal(false);
   const attaching = signal(false);
+  const pickerOpen = signal(false);
+  const modelQuery = signal('');
   let input: InputRef | undefined;
+  let triggerRef: ViewRef | undefined;
   effect(() => {
     if (!props.focusRequested()) return;
     queueMicrotask(() => {
@@ -158,6 +174,30 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
     void props.onSend();
   }
 
+  const currentModelName = () =>
+    props.config()?.availableModels?.find((m) => m.value === props.config()?.modelId)?.name ??
+    props.config()?.modelName ??
+    props.fallbackConfig()?.modelName ??
+    'Model';
+
+  const currentEffortLabel = () => {
+    const raw =
+      props.config()?.availableEfforts?.find((m) => m.value === props.config()?.effortId)?.name ??
+      props.config()?.effortLabel ??
+      props.fallbackConfig()?.effortLabel ??
+      '';
+    const lower = raw.toLowerCase();
+    if (lower === 'medium') return 'med';
+    return lower || 'auto';
+  };
+
+  const filteredModels = () => {
+    const list = props.config()?.availableModels ?? [];
+    const q = modelQuery().trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((m) => m.name.toLowerCase().includes(q) || m.value.toLowerCase().includes(q));
+  };
+
   return (
     <View class="mx-auto w-full max-w-[1120px] px-4 pb-4 pt-2">
       <View
@@ -233,11 +273,11 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
               );
             }
           }}
-          placeholder="Ask anything…"
+          placeholder={props.placeholder?.() ?? 'Ask anything… (/new to reset context)'}
         />
         {error() ? <Text class="px-2 text-xs text-destructive">{error()}</Text> : null}
         <View class="flex-row items-center justify-between gap-2 px-1">
-          <View class="flex-row flex-wrap items-center gap-1 flex-1">
+          <View class="flex-row items-center gap-1.5 flex-1">
             <Button
               accessibilityLabel="Attach files"
               class={actionClass}
@@ -246,82 +286,26 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
             >
               <BotIcon name="plus" />
             </Button>
-            <View class="flex-row rounded-lg bg-muted p-0.5 gap-0.5">
-              {AGENT_IDS.map((id) => (
-                <Button
-                  testID={`backend-${id}`}
-                  class={`rounded-md px-2 py-0.5 text-[11px] font-medium ${props.backend() === id ? 'bg-card text-foreground' : 'bg-transparent text-muted-foreground'}`}
-                  disabled={props.busy() || props.streaming()}
-                  onPress={() => {
-                    if (props.backend() !== id) void props.onSwitchBackend(id);
-                  }}
-                >
-                  {id.toUpperCase()}
-                </Button>
-              ))}
+            <View ref={(ref) => { triggerRef = ref; }}>
+              <Button
+                testID="model-picker-trigger"
+                accessibilityLabel="Agent, Model and Thinking Level"
+                disabled={props.busy() || props.streaming()}
+                class="flex-row items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 hover:bg-accent active:bg-accent"
+                onPress={() => {
+                  modelQuery.set('');
+                  pickerOpen.update((v) => !v);
+                }}
+              >
+                <Text class="text-xs font-bold text-link">{AGENT_GLYPHS[props.backend()]}</Text>
+                <Text class="max-w-[180px] text-xs font-medium text-foreground" style={{ numberOfLines: 1 }}>
+                  {currentModelName()}
+                </Text>
+                <View class="h-3 w-px bg-border" />
+                <Text class="text-xs text-muted-foreground">{currentEffortLabel()}</Text>
+                <Text class="text-[11px] text-muted-foreground">▾</Text>
+              </Button>
             </View>
-            {props.config()?.modelConfigId && props.config()?.availableModels?.length ? (
-              <Select
-                class="max-w-[180px] rounded-md text-xs text-foreground px-2 py-1"
-                accessibilityLabel="Model"
-                trigger={
-                  <Text class="text-xs text-foreground">
-                    {props
-                      .config()
-                      ?.availableModels?.find((m) => m.value === props.config()?.modelId)?.name ??
-                      props.config()?.modelName ??
-                      'Model'}{' '}
-                    ▾
-                  </Text>
-                }
-                popupClass="rounded-lg border border-border bg-card p-1"
-                itemClass="rounded-md px-3 py-2 text-xs text-foreground focus:bg-accent"
-                searchClass="rounded-md border border-border px-2 py-1 text-xs text-foreground"
-                placement="top"
-                searchable
-                items={props
-                  .config()!
-                  .availableModels!.map((m) => ({ value: m.value, title: m.name }))}
-                value={props.config()?.modelId ?? null}
-                placeholder="Model"
-                disabled={props.busy() || props.streaming()}
-                onChange={({ value }) => {
-                  if (value) void props.onConfig(props.config()!.modelConfigId!, value);
-                }}
-              />
-            ) : (props.config()?.modelName ?? props.fallbackConfig()?.modelName) ? (
-              <Text class="text-xs text-muted-foreground">{props.config()?.modelName ?? props.fallbackConfig()?.modelName}</Text>
-            ) : null}
-            {props.config()?.effortConfigId && props.config()?.availableEfforts?.length ? (
-              <Select
-                class="max-w-[115px] rounded-md text-xs text-muted-foreground px-2 py-1"
-                accessibilityLabel="Reasoning"
-                trigger={
-                  <Text class="text-xs text-muted-foreground">
-                    {props
-                      .config()
-                      ?.availableEfforts?.find((m) => m.value === props.config()?.effortId)?.name ??
-                      props.config()?.effortLabel ??
-                      'Reasoning'}{' '}
-                    ▾
-                  </Text>
-                }
-                popupClass="rounded-lg border border-border bg-card p-1"
-                itemClass="rounded-md px-3 py-2 text-xs text-foreground focus:bg-accent"
-                placement="top"
-                items={props
-                  .config()!
-                  .availableEfforts!.map((m) => ({ value: m.value, title: m.name }))}
-                value={props.config()?.effortId ?? null}
-                placeholder="Reasoning"
-                disabled={props.busy() || props.streaming()}
-                onChange={({ value }) => {
-                  if (value) void props.onConfig(props.config()!.effortConfigId!, value);
-                }}
-              />
-            ) : (props.config()?.effortLabel ?? props.fallbackConfig()?.effortLabel) ? (
-              <Text class="text-xs text-muted-foreground">{props.config()?.effortLabel ?? props.fallbackConfig()?.effortLabel}</Text>
-            ) : null}
           </View>
           {props.streaming() ? (
             <Button
@@ -345,6 +329,118 @@ export function NativeChatComposer(props: NativeChatComposerProps) {
         </View>
       </View>
 
+      {pickerOpen() && triggerRef ? (
+        <Overlay
+          anchor={triggerRef}
+          placement="top"
+          offset={8}
+          margin={12}
+          onCancel={() => pickerOpen.set(false)}
+          onPressOutside={() => pickerOpen.set(false)}
+        >
+          <View
+            testID="model-picker-popover"
+            class="w-[464px] h-[284px] flex-row rounded-xl border border-border bg-popover shadow-md overflow-hidden"
+          >
+            {/* Left Agent Rail */}
+            <View class="w-[44px] shrink-0 border-r border-border bg-card p-1.5 gap-1 items-center">
+              {AGENT_IDS.map((id) => {
+                const active = () => props.backend() === id;
+                return (
+                  <Button
+                    testID={`backend-${id}`}
+                    accessibilityLabel={`Switch to ${AGENT_NAMES[id]}`}
+                    class={`h-8 w-8 rounded-lg items-center justify-center ${active() ? 'bg-sidebar-accent' : 'hover:bg-accent'}`}
+                    disabled={props.busy() || props.streaming()}
+                    onPress={() => {
+                      if (!active()) {
+                        modelQuery.set('');
+                        void props.onSwitchBackend(id);
+                      }
+                    }}
+                  >
+                    <Text class={`text-sm font-semibold ${active() ? 'text-link' : 'text-muted-foreground'}`}>
+                      {AGENT_GLYPHS[id]}
+                    </Text>
+                  </Button>
+                );
+              })}
+            </View>
+
+            {/* Middle Searchable Model Column */}
+            <View class="flex-1 min-w-0 border-r border-border">
+              <View class="flex-row items-center gap-1.5 border-b border-border px-2.5 py-1.5">
+                <BotIcon name="search" size={13} />
+                <Input
+                  testID="model-search-input"
+                  class="flex-1 bg-transparent text-xs text-foreground"
+                  value={modelQuery()}
+                  onChange={(e) => modelQuery.set(e.value)}
+                  placeholder="Search models..."
+                />
+              </View>
+              <Scroll class="flex-1 min-h-0" contentClass="p-1.5 gap-0.5">
+                {props.config()?.modelConfigId && filteredModels().length ? (
+                  filteredModels().map((m) => {
+                    const selected = () => m.value === props.config()?.modelId;
+                    return (
+                      <Button
+                        testID={`model-opt-${m.value}`}
+                        class={`flex-row items-center justify-between gap-2 rounded-md px-2 py-1.5 ${selected() ? 'bg-sidebar-accent' : 'hover:bg-accent'}`}
+                        onPress={() => {
+                          void props.onConfig(props.config()!.modelConfigId!, m.value);
+                        }}
+                      >
+                        <View class="flex-row items-center gap-2 flex-1 min-w-0">
+                          <Text class="text-xs font-bold text-link">{AGENT_GLYPHS[props.backend()]}</Text>
+                          <Text class={`flex-1 text-xs ${selected() ? 'font-semibold text-foreground' : 'text-foreground'}`} style={{ numberOfLines: 1 }}>
+                            {m.name}
+                          </Text>
+                        </View>
+                        {selected() ? <BotIcon name="check" size={12} tone="foreground" /> : null}
+                      </Button>
+                    );
+                  })
+                ) : (
+                  <Text class="px-2 py-3 text-xs text-muted-foreground">
+                    {props.config()?.availableModels?.length ? 'No matching models' : `Loading ${AGENT_NAMES[props.backend()]} models…`}
+                  </Text>
+                )}
+              </Scroll>
+            </View>
+
+            {/* Right Thinking Level Column */}
+            <View class="w-[132px] shrink-0">
+              <View class="border-b border-border px-3 py-2">
+                <Text class="text-xs font-semibold text-foreground">Thinking Level</Text>
+              </View>
+              <Scroll class="flex-1 min-h-0" contentClass="p-1.5 gap-0.5">
+                {props.config()?.effortConfigId && props.config()?.availableEfforts?.length ? (
+                  props.config()!.availableEfforts!.map((eff) => {
+                    const selected = () => eff.value === props.config()?.effortId;
+                    return (
+                      <Button
+                        testID={`effort-opt-${eff.value}`}
+                        class={`flex-row items-center justify-between gap-2 rounded-md px-2.5 py-1.5 ${selected() ? 'bg-sidebar-accent' : 'hover:bg-accent'}`}
+                        onPress={() => {
+                          void props.onConfig(props.config()!.effortConfigId!, eff.value);
+                        }}
+                      >
+                        <Text class={`text-xs ${selected() ? 'font-semibold text-foreground' : 'text-foreground'}`}>
+                          {eff.name}
+                        </Text>
+                        {selected() ? <BotIcon name="check" size={12} tone="foreground" /> : null}
+                      </Button>
+                    );
+                  })
+                ) : (
+                  <Text class="px-2.5 py-3 text-xs text-muted-foreground">—</Text>
+                )}
+              </Scroll>
+            </View>
+          </View>
+        </Overlay>
+      ) : null}
     </View>
   );
 }

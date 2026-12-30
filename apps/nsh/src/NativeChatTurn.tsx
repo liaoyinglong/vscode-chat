@@ -267,40 +267,53 @@ export function NativeChatTurn(props: Props) {
             </View>
           ) : null}
           {turn().toolCalls?.length ? (
-            <View class="gap-1.5">
-              <View
+            <View class="gap-1">
+              <Button
                 testID={`tools-${turn().id}`}
-                role="button"
-                class="flex-row items-center gap-2 py-1"
+                class="flex-row items-center gap-2 self-start rounded-md px-2 py-1 hover:bg-muted active:bg-muted"
                 onPress={() => toolOpen.set(toolOpen() === turn().id ? null : turn().id)}
               >
-                <View class="flex-1 h-px bg-sidebar-border" />
-                <Text class="max-w-[78%] text-xs text-muted-foreground" style={{ numberOfLines: 1 }}>{toolSummary(turn().toolCalls!)}</Text>
-                <Text class="text-[11px] text-muted-foreground shrink-0">{toolOpen() === turn().id ? '⌄' : '›'}</Text>
-                <View class="flex-1 h-px bg-sidebar-border" />
-              </View>
+                <Text class="text-xs text-link shrink-0">
+                  {turn().toolCalls!.some((c) => c.status === 'failed')
+                    ? '!'
+                    : turn().toolCalls!.every((c) => c.status === 'completed')
+                      ? '✓'
+                      : '·'}
+                </Text>
+                <Text class="text-xs font-medium text-muted-foreground" style={{ numberOfLines: 1 }}>
+                  {toolSummary(turn().toolCalls!)}
+                </Text>
+                <Text class="text-[11px] text-muted-foreground shrink-0">
+                  {toolOpen() === turn().id ? '▾' : '›'}
+                </Text>
+              </Button>
               {toolOpen() === turn().id ? (
-                <View class="rounded-lg bg-muted px-3 py-2 gap-1.5">
+                <View class="gap-0.5 pl-2 border-l border-border ml-2">
                   {turn().toolCalls!.map((call) => (
                     <View class="gap-1">
-                      <View
+                      <Button
                         testID={`tool-${call.toolCallId}`}
-                        role="button"
-                        class="flex-row items-center gap-2 py-0.5"
+                        class="flex-row items-center gap-2 rounded-md px-2 py-1 hover:bg-muted active:bg-muted"
                         onPress={() =>
                           detailOpen.set(detailOpen() === call.toolCallId ? null : call.toolCallId)
                         }
                       >
-                        <Text class="shrink-0 text-xs text-muted-foreground">{call.status === 'completed' ? '✓' : call.status === 'failed' ? '!' : '·'}</Text>
-                        <Text class="flex-1 text-xs text-foreground">{formatCompactToolTitle(call.title || call.toolCallId).short}</Text>
-                        <Text class="shrink-0 text-[11px] text-muted-foreground">{call.status ?? 'pending'}</Text>
-                      </View>
+                        <Text class={`shrink-0 text-xs ${call.status === 'completed' ? 'text-link' : call.status === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}>
+                          {call.status === 'completed' ? '✓' : call.status === 'failed' ? '!' : '·'}
+                        </Text>
+                        <Text class="flex-1 font-mono text-xs text-foreground" style={{ numberOfLines: 1 }}>
+                          {formatCompactToolTitle(call.title || call.toolCallId).short}
+                        </Text>
+                        <Text class="shrink-0 text-[11px] text-muted-foreground">
+                          {detailOpen() === call.toolCallId ? '▾' : '›'}
+                        </Text>
+                      </Button>
                       {detailOpen() === call.toolCallId ? (
                         <View selectable ref={(ref) => { detailRef = ref; }}
                           onSelectionChange={(event) => reportSelection('tool-' + call.toolCallId, event, detailRef)}
                           onMouseMove={({ pagePosition }) => pointers.set('tool-' + call.toolCallId, pagePosition)}
                           onMouseUp={({ pagePosition }) => pointerReleased('tool-' + call.toolCallId, pagePosition)}
-                          class="gap-2 rounded-md bg-background p-2">
+                          class="gap-2 rounded-lg bg-card p-2.5 ml-2">
                           {formatCompactToolTitle(call.title || call.toolCallId).isLong ? <Text class="font-mono text-xs text-foreground">{call.title}</Text> : null}
                           {call.locations?.map((loc) => (
                             <Text class="font-mono text-xs text-muted-foreground">
@@ -363,21 +376,16 @@ export function NativeChatTurn(props: Props) {
             {duration() ? ` · ${duration()}` : ''}
           </Text>
           {text() ? (
-            <>
-              <Button
-                class={mutedButton}
-                onPress={() =>
-                  void Clipboard.writeText(
-                    rewriteFileLinksToRelative(text(), props.workspaceRoot())
-                  )
-                }
-              >
-                Copy
-              </Button>
-              <Button testID={`quote-${turn().id}`} class={mutedButton} onPress={() => quote()}>
-                Quote
-              </Button>
-            </>
+            <Button
+              class={mutedButton}
+              onPress={() =>
+                void Clipboard.writeText(
+                  rewriteFileLinksToRelative(text(), props.workspaceRoot())
+                )
+              }
+            >
+              Copy
+            </Button>
           ) : null}
           {turn().role === 'user' && (text() || turn().images?.length) ? (
             <Button class={mutedButton} onPress={() => props.onEdit(turn())}>

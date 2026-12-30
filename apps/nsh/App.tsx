@@ -13,9 +13,14 @@ import {
   type UsageRange,
 } from '@vscode-chat/client-core';
 import type { AgentId } from '@vscode-chat/shared/protocol';
-import { PersonalAgentNativeView } from './src/PersonalAgentNativeView';
+import type { DaemonKnownWorkspacePayload } from '@vscode-chat/shared/daemonProtocol';
+import {
+  PersonalAgentNativeView,
+  type ActiveProjectChatState,
+} from './src/PersonalAgentNativeView';
 import type { NativeImageAttachment } from './src/NativeChatComposer';
 import { DashboardNativeView } from './src/DashboardNativeView';
+import type { ProjectSessionItem, ProjectWorktreeItem } from './src/botNavigation';
 
 const DEFAULT_DAEMON_URL = 'http://127.0.0.1:53827';
 
@@ -32,6 +37,8 @@ function App() {
   const health = signal<DaemonHealth | null>(null);
   const personalState = signal<PersonalAgentStatePayload | null>(null);
   const dashboardState = signal<DashboardPayload | null>(null);
+  const workspaces = signal<DaemonKnownWorkspacePayload[]>([]);
+  const activeProject = signal<ActiveProjectChatState | null>(null);
 
   let didInitialSync = false;
   let refreshRequest = 0;
@@ -56,9 +63,8 @@ function App() {
 
   client.onEvent((env) => {
     const evtType = env.event?.type ?? '';
-    if (evtType.startsWith('dashboard') || evtType.startsWith('quota')) {
+    if (evtType.startsWith('dashboard') || evtType.startsWith('quota') || evtType === 'daemon/sessionsUpdated') {
       void refreshDashboardOnly();
-      return;
     }
     const applied = applyPersonalAgentLiveEvent(personalState(), env);
     if (applied.next !== personalState()) {
@@ -69,6 +75,57 @@ function App() {
     }
     if (applied.needsFullRefresh) {
       void refreshPersonalOnly();
+    }
+
+    const proj = activeProject();
+    if (proj && env.workspaceKey === proj.workspaceKey && env.agentId === proj.agentId) {
+      const synthetic: PersonalAgentStatePayload = {
+        profile: {
+          id: 'project',
+          name: proj.title,
+          persona: '',
+          workspaceCwd: proj.cwd,
+          workspaceKey: proj.workspaceKey,
+          backendAgentId: proj.agentId,
+          sessionId: proj.sessionId,
+          autoApproveProjectDispatch: false,
+          autoApproveWorkspaces: [],
+          maxAutoTurnsPerTask: 10,
+          dispatchCooldownSeconds: 0,
+          updatedAt: 0,
+        },
+        connectionState: 'ready',
+        sessionConfig: proj.sessionConfig,
+        session: {
+          id: proj.sessionId,
+          title: proj.title,
+          createdAt: 0,
+          updatedAt: 0,
+          turns: proj.turns,
+        },
+        isStreaming: proj.isStreaming,
+        tasks: [],
+        approvals: [],
+        memories: [],
+        events: [],
+        summaries: [],
+      };
+      const projApplied = applyPersonalAgentLiveEvent(synthetic, env);
+      if (projApplied.next && projApplied.next !== synthetic) {
+        activeProject.set({
+          ...proj,
+          turns: projApplied.next.session?.turns ?? proj.turns,
+          isStreaming: projApplied.next.isStreaming,
+          sessionConfig: projApplied.next.sessionConfig,
+          title: projApplied.next.session?.title || proj.title,
+        });
+      }
+      if (projApplied.error) {
+        notice.set(projApplied.error);
+      }
+      if (projApplied.needsFullRefresh) {
+        void reloadActiveProject();
+      }
     }
   });
 
@@ -126,12 +183,14 @@ function App() {
       client.setConnection(url, token);
       const h = await client.checkHealth();
       health.set(h);
-      const [pa, dash] = await Promise.all([
+      const [pa, dash, wsRes] = await Promise.all([
         client.getPersonalAgent(),
         client.getDashboard(usageRange()),
+        client.listWorkspaces(),
       ]);
       personalState.set(pa);
       dashboardState.set(dash);
+      workspaces.set(wsRes.workspaces ?? []);
       subscribePersonalSession(pa);
     } catch (err) {
       notice.set(err instanceof Error ? err.message : String(err));
@@ -256,6 +315,162 @@ function App() {
     } finally {
       syncing.set(false);
     }
+  }
+
+  async function reloadActiveProject() {
+    const proj = activeProject();
+    if (!proj) return;
+    try {
+      const loaded = await client.loadSession(proj.cwd, proj.agentId, proj.sessionId);
+      const turns = loaded.session?.turns ?? [];
+      activeProject.update((curr) =>
+        curr && curr.sessionId === proj.sessionId
+          ? {
+              ...curr,
+              turns,
+              title: loaded.session?.title || curr.title,
+              isStreaming: turns.some((t) => Boolean(t.isStreaming)),
+              sessionConfig: loaded.sessionConfig ?? curr.sessionConfig,
+            }
+          : curr
+      );
+    } catch (err) {
+      notice.set(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleSelectProjectSession(session: ProjectSessionItem) {
+    sending.set(true);
+    notice.set(null);
+    try {
+      const [initRes, loadRes] = await Promise.all([
+        client.initWorkspace(session.cwd, session.agentId),
+        client.loadSession(session.cwd, session.agentId, session.sessionId),
+      ]);
+      const resolvedId = loadRes.session?.id ?? session.sessionId;
+      const turns = loadRes.session?.turns ?? [];
+      activeProject.set({
+        cwd: session.cwd,
+        workspaceKey: session.workspaceKey,
+        agentId: session.agentId,
+        sessionId: resolvedId,
+        repoName: session.repoName,
+        branch: session.branch,
+        title: loadRes.session?.title || session.title,
+        turns,
+        isStreaming: session.isStreaming || turns.some((t) => Boolean(t.isStreaming)),
+        sessionConfig: loadRes.sessionConfig ?? initRes.sessionConfig ?? null,
+      });
+      client.subscribe(session.cwd, session.agentId, resolvedId);
+    } catch (err) {
+      notice.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      sending.set(false);
+    }
+  }
+
+  async function handleNewProjectSession(worktree: ProjectWorktreeItem, repoName: string) {
+    sending.set(true);
+    notice.set(null);
+    const agentId = activeProject()?.agentId ?? personalState()?.profile.backendAgentId ?? 'agy';
+    try {
+      const initRes = await client.initWorkspace(worktree.cwd, agentId);
+      const created = await client.createSession(worktree.cwd, agentId);
+      activeProject.set({
+        cwd: worktree.cwd,
+        workspaceKey: worktree.workspaceKey,
+        agentId,
+        sessionId: created.session.id,
+        repoName,
+        branch: worktree.branch,
+        title: created.session.title || 'New session',
+        turns: created.session.turns ?? [],
+        isStreaming: false,
+        sessionConfig: initRes.sessionConfig ?? null,
+      });
+      client.subscribe(worktree.cwd, agentId, created.session.id);
+      void refreshDashboardOnly();
+    } catch (err) {
+      notice.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      sending.set(false);
+    }
+  }
+
+  async function handleSendProject(prompt: string, images: NativeImageAttachment[] = []) {
+    const proj = activeProject();
+    if (!proj) return;
+    sending.set(true);
+    notice.set(null);
+    try {
+      const displayPrompt = [prompt, ...images.map((_, i) => `[#image${i + 1}]`)]
+        .filter(Boolean)
+        .join(' ');
+      await client.sendWorkspacePrompt(
+        proj.cwd,
+        proj.agentId,
+        proj.sessionId,
+        images.length
+          ? [
+              ...(prompt ? [{ type: 'text', text: prompt }] : []),
+              ...images.map(({ mimeType, data }) => ({ type: 'image', mimeType, data })),
+            ]
+          : prompt,
+        displayPrompt
+      );
+      void refreshDashboardOnly();
+    } catch (err) {
+      notice.set(err instanceof Error ? err.message : String(err));
+      throw err;
+    } finally {
+      sending.set(false);
+    }
+  }
+
+  async function handleCancelProject() {
+    const proj = activeProject();
+    if (!proj) return;
+    try {
+      await client.cancelWorkspacePrompt(proj.cwd, proj.agentId, proj.sessionId);
+      await reloadActiveProject();
+    } catch (err) {
+      notice.set(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleProjectConfig(id: string, value: string) {
+    const proj = activeProject();
+    if (!proj) return;
+    sending.set(true);
+    try {
+      const res = await client.setWorkspaceConfigOption(
+        proj.cwd,
+        proj.agentId,
+        id,
+        value,
+        proj.sessionId
+      );
+      activeProject.update((prev) => (prev ? { ...prev, sessionConfig: res.sessionConfig } : prev));
+    } catch (err) {
+      notice.set(err instanceof Error ? err.message : String(err));
+    } finally {
+      sending.set(false);
+    }
+  }
+
+  async function handleSwitchProjectBackend(agentId: AgentId) {
+    const proj = activeProject();
+    if (!proj || proj.agentId === agentId) return;
+    await handleNewProjectSession(
+      {
+        cwd: proj.cwd,
+        workspaceKey: proj.workspaceKey,
+        branch: proj.branch,
+        isMainWorktree: true,
+        sessions: [],
+      },
+      proj.repoName
+    );
   }
 
   async function handleFocusSession(workspaceKey: string, agentId: AgentId, sessionId: string) {
@@ -404,6 +619,14 @@ function App() {
           <PersonalAgentNativeView
             state={personalState}
             dashboard={dashboardState}
+            workspaces={workspaces}
+            activeProject={activeProject}
+            onSelectProjectSession={handleSelectProjectSession}
+            onNewProjectSession={handleNewProjectSession}
+            onSendProject={handleSendProject}
+            onCancelProject={handleCancelProject}
+            onProjectConfig={handleProjectConfig}
+            onSwitchProjectBackend={handleSwitchProjectBackend}
             onSwitchBackend={handleSwitchBackend}
             busy={sending}
             onSend={handleSendPersonal}

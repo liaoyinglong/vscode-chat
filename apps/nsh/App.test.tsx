@@ -23,7 +23,7 @@ test('renders Main chat without Approval Inbox and switches to Dashboard overvie
   expect(dashTexts).toContain('Project Sessions');
 });
 
-test('quotes an existing reply into a multiline draft, sends it, renders streamed thought/tool/text, and stops', async () => {
+test('sends a prompt, renders streamed thought/tool/text, and stops without bottom Quote clutter', async () => {
   const app = await open('./test-fixtures/PersonalChat.tsx', {
     width: 1000,
     height: 840,
@@ -31,9 +31,7 @@ test('quotes an existing reply into a multiline draft, sends it, renders streame
   });
   await app.waitFor('text:Review complete');
   expect(app.texts().join('\n')).toContain('Check the migration before release.');
-  // Quote action on the assistant turn uses the same composer as a fresh prompt.
-  await app.press('id:quote-response-1');
-  expect(app.value('id:chat-input') ?? '').toContain('> ');
+  expect(app.layout('id:quote-response-1')).toBeFalsy();
   await app.type('id:chat-input', 'Explain this');
   await app.submit('id:chat-input');
   await app.waitFor('id:stop');
@@ -75,7 +73,7 @@ test('pastes an image attachment and sends it as a separate content block', asyn
   expect(app.texts('id:sent-images').join('')).toBe('1');
 });
 
-test('uses real model selector and preserves an unsent multiline draft', async () => {
+test('uses unified 3-column model/agent/thinking picker and preserves an unsent multiline draft', async () => {
   const app = await open('./test-fixtures/PersonalChat.tsx', {
     width: 1000,
     height: 840,
@@ -85,10 +83,25 @@ test('uses real model selector and preserves an unsent multiline draft', async (
   await app.keyboard.press('Shift+Enter');
   await app.type('id:chat-input', 'second');
   expect(app.value('id:chat-input')).toBe('first\nsecond');
-  await app.press('text:Demo model ▾');
-  await app.press('text:Other model');
+  await app.press('id:model-picker-trigger');
+  await app.waitFor('id:model-picker-popover');
+  await app.press('id:model-opt-other');
   expect(app.texts().join(' ')).toContain('Other model');
+  await app.press('id:backend-agy');
   expect(app.value('id:chat-input')).toBe('first\nsecond');
+  await app.keyboard.press('Escape');
+});
+
+test('supports /new slash command in Main chat to renew context', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', {
+    width: 1000,
+    height: 840,
+    platform: 'macos',
+  });
+  await app.type('id:chat-input', '/new');
+  await app.submit('id:chat-input');
+  expect(app.texts('id:renewed-count').join('')).toBe('1');
+  expect(app.value('id:chat-input')).toBe('');
 });
 
 test('quotes only the selected fragment of a streamed Markdown reply', async () => {
@@ -154,21 +167,22 @@ test('selection feedback also works on expanded thought text', async () => {
   expect(app.value('id:chat-input')).not.toContain('Check the migration before release.');
 });
 
-test('sidebar groups real run statuses and deduplicates linked approval entries', async () => {
+test('sidebar pins Active sessions, groups Repo -> Worktree -> Sessions, and opens two-line project chat', async () => {
   const app = await open('./test-fixtures/PersonalChat.tsx', { width: 1040, height: 840, colorScheme: 'dark' });
   await app.type('id:chat-input', 'Keep this draft');
-  expect(app.layout('id:sidebar-run-release')).toBeTruthy();
-  expect(app.layout('id:sidebar-approval-release-approval')).toBeFalsy();
-  expect(app.layout('id:sidebar-approval-draft-approval')).toBeTruthy();
-  expect(app.layout('id:sidebar-run-working')).toBeTruthy();
-  expect(app.layout('id:sidebar-run-queued')).toBeTruthy();
-  expect(app.layout('id:sidebar-run-failed')).toBeTruthy();
-  await app.press('id:sidebar-run-release');
-  await app.waitFor('text:Task details');
-  await app.waitFor('id:approval-release-approval');
-  expect(app.layout('id:approval-draft-approval')).toBeFalsy();
-  await app.press('id:approve-release-approval');
-  expect(app.layout('id:approval-release-approval')).toBeFalsy();
+  expect(app.layout('id:sidebar-active-section')).toBeTruthy();
+  expect(app.layout('id:sidebar-active-proj-sess-1')).toBeTruthy();
+  expect(app.layout('id:sidebar-repo-vscode-chat')).toBeTruthy();
+  expect(app.layout('id:sidebar-repo-payment-gateway')).toBeTruthy();
+  expect(app.texts().join(' ')).toContain('1 inactive worktree');
+  await app.press('id:toggle-inactive-vscode-chat');
+  expect(app.texts().join(' ')).toContain('exp/android-drawer');
+
+  await app.press('id:sidebar-active-proj-sess-1');
+  await app.waitFor('id:project-new-session');
+  expect(app.texts().join('\n')).toContain('NSH sidebar and worktree UI');
+  expect(app.texts().join('\n')).toContain('vscode-chat / feat/nsh-multi-chat');
+
   await app.press('id:bot-tab-chat');
   expect(app.value('id:chat-input')).toBe('Keep this draft');
   await app.keyboard.press('Cmd+k');
@@ -246,25 +260,28 @@ test('adds a suggested follow-up to the existing draft without sending', async (
   expect(app.texts()).not.toContain('Summarize next steps');
 });
 
-test('switches backend without losing the draft and shows compact tool details', async () => {
+test('switches backend via unified popover without losing draft and shows clean tool details', async () => {
   const app = await open('./test-fixtures/PersonalChat.tsx', {
     width: 1040,
     height: 840,
     platform: 'macos',
   });
   await app.type('id:chat-input', 'draft');
+  await app.press('id:model-picker-trigger');
+  await app.waitFor('id:model-picker-popover');
   await app.press('id:backend-agy');
   expect(app.value('id:chat-input')).toBe('draft');
   await app.press('id:backend-omp');
   expect(app.value('id:chat-input')).toBe('draft');
   await app.press('id:backend-pi');
   expect(app.value('id:chat-input')).toBe('draft');
+  await app.keyboard.press('Escape');
   await app.press('id:tools-response-1');
   await app.press('id:tool-read');
   expect(app.texts().join(' ')).toContain('CHANGELOG.md');
 });
 
-test('opens Bot Home, dispatches a job, pauses a routine, and searches prior messages', async () => {
+test('opens Today, dual-pane Settings (Routines/Memory), and unified Search', async () => {
   const app = await open('./test-fixtures/PersonalChat.tsx', {
     width: 1040,
     height: 840,
@@ -279,7 +296,8 @@ test('opens Bot Home, dispatches a job, pauses a routine, and searches prior mes
   await app.type('id:bot-prompt', 'Read status');
   await app.press('id:bot-dispatch');
   await app.waitFor('text:Check build');
-  await app.press('id:bot-tab-routines');
+  await app.press('id:bot-tab-settings');
+  await app.press('id:settings-routines');
   await app.waitFor('text:Daily Jira review');
   await app.press('id:bot-new-routine');
   await app.press('id:bot-schedule-interval');
@@ -300,7 +318,7 @@ test('opens Bot Home, dispatches a job, pauses a routine, and searches prior mes
   expect(app.value('id:chat-input')).toContain('Cache key');
 });
 
-test('captures native chat evidence: Bot Home and history search', async () => {
+test('captures native chat evidence: Today, Settings, and history search', async () => {
   const app = await open('./test-fixtures/PersonalChat.tsx', {
     width: 1040,
     height: 840,
@@ -317,9 +335,9 @@ test('captures native chat evidence: Bot Home and history search', async () => {
     }
   };
   await capture('04-bot-home');
-  await app.press('id:sidebar-run-release');
-  await capture('10-task-details');
-  await app.press('id:bot-tab-routines');
+  await app.press('id:bot-tab-settings');
+  await capture('07-bot-context');
+  await app.press('id:settings-routines');
   await app.waitFor('text:Daily Jira review');
   await app.press('id:bot-new-routine');
   await capture('05-bot-routines');
@@ -328,8 +346,6 @@ test('captures native chat evidence: Bot Home and history search', async () => {
   await app.press('id:bot-search');
   await app.waitFor('text:Cache key: GET and POST must remain distinct.');
   await capture('06-bot-search');
-  await app.press('id:bot-tab-settings');
-  await capture('07-bot-context');
 });
 
 

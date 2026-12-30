@@ -1,10 +1,140 @@
-import type { BotRun, PersonalApprovalItem, PersonalAgentStatePayload } from '@vscode-chat/shared/daemonProtocol';
+import type {
+  BotRun,
+  DaemonKnownWorkspacePayload,
+  PersonalApprovalItem,
+  PersonalAgentStatePayload,
+} from '@vscode-chat/shared/daemonProtocol';
+import type { AgentId } from '@vscode-chat/shared/protocol';
+import type { DashboardSession } from '@vscode-chat/client-core';
 
-export type BotPage = 'chat' | 'runs' | 'routines' | 'history' | 'items' | 'memory' | 'settings';
+export type BotPage = 'chat' | 'project' | 'runs' | 'routines' | 'history' | 'items' | 'memory' | 'settings';
+export type SettingsSection = 'general' | 'context' | 'memory' | 'routines' | 'identity';
 export type BotFocus = { kind: 'run' | 'approval'; id: string };
 export type ActivityRow =
   | { kind: 'run'; run: BotRun; approvals: PersonalApprovalItem[] }
   | { kind: 'approval'; approval: PersonalApprovalItem };
+
+export interface ProjectSessionItem {
+  sessionId: string;
+  cwd: string;
+  workspaceKey: string;
+  agentId: AgentId;
+  title: string;
+  isStreaming: boolean;
+  updatedAt: number;
+  repoName: string;
+  branch: string | null;
+}
+
+export interface ProjectWorktreeItem {
+  cwd: string;
+  workspaceKey: string;
+  branch: string | null;
+  isMainWorktree: boolean;
+  sessions: ProjectSessionItem[];
+}
+
+export interface ProjectRepoGroup {
+  repoKey: string;
+  repoName: string;
+  worktrees: ProjectWorktreeItem[];
+}
+
+export interface ActiveProjectSelection {
+  cwd: string;
+  workspaceKey: string;
+  agentId: AgentId;
+  sessionId: string | null;
+  repoName: string;
+  branch: string | null;
+  title: string;
+}
+
+export function groupWorkspacesByRepo(
+  workspaces: readonly DaemonKnownWorkspacePayload[],
+  dashboardSessions: readonly DashboardSession[]
+): {
+  repos: ProjectRepoGroup[];
+  activeSessions: ProjectSessionItem[];
+} {
+  const byWorkspaceKey = new Map<string, DaemonKnownWorkspacePayload>();
+  for (const ws of workspaces) {
+    byWorkspaceKey.set(ws.workspaceKey, ws);
+  }
+
+  const sessionsByWs = new Map<string, ProjectSessionItem[]>();
+  const activeSessions: ProjectSessionItem[] = [];
+
+  for (const s of dashboardSessions) {
+    const ws = byWorkspaceKey.get(s.workspaceKey);
+    const repoName = ws?.repoName ?? ws?.name ?? s.workspaceKey.split(/[/\\]/).pop() ?? s.workspaceKey;
+    const branch = ws?.branch ?? null;
+    const isStreaming =
+      s.replyState === 'responding' || s.replyState === 'running_tool' || s.sending;
+    const item: ProjectSessionItem = {
+      sessionId: s.sessionId,
+      cwd: ws?.cwd ?? s.workspaceKey,
+      workspaceKey: s.workspaceKey,
+      agentId: s.agentId,
+      title: s.title || 'Untitled session',
+      isStreaming,
+      updatedAt: s.idleSince ?? s.createdAt ?? 0,
+      repoName,
+      branch,
+    };
+    const list = sessionsByWs.get(s.workspaceKey) ?? [];
+    list.push(item);
+    sessionsByWs.set(s.workspaceKey, list);
+    if (isStreaming || s.needsAttention) {
+      activeSessions.push(item);
+    }
+  }
+
+  activeSessions.sort((a, b) => b.updatedAt - a.updatedAt);
+
+  const repoMap = new Map<string, ProjectRepoGroup>();
+  for (const ws of workspaces) {
+    const repoKey = ws.repoKey ?? ws.workspaceKey;
+    const repoName = ws.repoName ?? ws.name;
+    let group = repoMap.get(repoKey);
+    if (!group) {
+      group = { repoKey, repoName, worktrees: [] };
+      repoMap.set(repoKey, group);
+    }
+    const sessions = [...(sessionsByWs.get(ws.workspaceKey) ?? [])].sort((a, b) => {
+      if (a.isStreaming !== b.isStreaming) return a.isStreaming ? -1 : 1;
+      return b.updatedAt - a.updatedAt;
+    });
+    group.worktrees.push({
+      cwd: ws.cwd,
+      workspaceKey: ws.workspaceKey,
+      branch: ws.branch ?? null,
+      isMainWorktree: ws.isMainWorktree ?? true,
+      sessions,
+    });
+  }
+
+  const repos = [...repoMap.values()].map((group) => ({
+    ...group,
+    worktrees: [...group.worktrees].sort((a, b) => {
+      if (a.isMainWorktree !== b.isMainWorktree) return a.isMainWorktree ? -1 : 1;
+      const aActive = a.sessions.some((s) => s.isStreaming) ? 1 : 0;
+      const bActive = b.sessions.some((s) => s.isStreaming) ? 1 : 0;
+      if (aActive !== bActive) return bActive - aActive;
+      if (a.sessions.length !== b.sessions.length) return b.sessions.length - a.sessions.length;
+      return (a.branch ?? a.cwd).localeCompare(b.branch ?? b.cwd);
+    }),
+  }));
+
+  repos.sort((a, b) => {
+    const aLatest = Math.max(0, ...a.worktrees.flatMap((w) => w.sessions.map((s) => s.updatedAt)));
+    const bLatest = Math.max(0, ...b.worktrees.flatMap((w) => w.sessions.map((s) => s.updatedAt)));
+    if (aLatest !== bLatest) return bLatest - aLatest;
+    return a.repoName.localeCompare(b.repoName);
+  });
+
+  return { repos, activeSessions };
+}
 
 export const activityGroups = [
   { id: 'needs', title: 'Needs you', color: '#d29922' },

@@ -2,16 +2,21 @@ import { Clipboard, host, mount, signal, Text, View } from 'nsh';
 import { Button } from 'nsh/base';
 import {
   applyPersonalAgentLiveEvent,
+  type DashboardPayload,
   type PersonalAgentStatePayload,
 } from '@vscode-chat/client-core';
 import type {
   DaemonBroadcastEvent,
+  DaemonKnownWorkspacePayload,
   BotCommand,
   BotCommandResult,
   BotRun,
   BotRoutine,
 } from '@vscode-chat/shared/daemonProtocol';
-import { PersonalAgentNativeView } from '../src/PersonalAgentNativeView';
+import {
+  PersonalAgentNativeView,
+  type ActiveProjectChatState,
+} from '../src/PersonalAgentNativeView';
 import type { NativeImageAttachment } from '../src/NativeChatComposer';
 
 const visual = host.params?.visual === true;
@@ -229,6 +234,187 @@ function emit(event: DaemonBroadcastEvent) {
 const sent = signal('');
 const attachmentCount = signal(0);
 const copiedText = signal('');
+const renewedCount = signal(0);
+const sampleWorkspaces = signal<DaemonKnownWorkspacePayload[]>([
+  {
+    cwd: '/repos/vscode-chat',
+    workspaceKey: '/repos/vscode-chat',
+    name: 'vscode-chat',
+    isActive: true,
+    sessionCount: 1,
+    repoKey: '/repos/vscode-chat',
+    repoName: 'vscode-chat',
+    branch: 'main',
+    isMainWorktree: true,
+  },
+  {
+    cwd: '/repos/vscode-chat-wt-ui',
+    workspaceKey: '/repos/vscode-chat-wt-ui',
+    name: 'vscode-chat-wt-ui',
+    isActive: true,
+    sessionCount: 1,
+    repoKey: '/repos/vscode-chat',
+    repoName: 'vscode-chat',
+    branch: 'feat/nsh-multi-chat',
+    isMainWorktree: false,
+  },
+  {
+    cwd: '/repos/vscode-chat-wt-idle',
+    workspaceKey: '/repos/vscode-chat-wt-idle',
+    name: 'vscode-chat-wt-idle',
+    isActive: false,
+    sessionCount: 0,
+    repoKey: '/repos/vscode-chat',
+    repoName: 'vscode-chat',
+    branch: 'exp/android-drawer',
+    isMainWorktree: false,
+    discoveredWorktree: true,
+  },
+  {
+    cwd: '/repos/payment-gateway',
+    workspaceKey: '/repos/payment-gateway',
+    name: 'payment-gateway',
+    isActive: false,
+    sessionCount: 1,
+    repoKey: '/repos/payment-gateway',
+    repoName: 'payment-gateway',
+    branch: 'main',
+    isMainWorktree: true,
+  },
+]);
+const sampleDashboard = signal<DashboardPayload>({
+  daemon: {
+    pid: 1,
+    port: 53827,
+    uptimeMs: 1000,
+    activeClients: 1,
+    workspaceCount: 2,
+    globalKeepalivePaused: false,
+  },
+  range: 'day',
+  todayUsage: { date: '2026-12-30', inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 },
+  usageHistory: [],
+  periodUsage: {
+    startDate: '2026-12-30',
+    endDate: '2026-12-30',
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+  },
+  periodSeries: [],
+  previousPeriodTotal: 0,
+  previousPeriodLabel: 'Yesterday',
+  quotas: {},
+  pricingUpdatedAt: null,
+  sessions: [
+    {
+      workspaceKey: '/repos/vscode-chat-wt-ui',
+      agentId: 'agy',
+      sessionId: 'proj-sess-1',
+      title: 'NSH sidebar and worktree UI',
+      modelId: 'demo',
+      modelName: 'Demo model',
+      effortId: 'high',
+      effortLabel: 'High',
+      contextUsage: null,
+      costUsd: null,
+      costSource: null,
+      estimatedCacheSavedUsd: null,
+      isOpen: true,
+      hasActivity: true,
+      count: 0,
+      maxCount: 0,
+      capped: false,
+      paused: false,
+      globalPaused: false,
+      keepaliveEnabled: false,
+      createdAt: 1760000005000,
+      idleSince: 1760000005000,
+      lastPingAt: null,
+      nextPingAt: null,
+      sending: false,
+      lastError: null,
+      replyState: 'responding',
+      activeTool: null,
+      lastTurnError: null,
+      unreadCount: 0,
+      needsAttention: false,
+      todayUsage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 },
+      periodUsage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 },
+    },
+    {
+      workspaceKey: '/repos/vscode-chat',
+      agentId: 'agy',
+      sessionId: 'proj-sess-2',
+      title: 'Fix context sanitizer',
+      modelId: 'demo',
+      modelName: 'Demo model',
+      effortId: 'high',
+      effortLabel: 'High',
+      contextUsage: null,
+      costUsd: null,
+      costSource: null,
+      estimatedCacheSavedUsd: null,
+      isOpen: false,
+      hasActivity: false,
+      count: 0,
+      maxCount: 0,
+      capped: false,
+      paused: false,
+      globalPaused: false,
+      keepaliveEnabled: false,
+      createdAt: 1760000001000,
+      idleSince: 1760000001000,
+      lastPingAt: null,
+      nextPingAt: null,
+      sending: false,
+      lastError: null,
+      replyState: 'idle',
+      activeTool: null,
+      lastTurnError: null,
+      unreadCount: 0,
+      needsAttention: false,
+      todayUsage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 },
+      periodUsage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 },
+    },
+    {
+      workspaceKey: '/repos/payment-gateway',
+      agentId: 'pi',
+      sessionId: 'proj-sess-3',
+      title: 'Webhook retry check',
+      modelId: 'demo',
+      modelName: 'Demo model',
+      effortId: 'high',
+      effortLabel: 'High',
+      contextUsage: null,
+      costUsd: null,
+      costSource: null,
+      estimatedCacheSavedUsd: null,
+      isOpen: false,
+      hasActivity: false,
+      count: 0,
+      maxCount: 0,
+      capped: false,
+      paused: false,
+      globalPaused: false,
+      keepaliveEnabled: false,
+      createdAt: 1760000000500,
+      idleSince: 1760000000500,
+      lastPingAt: null,
+      nextPingAt: null,
+      sending: false,
+      lastError: null,
+      replyState: 'idle',
+      activeTool: null,
+      lastTurnError: null,
+      unreadCount: 0,
+      needsAttention: false,
+      todayUsage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 },
+      periodUsage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 },
+    },
+  ],
+});
+const activeProject = signal<ActiveProjectChatState | null>(null);
 
 async function send(prompt: string, images: NativeImageAttachment[] = []) {
   sent.set(prompt);
@@ -305,10 +491,64 @@ mount(() => (
       <Text testID="sent-images" class="text-xs text-muted-foreground">
         {attachmentCount()}
       </Text>
+      <Text testID="renewed-count" class="text-xs text-muted-foreground">
+        {renewedCount()}
+      </Text>
     </View> : null}
     <PersonalAgentNativeView
       state={state}
-      dashboard={() => null}
+      dashboard={sampleDashboard}
+      workspaces={sampleWorkspaces}
+      activeProject={activeProject}
+      onSelectProjectSession={async (session) => {
+        activeProject.set({
+          cwd: session.cwd,
+          workspaceKey: session.workspaceKey,
+          agentId: session.agentId,
+          sessionId: session.sessionId,
+          repoName: session.repoName,
+          branch: session.branch,
+          title: session.title,
+          turns: [
+            {
+              id: `${session.sessionId}-u1`,
+              role: 'user',
+              text: `Working in ${session.branch ?? session.repoName}`,
+              createdAt: 1760000001000,
+            },
+          ],
+          isStreaming: false,
+          sessionConfig: state().sessionConfig,
+        });
+      }}
+      onNewProjectSession={async (wt, repoName) => {
+        activeProject.set({
+          cwd: wt.cwd,
+          workspaceKey: wt.workspaceKey,
+          agentId: 'agy',
+          sessionId: `new-${wt.workspaceKey}`,
+          repoName,
+          branch: wt.branch,
+          title: 'New session',
+          turns: [],
+          isStreaming: false,
+          sessionConfig: state().sessionConfig,
+        });
+      }}
+      onSendProject={async (prompt) => {
+        sent.set(prompt);
+        activeProject.update((curr) =>
+          curr
+            ? {
+                ...curr,
+                turns: [
+                  ...curr.turns,
+                  { id: `p-${Date.now()}`, role: 'user', text: prompt, createdAt: Date.now() },
+                ],
+              }
+            : curr
+        );
+      }}
       onSwitchBackend={async (id) =>
         state.update((s) => ({ ...s, profile: { ...s.profile, backendAgentId: id } }))
       }
@@ -321,6 +561,7 @@ mount(() => (
         })
       }
       onNewChat={async (prompt, images) => {
+        renewedCount.update((n) => n + 1);
         state.update((s) => ({
           ...s,
           bot: {

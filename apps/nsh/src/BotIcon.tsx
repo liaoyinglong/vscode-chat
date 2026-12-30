@@ -17,6 +17,13 @@ const paths = {
   check: 'M3 8 L6.7 11.5 L13 4.5',
   plus: 'M8 3 V13 M3 8 H13',
   send: 'M8 13 V3 M4 7 L8 3 L12 7',
+  folder: 'M2 4.5 Q2 3.5 3 3.5 H6.5 L8 5 H13 Q14 5 14 6 V12 Q14 13 13 13 H3 Q2 13 2 12 Z',
+  branch: 'M5 3 V13 M5 5 A1.5 1.5 0 1 1 5 2 M5 14 A1.5 1.5 0 1 1 5 11 M11 5.5 A1.5 1.5 0 1 1 11 2.5 M11 5.5 C11 8.5 5 8 5 11',
+  home: 'M2.5 7.5 L8 2.8 L13.5 7.5 M4 6.5 V13 H12 V6.5',
+  chevronRight: 'M6 4 L10 8 L6 12',
+  chevronDown: 'M4 6 L8 10 L12 6',
+  back: 'M10 4 L6 8 L10 12',
+  user: 'M8 8 A2.7 2.7 0 1 0 8 2.6 A2.7 2.7 0 1 0 8 8 M3 13.5 C3.4 10.8 5.5 9.8 8 9.8 C10.5 9.8 12.6 10.8 13 13.5',
 } as const;
 export type BotIconName = keyof typeof paths;
 
