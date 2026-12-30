@@ -7,17 +7,21 @@ import {
 } from '../src/keepalive.js';
 
 describe('keepalive helpers', () => {
-  it('clamps interval and duration bounds and filters invalid agent IDs', () => {
+  it('clamps interval, duration, and concurrency bounds and filters invalid agent IDs', () => {
     const cfg = clampKeepaliveConfig({
       enabledAgents: ['pi', 'invalid' as 'agy', 'pi', 'agy'],
       intervalSeconds: 5,
       maxDurationMinutes: 9999,
+      maxConcurrent: 999,
     });
     expect(cfg).toEqual({
       enabledAgents: ['pi', 'agy'],
       intervalSeconds: 30,
       maxDurationMinutes: 480,
+      maxConcurrent: 50,
     });
+    expect(clampKeepaliveConfig({ maxConcurrent: 0 }).maxConcurrent).toBe(1);
+    expect(clampKeepaliveConfig({}).maxConcurrent).toBe(5);
   });
 
   it('computes max count with minimum of 1 and formats keepalive prompt', () => {
@@ -26,6 +30,7 @@ describe('keepalive helpers', () => {
         enabledAgents: ['agy'],
         intervalSeconds: 150,
         maxDurationMinutes: 10,
+        maxConcurrent: 5,
       })
     ).toBe(4);
     const ts = new Date(2026, 0, 1, 9, 5, 3).getTime();
@@ -59,7 +64,7 @@ describe('KeepaliveManager', () => {
     expect(mgr.dueSessions(61_000)).toEqual([{ agentId: 'agy', sessionId: 's1' }]);
   });
 
-  it('ignores disabled agents and removes closed sessions on syncOpenSessions', () => {
+  it('ignores disabled agents, preserves sessions across syncSessionStates, and removes via removeSession', () => {
     const mgr = new KeepaliveManager({
       enabledAgents: ['agy'],
       intervalSeconds: 60,
@@ -72,7 +77,10 @@ describe('KeepaliveManager', () => {
 
     mgr.recordUserPrompt('agy', 's1', 'Agy thread', 0);
     mgr.recordTurnFinished('agy', 's1', 1_000);
-    mgr.syncOpenSessions([]);
+    mgr.syncSessionStates([]);
+    expect(mgr.dueSessions(120_000)).toEqual([{ agentId: 'agy', sessionId: 's1' }]);
+
+    expect(mgr.removeSession('agy', 's1')).toBe(true);
     expect(mgr.dueSessions(120_000)).toEqual([]);
   });
 
@@ -157,7 +165,7 @@ describe('KeepaliveManager', () => {
     expect(mgr.dueSessions(660_000)).toEqual([{ agentId: 'agy', sessionId: 'fresh' }]);
   });
 
-  it('does not ping while streaming via syncOpenSessions, reactive agent activity, or resume', () => {
+  it('does not ping while streaming via syncSessionStates, reactive agent activity, or resume', () => {
     const mgr = new KeepaliveManager({
       enabledAgents: ['agy'],
       intervalSeconds: 60,
@@ -173,10 +181,10 @@ describe('KeepaliveManager', () => {
     expect(mgr.dueSessions(120_000)).toEqual([]);
     expect(mgr.getSessionStatus('agy', 's1')?.nextPingAt).toBeNull();
 
-    // Streaming flag reported by syncOpenSessions also blocks pings.
+    // Streaming flag reported by syncSessionStates also blocks pings.
     mgr.recordUserPrompt('agy', 's2', 'Streaming', 0);
     mgr.recordTurnFinished('agy', 's2', 1_000);
-    mgr.syncOpenSessions([
+    mgr.syncSessionStates([
       { agentId: 'agy', sessionId: 's1', title: 'Reactive', isStreaming: true },
       { agentId: 'agy', sessionId: 's2', title: 'Streaming', isStreaming: true },
     ]);
@@ -186,6 +194,23 @@ describe('KeepaliveManager', () => {
     mgr.recordResumedSession('agy', 's3', 'Resumed Streaming', 50_000, true, 60_000, true);
     expect(mgr.dueSessions(200_000)).toEqual([]);
     expect(mgr.getSessionStatus('agy', 's3')?.nextPingAt).toBeNull();
+  });
+
+  it('tracks lastUserActivityAt on user turns without advancing it on keepalive pings', () => {
+    const mgr = new KeepaliveManager({
+      enabledAgents: ['agy'],
+      intervalSeconds: 60,
+      maxDurationMinutes: 10,
+    });
+
+    mgr.recordUserPrompt('agy', 's1', 'Demo', 1_000);
+    mgr.recordTurnFinished('agy', 's1', 2_000);
+    expect(mgr.listSessions()[0]?.lastUserActivityAt).toBe(2_000);
+
+    expect(mgr.markPingStarted('agy', 's1', 62_000)).toContain('[keepalive 1/10');
+    mgr.markPingSent('agy', 's1', 62_500);
+    mgr.recordTurnFinished('agy', 's1', 62_500);
+    expect(mgr.listSessions()[0]?.lastUserActivityAt).toBe(2_000);
   });
 
   it('does not let an in-flight keepalive completion schedule pings during a concurrent user turn', () => {

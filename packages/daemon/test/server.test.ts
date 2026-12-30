@@ -293,6 +293,7 @@ describe('DaemonServer HTTP & WS', () => {
             enabledAgents: ['agy', 'pi'],
             intervalSeconds: 180,
             maxDurationMinutes: 90,
+            maxConcurrent: 5,
           },
         });
 
@@ -614,5 +615,116 @@ describe('DaemonServer HTTP & WS', () => {
         expect(apiRes2.data.sessions).toHaveLength(0);
       })
     )
+  );
+
+  it.live(
+    'decouples keepalive from non-tab subscriptions, enforces global LRU cap, and exits on vscode-tab close',
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const homeDir = makeTempDir();
+          const wsDirA = makeTempDir();
+          const wsDirB = makeTempDir();
+          const { server, info } = yield* acquireDaemonServer({
+            token: 'ws-keepalive-lru-test',
+            homeDir,
+          });
+
+          const ws = yield* acquireWs(`ws://${info.host}:${info.port}/ws?token=${info.token}`);
+          yield* Effect.promise(() => wsRpc(ws, 'git/branch', { cwd: wsDirA }));
+          yield* Effect.promise(() => wsRpc(ws, 'git/branch', { cwd: wsDirB }));
+
+          const wm = (
+            server as unknown as {
+              workspaceManager: {
+                get: (cwd: string) => {
+                  workspaceKey: string;
+                  keepalive: {
+                    recordUserPrompt: (
+                      agentId: 'agy',
+                      sessionId: string,
+                      title: string,
+                      now?: number
+                    ) => void;
+                    recordTurnFinished: (agentId: 'agy', sessionId: string, now?: number) => void;
+                    listSessions: () => Array<{ sessionId: string }>;
+                  };
+                };
+              };
+              enforceGlobalKeepaliveLimit: () => void;
+            }
+          ).workspaceManager;
+
+          const runtimeA = wm.get(wsDirA)!;
+          const runtimeB = wm.get(wsDirB)!;
+
+          // Seed 6 active sessions across 2 workspaces (default maxConcurrent = 5).
+          for (let i = 1; i <= 3; i += 1) {
+            runtimeA.keepalive.recordUserPrompt('agy', `a-${i}`, `A${i}`, i * 1_000);
+            runtimeA.keepalive.recordTurnFinished('agy', `a-${i}`, i * 1_000 + 100);
+          }
+          for (let i = 1; i <= 3; i += 1) {
+            runtimeB.keepalive.recordUserPrompt('agy', `b-${i}`, `B${i}`, (i + 3) * 1_000);
+            runtimeB.keepalive.recordTurnFinished('agy', `b-${i}`, (i + 3) * 1_000 + 100);
+          }
+
+          // Enforce LRU cap via tick -> oldest session (a-1) is evicted, 5 remain.
+          yield* Effect.promise(() => server.runKeepaliveTick());
+          expect(runtimeA.keepalive.listSessions().map((s) => s.sessionId)).toEqual(['a-2', 'a-3']);
+          expect(runtimeB.keepalive.listSessions().map((s) => s.sessionId)).toEqual([
+            'b-1',
+            'b-2',
+            'b-3',
+          ]);
+
+          // Switching a single nsh panel subscription does NOT drop keepalive for a-2.
+          ws.send(
+            JSON.stringify({
+              type: 'subscribe',
+              clientPanelId: 'nsh-main',
+              cwd: wsDirA,
+              agentId: 'agy',
+              sessionId: 'a-2',
+            })
+          );
+          ws.send(
+            JSON.stringify({
+              type: 'subscribe',
+              clientPanelId: 'nsh-main',
+              cwd: wsDirB,
+              agentId: 'agy',
+              sessionId: 'b-1',
+            })
+          );
+          yield* Effect.promise(() =>
+            waitUntil(() => server.getActiveSubscriberCount(runtimeB.workspaceKey, 'agy', 'b-1') === 1)
+          );
+          expect(runtimeA.keepalive.listSessions().map((s) => s.sessionId)).toEqual(['a-2', 'a-3']);
+
+          // Closing a vscode-tab panel removes keepalive when no other panel is subscribed.
+          ws.send(
+            JSON.stringify({
+              type: 'subscribe',
+              clientPanelId: 'vscode-tab-1234',
+              cwd: wsDirA,
+              agentId: 'agy',
+              sessionId: 'a-3',
+            })
+          );
+          yield* Effect.promise(() =>
+            waitUntil(() => server.getActiveSubscriberCount(runtimeA.workspaceKey, 'agy', 'a-3') === 1)
+          );
+          ws.send(
+            JSON.stringify({
+              type: 'unsubscribe',
+              clientPanelId: 'vscode-tab-1234',
+            })
+          );
+          yield* Effect.promise(() =>
+            waitUntil(() => server.getActiveSubscriberCount(runtimeA.workspaceKey, 'agy', 'a-3') === 0)
+          );
+          expect(runtimeA.keepalive.listSessions().map((s) => s.sessionId)).toEqual(['a-2']);
+        })
+      )
   );
 });

@@ -51,6 +51,7 @@ export interface DaemonConfigPayload {
   keepaliveAgents: AgentId[];
   keepaliveIntervalSeconds: number;
   keepaliveMaxDurationMinutes: number;
+  keepaliveMaxConcurrent?: number;
   lanEnabled?: boolean;
   knownWorkspaces?: string[];
 }
@@ -394,6 +395,7 @@ export interface DaemonRpcRequestMap {
     keepaliveAgents?: AgentId[];
     keepaliveIntervalSeconds?: number;
     keepaliveMaxDurationMinutes?: number;
+    keepaliveMaxConcurrent?: number;
   };
   'workspaces/list': Record<string, never>;
   'workspaces/add': { cwd: string };
@@ -525,6 +527,7 @@ export interface DaemonRpcResponseMap {
       enabledAgents: AgentId[];
       intervalSeconds: number;
       maxDurationMinutes: number;
+      maxConcurrent: number;
     };
   };
   'workspaces/list': { workspaces: DaemonKnownWorkspacePayload[] };
@@ -686,6 +689,7 @@ export const DaemonRpcRequestSchemas = {
     keepaliveAgents: Schema.optional(Schema.mutable(Schema.Array(AgentIdSchema))),
     keepaliveIntervalSeconds: Schema.optional(Schema.Number),
     keepaliveMaxDurationMinutes: Schema.optional(Schema.Number),
+    keepaliveMaxConcurrent: Schema.optional(Schema.Number),
   }),
   'workspaces/list': EmptyParamsSchema,
   'workspaces/add': CwdParamsSchema,

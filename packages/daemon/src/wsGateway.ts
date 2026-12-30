@@ -33,7 +33,10 @@ export interface WsGatewayServiceApi<TEvent = unknown> {
   readonly getAllClientIds: Effect.Effect<ReadonlyArray<string>>;
   readonly getClientIdsForWorkspace: (workspaceKey: string) => Effect.Effect<ReadonlyArray<string>>;
   readonly setSubscription: (entry: WsSubscriptionEntry) => Effect.Effect<void>;
-  readonly removeSubscription: (clientId: string, panelId: string) => Effect.Effect<void>;
+  readonly removeSubscription: (
+    clientId: string,
+    panelId: string
+  ) => Effect.Effect<WsSubscriptionEntry | null>;
   readonly getAllSubscriptions: Effect.Effect<ReadonlyArray<WsSubscriptionEntry>>;
   readonly getWorkspaceSubscriptions: (
     workspaceKey: string
@@ -112,10 +115,14 @@ export const makeWsGatewayService = <TEvent = unknown>(): Effect.Effect<
       });
 
     const removeSubscription = (clientId: string, panelId: string) =>
-      Ref.update(subsRef, (map) => {
+      Ref.modify(subsRef, (map): readonly [WsSubscriptionEntry | null, Map<string, Map<string, WsSubscriptionEntry>>] => {
         const current = map.get(clientId);
         if (!current) {
-          return map;
+          return [null, map];
+        }
+        const removed = current.get(panelId) ?? null;
+        if (!removed) {
+          return [null, map];
         }
         const next = new Map(map);
         const panels = new Map(current);
@@ -125,7 +132,7 @@ export const makeWsGatewayService = <TEvent = unknown>(): Effect.Effect<
         } else {
           next.set(clientId, panels);
         }
-        return next;
+        return [removed, next];
       });
 
     const getAllSubscriptions = Ref.get(subsRef).pipe(

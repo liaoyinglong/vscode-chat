@@ -45,7 +45,6 @@ import {
   type SendSessionOptions,
   type SendSessionResult,
 } from './sessionMessaging.js';
-import type { OpenSessionDescriptor } from './keepalive.js';
 import { ModelPricingService } from './modelPricingService.js';
 import { makePairingServiceLayer, PairingService } from './pairingService.js';
 import { type DashboardUsageRange, resolveUsageRange } from './sqliteStore.js';
@@ -149,6 +148,9 @@ export class DaemonServer {
       modelPricing: this.modelPricing,
       createBackend: options.createBackend,
       log: this.log,
+      onKeepaliveActivity: () => {
+        this.enforceGlobalKeepaliveLimit();
+      },
       onEvent: ({ workspaceKey, agentId, event }) => {
         this.broadcastToWorkspace(workspaceKey, agentId, event);
         if (event.type === 'acp/turnFinished') {
@@ -1021,6 +1023,7 @@ export class DaemonServer {
           capped: false,
           paused: wsPaused || ws.keepalive.isSessionPaused(open.agentId, open.sessionId),
           idleSince: null,
+          lastUserActivityAt: 0,
           lastPingAt: null,
           nextPingAt: null,
           sending: false,
@@ -1174,6 +1177,7 @@ export class DaemonServer {
         enabledAgents: this.config.keepaliveAgents,
         intervalSeconds: this.config.keepaliveIntervalSeconds,
         maxDurationMinutes: this.config.keepaliveMaxDurationMinutes,
+        maxConcurrent: this.config.keepaliveMaxConcurrent,
       },
       range: resolved.range,
       todayUsage,
@@ -1209,6 +1213,7 @@ export class DaemonServer {
   private updateConfig(patch: Partial<DaemonConfigPayload>): DaemonConfig {
     this.config = saveDaemonConfig(patch, this.homeDir);
     this.workspaceManager.applyConfig(this.config);
+    this.enforceGlobalKeepaliveLimit();
     for (const ws of this.workspaceManager.list()) {
       this.broadcastToWorkspace(ws.workspaceKey, 'agy', {
         type: 'daemon/configUpdated',
@@ -1239,7 +1244,6 @@ export class DaemonServer {
           }
           if (msg.type === 'subscribe') {
             const workspaceKey = normalizeWorkspacePath(msg.cwd);
-            const prevWorkspaceKey = panelWorkspaces.get(msg.clientPanelId);
             panelWorkspaces.set(msg.clientPanelId, workspaceKey);
             Effect.runSync(
               this.wsGateway.setSubscription({
@@ -1257,18 +1261,29 @@ export class DaemonServer {
                     : 0,
               })
             );
-            this.syncKeepaliveForWorkspace(workspaceKey);
-            if (prevWorkspaceKey && prevWorkspaceKey !== workspaceKey) {
-              this.syncKeepaliveForWorkspace(prevWorkspaceKey);
-            }
             return;
           }
           if (msg.type === 'unsubscribe') {
-            const prevWorkspaceKey = panelWorkspaces.get(msg.clientPanelId);
             panelWorkspaces.delete(msg.clientPanelId);
-            Effect.runSync(this.wsGateway.removeSubscription(clientId, msg.clientPanelId));
-            if (prevWorkspaceKey) {
-              this.syncKeepaliveForWorkspace(prevWorkspaceKey);
+            const removed = Effect.runSync(
+              this.wsGateway.removeSubscription(clientId, msg.clientPanelId)
+            );
+            if (
+              removed &&
+              removed.sessionId &&
+              msg.clientPanelId.startsWith('vscode-tab-')
+            ) {
+              const remaining = Effect.runSync(
+                this.wsGateway.getActiveSubscriberCount(
+                  removed.workspaceKey,
+                  removed.agentId,
+                  removed.sessionId
+                )
+              );
+              if (remaining === 0) {
+                const ws = this.findWorkspaceByKey(removed.workspaceKey);
+                ws?.removeKeepaliveSession(removed.agentId, removed.sessionId);
+              }
             }
             return;
           }
@@ -1312,13 +1327,9 @@ export class DaemonServer {
           Effect.catch(() => Effect.void),
           Effect.ensuring(
             Effect.gen({ self: this }, function* () {
-              const affectedWorkspaces = new Set(panelWorkspaces.values());
               panelWorkspaces.clear();
               this.wsWriters.delete(clientId);
               yield* this.wsGateway.unregisterClient(clientId);
-              for (const workspaceKey of affectedWorkspaces) {
-                this.syncKeepaliveForWorkspace(workspaceKey);
-              }
             })
           )
         );
@@ -1378,34 +1389,18 @@ export class DaemonServer {
     return this.workspaceManager.list().find((w) => w.workspaceKey === workspaceKey);
   }
 
-  private syncKeepaliveForWorkspace(workspaceKey: string): void {
-    const ws = this.findWorkspaceByKey(workspaceKey);
-    if (!ws) {
-      return;
+  private enforceGlobalKeepaliveLimit(): void {
+    const evicted = this.workspaceManager.enforceGlobalKeepaliveLimit(
+      this.config.keepaliveMaxConcurrent,
+      (ws) => this.isPersonalOrBotWorkspace(ws)
+    );
+    if (evicted.length > 0) {
+      this.log(
+        `[keepalive] evicted ${evicted.length} LRU session(s) above maxConcurrent=${this.config.keepaliveMaxConcurrent}: ${evicted
+          .map((item) => `${item.agentId}:${item.sessionId}`)
+          .join(', ')}`
+      );
     }
-    if (this.isPersonalOrBotWorkspace(ws)) {
-      ws.syncKeepaliveOpenSessions([]);
-      return;
-    }
-    const openMap = new Map<string, OpenSessionDescriptor>();
-    for (const sub of Effect.runSync(this.wsGateway.getWorkspaceSubscriptions(workspaceKey))) {
-      if (!sub.sessionId) {
-        continue;
-      }
-      const key = `${sub.agentId}:${sub.sessionId}`;
-      if (openMap.has(key)) {
-        continue;
-      }
-      const rt = ws.getRuntime(sub.agentId);
-      const session = rt.store.getSessions().find((s) => s.id === sub.sessionId);
-      openMap.set(key, {
-        agentId: sub.agentId,
-        sessionId: sub.sessionId,
-        title: session?.title ?? 'Thread',
-        isStreaming: rt.store.isSessionStreaming(sub.sessionId),
-      });
-    }
-    ws.syncKeepaliveOpenSessions(Array.from(openMap.values()));
   }
 
   public async runKeepaliveTick(): Promise<void> {
@@ -1413,10 +1408,17 @@ export class DaemonServer {
     const now = Date.now();
     for (const ws of this.workspaceManager.list()) {
       if (this.isPersonalOrBotWorkspace(ws)) {
-        ws.syncKeepaliveOpenSessions([]);
+        ws.clearKeepaliveSessions();
         continue;
       }
-      this.syncKeepaliveForWorkspace(ws.workspaceKey);
+      ws.refreshKeepaliveSessionStates();
+    }
+    this.enforceGlobalKeepaliveLimit();
+
+    for (const ws of this.workspaceManager.list()) {
+      if (this.isPersonalOrBotWorkspace(ws)) {
+        continue;
+      }
 
       for (const notice of ws.keepalive.consumeNewlyCapped()) {
         this.broadcastToWorkspace(ws.workspaceKey, notice.agentId, {
@@ -1571,7 +1573,6 @@ export class DaemonServer {
         const ws = this.workspaceManager.getOrCreate(params.cwd);
         this.rememberWorkspace(ws.cwd);
         const session = await ws.ensureSessionLoaded(params.agentId, params.sessionId);
-        ws.resumeKeepaliveIfEligible(params.agentId, params.sessionId, session);
         const slashCommands = await ws.getSlashCommands(params.agentId);
         return {
           session,
@@ -1586,6 +1587,7 @@ export class DaemonServer {
         const params = this.decodeRpcParams(method, rawParams);
         const ws = this.workspaceManager.getOrCreate(params.cwd);
         await ws.deleteSession(params.agentId, params.sessionId);
+        ws.removeKeepaliveSession(params.agentId, params.sessionId);
         const sessions = ws.getRuntime(params.agentId).store.getSessions();
         this.broadcastToWorkspace(ws.workspaceKey, params.agentId, {
           type: 'daemon/sessionsUpdated',
@@ -1748,6 +1750,7 @@ export class DaemonServer {
             enabledAgents: updated.keepaliveAgents,
             intervalSeconds: updated.keepaliveIntervalSeconds,
             maxDurationMinutes: updated.keepaliveMaxDurationMinutes,
+            maxConcurrent: updated.keepaliveMaxConcurrent,
           },
         } satisfies DaemonRpcResponseMap['dashboard/updateConfig'];
       }
@@ -1760,6 +1763,9 @@ export class DaemonServer {
           params.sessionId,
           params.enabled
         );
+        if (params.enabled) {
+          this.enforceGlobalKeepaliveLimit();
+        }
         if (applied) {
           const ws = this.findWorkspaceByKey(params.workspaceKey);
           const status = ws?.getKeepaliveStatus(params.agentId, params.sessionId) ?? null;
@@ -1776,6 +1782,9 @@ export class DaemonServer {
       case 'keepalive/bulk': {
         const params = this.decodeRpcParams(method, rawParams);
         const updatedCount = this.workspaceManager.setAllSessionsKeepaliveEnabled(params.enabled);
+        if (params.enabled) {
+          this.enforceGlobalKeepaliveLimit();
+        }
         for (const ws of this.workspaceManager.list()) {
           this.broadcastKeepaliveStatusesForWorkspace(ws);
         }

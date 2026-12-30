@@ -8,6 +8,7 @@ import {
   clampKeepaliveConfig,
   DEFAULT_KEEPALIVE_AGENTS,
   DEFAULT_KEEPALIVE_INTERVAL_SECONDS,
+  DEFAULT_KEEPALIVE_MAX_CONCURRENT,
   DEFAULT_KEEPALIVE_MAX_DURATION_MINUTES,
 } from './keepalive.js';
 import type { CachedSessionSummary } from './sessionStore.js';
@@ -22,6 +23,7 @@ export interface DaemonConfig {
   keepaliveAgents: AgentId[];
   keepaliveIntervalSeconds: number;
   keepaliveMaxDurationMinutes: number;
+  keepaliveMaxConcurrent: number;
   lanEnabled: boolean;
   pairingTokens: PairingTokenRecord[];
   knownWorkspaces: string[];
@@ -37,6 +39,7 @@ export const DEFAULT_DAEMON_CONFIG: DaemonConfig = {
   keepaliveAgents: [...DEFAULT_KEEPALIVE_AGENTS],
   keepaliveIntervalSeconds: DEFAULT_KEEPALIVE_INTERVAL_SECONDS,
   keepaliveMaxDurationMinutes: DEFAULT_KEEPALIVE_MAX_DURATION_MINUTES,
+  keepaliveMaxConcurrent: DEFAULT_KEEPALIVE_MAX_CONCURRENT,
   lanEnabled: false,
   pairingTokens: [],
   knownWorkspaces: [],
@@ -150,6 +153,7 @@ export function normalizeDaemonConfig(raw: Partial<DaemonConfig> | null | undefi
     enabledAgents: input.keepaliveAgents,
     intervalSeconds: input.keepaliveIntervalSeconds,
     maxDurationMinutes: input.keepaliveMaxDurationMinutes,
+    maxConcurrent: input.keepaliveMaxConcurrent,
   });
   return {
     defaultAgent: parseAgentId(input.defaultAgent),
@@ -161,6 +165,7 @@ export function normalizeDaemonConfig(raw: Partial<DaemonConfig> | null | undefi
     keepaliveAgents: keepalive.enabledAgents,
     keepaliveIntervalSeconds: keepalive.intervalSeconds,
     keepaliveMaxDurationMinutes: keepalive.maxDurationMinutes,
+    keepaliveMaxConcurrent: keepalive.maxConcurrent,
     lanEnabled: input.lanEnabled === true,
     pairingTokens: normalizePairingTokens(input.pairingTokens),
     knownWorkspaces: normalizeKnownWorkspaces(input.knownWorkspaces),

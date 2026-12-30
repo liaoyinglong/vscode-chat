@@ -108,6 +108,7 @@ export interface WorkspaceRuntimeOptions {
   createBackend?: AgentBackendCreator;
   log?: (msg: string) => void;
   onEvent?: WorkspaceEventListener;
+  onKeepaliveActivity?: () => void;
 }
 
 export class WorkspaceRuntime {
@@ -120,6 +121,7 @@ export class WorkspaceRuntime {
   private readonly createBackend?: AgentBackendCreator;
   private readonly log: (msg: string) => void;
   private readonly onEvent?: WorkspaceEventListener;
+  private readonly onKeepaliveActivity?: () => void;
   private readonly persistedState: WorkspacePersistedState;
   private readonly runtimes: Record<AgentId, AgentRuntime>;
   private readonly lastSeenUsage = new Map<
@@ -139,6 +141,7 @@ export class WorkspaceRuntime {
     this.createBackend = options.createBackend;
     this.log = options.log ?? (() => {});
     this.onEvent = options.onEvent;
+    this.onKeepaliveActivity = options.onKeepaliveActivity;
     this.persistedState = loadWorkspaceState(this.cwd, this.homeDir);
 
     const cfg = this.getConfig();
@@ -146,6 +149,7 @@ export class WorkspaceRuntime {
       enabledAgents: cfg.keepaliveAgents,
       intervalSeconds: cfg.keepaliveIntervalSeconds,
       maxDurationMinutes: cfg.keepaliveMaxDurationMinutes,
+      maxConcurrent: cfg.keepaliveMaxConcurrent,
     });
     for (const disabled of this.sqliteStore.listDisabledKeepaliveSessions(this.workspaceKey)) {
       this.keepalive.setSessionPaused(disabled.agentId, disabled.sessionId, true);
@@ -260,6 +264,7 @@ export class WorkspaceRuntime {
       enabledAgents: cfg.keepaliveAgents,
       intervalSeconds: cfg.keepaliveIntervalSeconds,
       maxDurationMinutes: cfg.keepaliveMaxDurationMinutes,
+      maxConcurrent: cfg.keepaliveMaxConcurrent,
     });
     for (const agentId of AGENT_IDS) {
       const rt = this.runtimes[agentId];
@@ -445,6 +450,7 @@ export class WorkspaceRuntime {
     if (!isKeepalive) {
       const session = rt.store.getSessions().find((s) => s.id === sessionId);
       this.keepalive.recordUserPrompt(agentId, sessionId, session?.title ?? 'Thread');
+      this.onKeepaliveActivity?.();
     }
 
     let finalPrompt = prompt;
@@ -579,8 +585,27 @@ export class WorkspaceRuntime {
     return readGitHubRepo(this.cwd);
   }
 
-  public syncKeepaliveOpenSessions(openSessions: OpenSessionDescriptor[]): void {
-    this.keepalive.syncOpenSessions(openSessions);
+  public refreshKeepaliveSessionStates(): void {
+    const states: OpenSessionDescriptor[] = [];
+    for (const tracked of this.keepalive.listSessions()) {
+      const rt = this.runtimes[tracked.agentId];
+      const session = rt.store.getSessions().find((s) => s.id === tracked.sessionId);
+      states.push({
+        agentId: tracked.agentId,
+        sessionId: tracked.sessionId,
+        title: session?.title ?? tracked.title,
+        isStreaming: rt.store.isSessionStreaming(tracked.sessionId),
+      });
+    }
+    this.keepalive.syncSessionStates(states);
+  }
+
+  public removeKeepaliveSession(agentId: AgentId, sessionId: string): boolean {
+    return this.keepalive.removeSession(agentId, sessionId);
+  }
+
+  public clearKeepaliveSessions(): void {
+    this.keepalive.clearSessions();
   }
 
   private persistSessionTitles(agentId: AgentId): void {
@@ -761,6 +786,14 @@ export class WorkspaceRuntime {
   ): KeepaliveSessionStatus | null {
     this.keepalive.setSessionPaused(agentId, sessionId, !enabled);
     this.sqliteStore.setSessionKeepaliveEnabled(this.workspaceKey, agentId, sessionId, enabled);
+    if (enabled && !this.keepalive.getSessionStatus(agentId, sessionId)) {
+      const rt = this.runtimes[agentId];
+      const session = rt.store.getSessions().find((s) => s.id === sessionId);
+      const title = session?.title ?? this.getSessionTitle(agentId, sessionId) ?? 'Thread';
+      const isStreaming = rt.store.isSessionStreaming(sessionId);
+      const now = Date.now();
+      this.keepalive.recordResumedSession(agentId, sessionId, title, now, true, now, isStreaming);
+    }
     return this.keepalive.getSessionStatus(agentId, sessionId);
   }
 
@@ -780,6 +813,7 @@ export interface WorkspaceRuntimeManagerOptions {
   createBackend?: AgentBackendCreator;
   log?: (msg: string) => void;
   onEvent?: WorkspaceEventListener;
+  onKeepaliveActivity?: () => void;
 }
 
 export class WorkspaceRuntimeManager {
@@ -792,6 +826,7 @@ export class WorkspaceRuntimeManager {
   private readonly createBackend?: AgentBackendCreator;
   private readonly log: (msg: string) => void;
   private readonly onEvent?: WorkspaceEventListener;
+  private readonly onKeepaliveActivity?: () => void;
   private globalKeepalivePaused = false;
 
   constructor(options: WorkspaceRuntimeManagerOptions) {
@@ -801,6 +836,7 @@ export class WorkspaceRuntimeManager {
     this.createBackend = options.createBackend;
     this.log = options.log ?? (() => {});
     this.onEvent = options.onEvent;
+    this.onKeepaliveActivity = options.onKeepaliveActivity;
     if (options.sqliteStore) {
       this.sqliteStore = options.sqliteStore;
       this.ownsSqliteStore = false;
@@ -828,6 +864,7 @@ export class WorkspaceRuntimeManager {
       createBackend: this.createBackend,
       log: this.log,
       onEvent: this.onEvent,
+      onKeepaliveActivity: this.onKeepaliveActivity,
     });
     if (this.globalKeepalivePaused) {
       created.keepalive.setPaused(true);
@@ -915,13 +952,73 @@ export class WorkspaceRuntimeManager {
     sessionId: string,
     enabled: boolean
   ): boolean {
-    this.sqliteStore.setSessionKeepaliveEnabled(workspaceKey, agentId, sessionId, enabled);
     const ws = this.workspaces.get(workspaceKey);
     if (ws) {
-      ws.keepalive.setSessionPaused(agentId, sessionId, !enabled);
+      ws.setSessionKeepaliveEnabled(agentId, sessionId, enabled);
       return true;
     }
+    this.sqliteStore.setSessionKeepaliveEnabled(workspaceKey, agentId, sessionId, enabled);
     return false;
+  }
+
+  /**
+   * Enforces a global LRU cap on active (non-paused, non-capped) keepalive
+   * sessions across all eligible workspaces.
+   */
+  public enforceGlobalKeepaliveLimit(
+    maxConcurrent: number,
+    isExcludedWorkspace?: (ws: WorkspaceRuntime) => boolean
+  ): Array<{ workspaceKey: string; agentId: AgentId; sessionId: string }> {
+    const limit = Math.max(1, Math.round(maxConcurrent));
+    const active: Array<{
+      ws: WorkspaceRuntime;
+      agentId: AgentId;
+      sessionId: string;
+      lastUserActivityAt: number;
+    }> = [];
+
+    for (const ws of this.workspaces.values()) {
+      if (isExcludedWorkspace?.(ws)) {
+        continue;
+      }
+      for (const session of ws.keepalive.listSessions()) {
+        if (!session.hasActivity || session.capped || session.paused) {
+          continue;
+        }
+        active.push({
+          ws,
+          agentId: session.agentId,
+          sessionId: session.sessionId,
+          lastUserActivityAt: session.lastUserActivityAt,
+        });
+      }
+    }
+
+    if (active.length <= limit) {
+      return [];
+    }
+
+    active.sort((a, b) => {
+      if (b.lastUserActivityAt !== a.lastUserActivityAt) {
+        return b.lastUserActivityAt - a.lastUserActivityAt;
+      }
+      const keyA = `${a.ws.workspaceKey}:${a.agentId}:${a.sessionId}`;
+      const keyB = `${b.ws.workspaceKey}:${b.agentId}:${b.sessionId}`;
+      return keyB.localeCompare(keyA);
+    });
+
+    const evicted: Array<{ workspaceKey: string; agentId: AgentId; sessionId: string }> = [];
+    for (let i = limit; i < active.length; i += 1) {
+      const item = active[i]!;
+      if (item.ws.removeKeepaliveSession(item.agentId, item.sessionId)) {
+        evicted.push({
+          workspaceKey: item.ws.workspaceKey,
+          agentId: item.agentId,
+          sessionId: item.sessionId,
+        });
+      }
+    }
+    return evicted;
   }
 
   public applyConfig(cfg: DaemonConfig): void {

@@ -3,12 +3,14 @@ import { isAgentId, type AgentId, type KeepaliveSessionStatus } from '@vscode-ch
 export const DEFAULT_KEEPALIVE_AGENTS: AgentId[] = ['agy'];
 export const DEFAULT_KEEPALIVE_INTERVAL_SECONDS = 150;
 export const DEFAULT_KEEPALIVE_MAX_DURATION_MINUTES = 60;
+export const DEFAULT_KEEPALIVE_MAX_CONCURRENT = 5;
 export const KEEPALIVE_RETRY_MS = 60_000;
 
 export interface KeepaliveConfig {
   enabledAgents: AgentId[];
   intervalSeconds: number;
   maxDurationMinutes: number;
+  maxConcurrent: number;
 }
 
 export interface OpenSessionDescriptor {
@@ -26,6 +28,7 @@ interface TrackedSession {
   count: number;
   capped: boolean;
   idleSince: number | null;
+  lastUserActivityAt: number;
   lastPingAt: number | null;
   nextPingAt: number | null;
   isStreaming: boolean;
@@ -65,10 +68,16 @@ export function clampKeepaliveConfig(raw: Partial<KeepaliveConfig>): KeepaliveCo
       ? Math.min(480, Math.max(5, Math.round(raw.maxDurationMinutes)))
       : DEFAULT_KEEPALIVE_MAX_DURATION_MINUTES;
 
+  const maxConcurrent =
+    typeof raw.maxConcurrent === 'number' && Number.isFinite(raw.maxConcurrent)
+      ? Math.min(50, Math.max(1, Math.round(raw.maxConcurrent)))
+      : DEFAULT_KEEPALIVE_MAX_CONCURRENT;
+
   return {
     enabledAgents: agents,
     intervalSeconds,
     maxDurationMinutes,
+    maxConcurrent,
   };
 }
 
@@ -109,6 +118,10 @@ export class KeepaliveManager {
 
   public getMaxDurationMs(): number {
     return this.config.maxDurationMinutes * 60 * 1000;
+  }
+
+  public getMaxConcurrent(): number {
+    return this.config.maxConcurrent;
   }
 
   public isAgentEnabled(agentId: AgentId): boolean {
@@ -173,14 +186,16 @@ export class KeepaliveManager {
     }
   }
 
-  public syncOpenSessions(openSessions: OpenSessionDescriptor[]): void {
-    const openKeys = new Set<string>();
-    for (const item of openSessions) {
+  /**
+   * Refreshes title and streaming status for currently tracked sessions without
+   * evicting sessions that have no open WS panel subscription.
+   */
+  public syncSessionStates(states: OpenSessionDescriptor[]): void {
+    for (const item of states) {
       if (!this.isAgentEnabled(item.agentId)) {
         continue;
       }
       const key = sessionKey(item.agentId, item.sessionId);
-      openKeys.add(key);
       const existing = this.sessions.get(key);
       if (existing) {
         existing.title = item.title || existing.title;
@@ -192,20 +207,24 @@ export class KeepaliveManager {
         }
       }
     }
+  }
 
-    for (const key of this.sessions.keys()) {
-      if (!openKeys.has(key)) {
-        this.sessions.delete(key);
-        this.notifiedCapped.delete(key);
-      }
-    }
+  public removeSession(agentId: AgentId, sessionId: string): boolean {
+    const key = sessionKey(agentId, sessionId);
+    this.notifiedCapped.delete(key);
+    return this.sessions.delete(key);
+  }
+
+  public clearSessions(): void {
+    this.sessions.clear();
+    this.notifiedCapped.clear();
   }
 
   public recordUserPrompt(
     agentId: AgentId,
     sessionId: string,
     title: string,
-    _now = Date.now()
+    now = Date.now()
   ): void {
     if (!this.isAgentEnabled(agentId)) {
       return;
@@ -221,6 +240,7 @@ export class KeepaliveManager {
       count: 0,
       capped: false,
       idleSince: null,
+      lastUserActivityAt: now,
       lastPingAt: null,
       nextPingAt: null,
       isStreaming: true,
@@ -233,7 +253,7 @@ export class KeepaliveManager {
     });
   }
 
-  public recordAgentActivity(agentId: AgentId, sessionId: string, _now = Date.now()): void {
+  public recordAgentActivity(agentId: AgentId, sessionId: string, now = Date.now()): void {
     if (!this.isAgentEnabled(agentId)) {
       return;
     }
@@ -247,6 +267,7 @@ export class KeepaliveManager {
     session.count = 0;
     session.capped = false;
     session.idleSince = null;
+    session.lastUserActivityAt = now;
     session.nextPingAt = null;
     session.lastError = null;
     this.notifiedCapped.delete(key);
@@ -290,6 +311,7 @@ export class KeepaliveManager {
     session.count = 0;
     session.capped = false;
     session.idleSince = now;
+    session.lastUserActivityAt = now;
     session.lastPingAt = null;
     session.lastError = null;
     session.nextPingAt = now + intervalMs;
@@ -334,6 +356,7 @@ export class KeepaliveManager {
       count: 0,
       capped: false,
       idleSince: isStreaming ? null : lastActivityAt,
+      lastUserActivityAt: lastActivityAt,
       lastPingAt: null,
       nextPingAt: isStreaming ? null : now + this.getIntervalMs(),
       isStreaming,
@@ -556,6 +579,7 @@ export class KeepaliveManager {
     capped: boolean;
     paused: boolean;
     idleSince: number | null;
+    lastUserActivityAt: number;
     lastPingAt: number | null;
     nextPingAt: number | null;
     sending: boolean;
@@ -575,6 +599,7 @@ export class KeepaliveManager {
         capped: session.capped,
         paused: effectivePaused,
         idleSince: session.idleSince,
+        lastUserActivityAt: session.lastUserActivityAt,
         lastPingAt: session.lastPingAt,
         nextPingAt:
           effectivePaused || session.isStreaming || session.pendingUserTurn
