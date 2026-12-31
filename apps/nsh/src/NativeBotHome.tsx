@@ -13,6 +13,7 @@ import type {
   DaemonRpcRequestMap,
 } from '@vscode-chat/shared/daemonProtocol';
 
+import type { DaemonHealth } from '@vscode-chat/client-core';
 import {
   activityGroups,
   activityRows,
@@ -38,6 +39,13 @@ interface Props {
   onSelectProjectSession?: (session: ProjectSessionItem) => void;
   archivedRepos?: () => ProjectRepoGroup[];
   onRestoreRepo?: (repoKey: string) => void;
+  daemonUrl?: () => string;
+  onDaemonUrlChange?: (value: string) => void;
+  bearerToken?: () => string;
+  onBearerTokenChange?: (value: string) => void;
+  health?: () => DaemonHealth | null;
+  syncing?: () => boolean;
+  onReconnect?: () => Promise<void>;
 }
 const button = 'rounded-lg bg-muted px-3 py-2 text-xs font-medium text-foreground hover:bg-accent';
 const primary = 'rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-40';
@@ -194,12 +202,13 @@ export function NativeBotHome(props: Props) {
       </View>
     );
   }
-  const isSettingsGroup = () => ['settings', 'memory', 'routines', 'items'].includes(tab());
+  const isSettingsGroup = () => ['settings', 'memory', 'routines', 'items', 'connection'].includes(tab());
   const settingsNavItems: Array<{ page: BotPage; icon: BotIconName; label: string; testID: string }> = [
     { page: 'settings', icon: 'settings', label: 'Identity & Context', testID: 'settings-settings' },
     { page: 'memory', icon: 'memory', label: 'Memory', testID: 'settings-memory' },
     { page: 'routines', icon: 'routine', label: 'Routines', testID: 'settings-routines' },
     { page: 'items', icon: 'items', label: 'Items', testID: 'settings-items' },
+    { page: 'connection', icon: 'dashboard', label: 'Connection', testID: 'settings-connection' },
   ];
   const matchingProjectSessions = () => {
     const q = query().trim().toLowerCase();
@@ -557,6 +566,43 @@ export function NativeBotHome(props: Props) {
                   </Button>
                 </View>
               ))}
+            </>
+          ) : tab() === 'connection' ? (
+            <>
+              <Text class="text-2xl font-semibold text-foreground">Daemon Connection</Text>
+              <Text class={muted}>
+                {props.health?.()
+                  ? `Connected · 127.0.0.1:${props.health()!.port} · PID ${props.health()!.pid}`
+                  : 'Configure the local or remote daemon endpoint.'}
+              </Text>
+              <View class="rounded-xl bg-card p-4 gap-3">
+                <Text class={heading}>Daemon URL</Text>
+                <Input
+                  testID="settings-daemon-url"
+                  class={input}
+                  value={props.daemonUrl?.() ?? 'http://127.0.0.1:53827'}
+                  onChange={(e) => props.onDaemonUrlChange?.(e.value)}
+                  placeholder="http://127.0.0.1:53827"
+                />
+                <Text class={heading}>Bearer Token</Text>
+                <Input
+                  testID="settings-bearer-token"
+                  class={input}
+                  value={props.bearerToken?.() ?? ''}
+                  onChange={(e) => props.onBearerTokenChange?.(e.value)}
+                  placeholder="Optional Bearer token (LAN / remote)"
+                />
+                {props.onReconnect ? (
+                  <Button
+                    testID="settings-reconnect"
+                    class={primary}
+                    disabled={Boolean(props.syncing?.())}
+                    onPress={() => void props.onReconnect!()}
+                  >
+                    {props.syncing?.() ? 'Syncing…' : 'Reconnect'}
+                  </Button>
+                ) : null}
+              </View>
             </>
           ) : (
             <>

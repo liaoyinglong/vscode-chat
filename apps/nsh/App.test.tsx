@@ -7,7 +7,7 @@ async function selectReply(app: App) {
   await app.waitFor('id:selection-toolbar');
 }
 
-test('renders Main chat without Approval Inbox and switches to Dashboard overview', async () => {
+test('renders Main chat without Approval Inbox and switches to Dashboard keeping unified sidebar', async () => {
   const app = await open('./App.tsx', { width: 1040, height: 740, platform: 'macos' });
   const initialTexts = app.texts();
   expect(initialTexts).toContain('Dune');
@@ -16,11 +16,21 @@ test('renders Main chat without Approval Inbox and switches to Dashboard overvie
   expect(initialTexts).not.toContain('Approval Inbox');
   expect(initialTexts).not.toContain('Chats');
 
-  await app.press('Dashboard');
+  await app.press('id:bot-tab-dashboard');
+  await app.waitFor('id:dashboard-view');
   const dashTexts = app.texts().join('\n');
-  expect(dashTexts).toContain('Usage Overview');
-  expect(dashTexts).toContain('Quotas');
-  expect(dashTexts).toContain('Project Sessions');
+  // Unified sidebar remains mounted when switching to Dashboard.
+  expect(dashTexts).toContain('Main chat');
+  expect(dashTexts).toContain('Today');
+  expect(dashTexts).toContain('PROJECTS');
+  expect(dashTexts).toContain('TODAY USAGE');
+  expect(dashTexts).toContain('MODEL QUOTAS');
+  expect(dashTexts).toContain('SESSIONS');
+
+  // Daemon Connection now lives under Settings -> Connection.
+  await app.press('id:bot-tab-settings');
+  await app.press('id:settings-connection');
+  await app.waitFor('id:settings-daemon-url');
 });
 
 test('sends a prompt, renders streamed thought/tool/text, and stops without bottom Quote clutter', async () => {
@@ -476,4 +486,27 @@ test('triggers skills-only popup for $ mid-sentence and supports /new in project
   await projApp.press('id:slash-item-new');
   expect(projApp.value('id:chat-input')).toBe('');
   expect(projApp.texts().join(' ')).toContain('New session');
+});
+
+test('switches to Dashboard without unmounting sidebar and opens a session directly from Dashboard', async () => {
+  const app = await open('./test-fixtures/PersonalChat.tsx', {
+    width: 1040,
+    height: 840,
+    platform: 'macos',
+  });
+  await app.press('id:toggle-inactive-vscode-chat');
+  expect(app.texts().join(' ')).toContain('exp/android-drawer');
+
+  await app.press('id:bot-tab-dashboard');
+  await app.waitFor('id:dashboard-view');
+  // Sidebar expansion state is preserved while viewing Dashboard.
+  expect(app.texts().join(' ')).toContain('exp/android-drawer');
+  expect(app.layout('id:dashboard-usage-hero')).toBeTruthy();
+  expect(app.layout('id:dashboard-quotas')).toBeTruthy();
+  expect(app.layout('id:dashboard-sessions')).toBeTruthy();
+
+  // Clicking a session row in Dashboard opens that project session in NSH.
+  await app.press('id:dashboard-session-proj-sess-1');
+  await app.waitFor('id:project-new-session');
+  expect(app.texts().join('\n')).toContain('NSH sidebar and worktree UI');
 });

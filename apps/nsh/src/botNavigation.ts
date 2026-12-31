@@ -7,7 +7,7 @@ import type {
 import type { AgentId } from '@vscode-chat/shared/protocol';
 import type { DashboardSession } from '@vscode-chat/client-core';
 
-export type BotPage = 'chat' | 'new-chat' | 'project' | 'runs' | 'routines' | 'history' | 'items' | 'memory' | 'settings';
+export type BotPage = 'chat' | 'new-chat' | 'project' | 'dashboard' | 'runs' | 'routines' | 'history' | 'items' | 'memory' | 'settings' | 'connection';
 export type ProjectSortMode = 'recent' | 'status' | 'name';
 export type SettingsSection = 'general' | 'context' | 'memory' | 'routines' | 'identity';
 export type BotFocus = { kind: 'run' | 'approval'; id: string };

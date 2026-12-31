@@ -1,12 +1,10 @@
 import { effect, mount, Notifications, signal, Text, View } from 'nsh';
-import { Button, TitleBar } from 'nsh/base';
 import { FileDialog, Tray, Window } from 'nsh/desktop';
 import websocket from 'websocket';
 import {
   applyPersonalAgentLiveEvent,
   createNshSocketFactory,
   DaemonRpcClient,
-  summarizeDashboard,
   type DaemonHealth,
   type DashboardPayload,
   type PersonalAgentStatePayload,
@@ -23,18 +21,16 @@ import {
   type ActiveProjectChatState,
 } from './src/PersonalAgentNativeView';
 import type { NativeImageAttachment } from './src/NativeChatComposer';
-import { DashboardNativeView } from './src/DashboardNativeView';
-import type { ProjectSessionItem, ProjectWorktreeItem } from './src/botNavigation';
+import type { BotPage, ProjectSessionItem, ProjectWorktreeItem } from './src/botNavigation';
 
 const DEFAULT_DAEMON_URL = 'http://127.0.0.1:53827';
 
 function App() {
   const daemonUrl = signal(DEFAULT_DAEMON_URL);
   const bearerToken = signal('');
-  const activeTab = signal<'personal' | 'dashboard'>('personal');
+  const navigationRequest = signal<{ page: BotPage; seq: number } | null>(null);
   const usageRange = signal<UsageRange>('day');
   const connected = signal(false);
-  const statusText = signal('Disconnected');
   const syncing = signal(false);
   const sending = signal(false);
   const notice = signal<string | null>(null);
@@ -48,7 +44,12 @@ function App() {
 
   let didInitialSync = false;
   let refreshRequest = 0;
+  let navSeq = 0;
   let dashboardRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function requestPage(nextPage: BotPage) {
+    navigationRequest.set({ page: nextPage, seq: ++navSeq });
+  }
 
   function scheduleDashboardRefresh() {
     if (dashboardRefreshTimer !== null) return;
@@ -67,9 +68,8 @@ function App() {
     Window.get('main')?.focus();
   };
 
-  client.onStatus((isUp, err) => {
+  client.onStatus((isUp) => {
     connected.set(isUp);
-    statusText.set(isUp ? 'Connected' : err ? `Offline · ${err}` : 'Offline');
   });
 
   client.onReconnect(() => {
@@ -382,6 +382,15 @@ function App() {
     }
   }
 
+  async function handleToggleKeepalivePause(paused: boolean) {
+    try {
+      await client.toggleKeepalivePause(paused);
+      await refreshDashboardOnly();
+    } catch (err) {
+      notice.set(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   async function reloadActiveProject() {
     const proj = activeProject();
     if (!proj) return;
@@ -585,7 +594,7 @@ function App() {
 
   effect(() => {
     const off = Notifications.on('press', () => {
-      activeTab.set('personal');
+      requestPage('chat');
       focusMainWindow();
     });
     if (!didInitialSync) {
@@ -605,14 +614,14 @@ function App() {
         {
           label: 'Main chat',
           onSelect: () => {
-            activeTab.set('personal');
+            requestPage('chat');
             focusMainWindow();
           },
         },
         {
           label: 'Dashboard',
           onSelect: () => {
-            activeTab.set('dashboard');
+            requestPage('dashboard');
             focusMainWindow();
           },
         },
@@ -625,87 +634,8 @@ function App() {
     };
   });
 
-  const activeSessionsCount = () => summarizeDashboard(dashboardState()).activeSessionCount;
-
   return (
     <View class="flex-1 flex-row bg-background">
-      {/* Dashboard uses its original navigation; the Bot has its own integrated sidebar. */}
-      {activeTab() === 'dashboard' ? <View class="w-[216px] border-r border-border bg-sidebar justify-between">
-        <View>
-          <TitleBar class="h-[44px] px-4 justify-center" />
-
-          <View class="px-3 pb-3 gap-1">
-            <View class="px-2 pb-2 gap-1">
-              <Text class="text-base font-semibold text-foreground">Dune</Text>
-              <View class="flex-row items-center gap-1.5">
-                <View
-                  class={`h-2 w-2 rounded-full ${connected() ? 'bg-green-500' : 'bg-muted-foreground/50'}`}
-                />
-                <Text class="text-xs text-muted-foreground">{statusText()}</Text>
-              </View>
-            </View>
-
-            <View
-              role="button"
-              onPress={() => activeTab.set('personal')}
-              class={`flex-row items-center justify-between rounded-lg px-2.5 py-2 ${
-                activeTab() === 'personal' ? 'bg-accent' : 'hover:bg-accent/50'
-              }`}
-            >
-              <Text
-                class={`text-sm ${
-                  activeTab() === 'personal'
-                    ? 'font-semibold text-foreground'
-                    : 'font-medium text-muted-foreground'
-                }`}
-              >
-                Main chat
-              </Text>
-            </View>
-
-            <View
-              role="button"
-              onPress={() => activeTab.set('dashboard')}
-              class={`flex-row items-center justify-between rounded-lg px-2.5 py-2 ${
-                activeTab() === 'dashboard' ? 'bg-accent' : 'hover:bg-accent/50'
-              }`}
-            >
-              <Text
-                class={`text-sm ${
-                  activeTab() === 'dashboard'
-                    ? 'font-semibold text-foreground'
-                    : 'font-medium text-muted-foreground'
-                }`}
-              >
-                Dashboard
-              </Text>
-              {activeSessionsCount() > 0 ? (
-                <View class="rounded-full bg-primary/15 px-1.5 py-0.5">
-                  <Text class="text-[11px] font-semibold text-primary">
-                    {`${activeSessionsCount()}`}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-          </View>
-        </View>
-
-        {/* Sidebar Footer */}
-        <View class="border-t border-border p-3 gap-2">
-          <Text class="font-mono text-[11px] text-muted-foreground">
-            {health() ? `127.0.0.1:${health()!.port} · PID ${health()!.pid}` : daemonUrl()}
-          </Text>
-          <Button
-            class="w-full items-center justify-center rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground active:bg-accent"
-            disabled={syncing()}
-            onPress={() => void syncAll()}
-          >
-            {syncing() ? 'Syncing...' : 'Sync Daemon'}
-          </Button>
-        </View>
-      </View> : null}
-
-      {/* Main Content Area */}
       <View class="flex-1 bg-background">
         {notice() ? (
           <View class="flex-row items-center justify-between border-b border-border bg-muted/60 px-4 py-1.5">
@@ -716,73 +646,67 @@ function App() {
           </View>
         ) : null}
 
-        {activeTab() === 'personal' ? (
-          <PersonalAgentNativeView
-            state={personalState}
-            dashboard={dashboardState}
-            workspaces={workspaces}
-            activeProject={activeProject}
-            slashCommands={personalSlashCommands}
-            onSelectProjectSession={handleSelectProjectSession}
-            onNewProjectSession={handleNewProjectSession}
-            onAddWorkspace={handleAddWorkspace}
-            onSendProject={handleSendProject}
-            onCancelProject={handleCancelProject}
-            onProjectConfig={handleProjectConfig}
-            onSwitchProjectBackend={handleSwitchProjectBackend}
-            onToggleProjectKeepalive={handleToggleProjectKeepalive}
-            archivedRepoKeys={() => new Set(archivedRepoKeys())}
-            onArchiveRepo={(repoKey) =>
-              archivedRepoKeys.update((prev) => (prev.includes(repoKey) ? prev : [...prev, repoKey]))
+        <PersonalAgentNativeView
+          state={personalState}
+          dashboard={dashboardState}
+          workspaces={workspaces}
+          activeProject={activeProject}
+          slashCommands={personalSlashCommands}
+          onSelectProjectSession={handleSelectProjectSession}
+          onNewProjectSession={handleNewProjectSession}
+          onAddWorkspace={handleAddWorkspace}
+          onSendProject={handleSendProject}
+          onCancelProject={handleCancelProject}
+          onProjectConfig={handleProjectConfig}
+          onSwitchProjectBackend={handleSwitchProjectBackend}
+          onToggleProjectKeepalive={handleToggleProjectKeepalive}
+          archivedRepoKeys={() => new Set(archivedRepoKeys())}
+          onArchiveRepo={(repoKey) =>
+            archivedRepoKeys.update((prev) => (prev.includes(repoKey) ? prev : [...prev, repoKey]))
+          }
+          onRestoreRepo={(repoKey) =>
+            archivedRepoKeys.update((prev) => prev.filter((k) => k !== repoKey))
+          }
+          onSwitchBackend={handleSwitchBackend}
+          busy={sending}
+          onSend={handleSendPersonal}
+          onConfig={handlePersonalConfig}
+          onCancel={handleCancelPersonal}
+          onNewChat={handleNewPersonalChat}
+          onSwitchChat={handleSwitchPersonalChat}
+          onSync={() => void syncAll()}
+          syncing={syncing}
+          health={health}
+          usageRange={usageRange}
+          onUsageRangeChange={(r) => {
+            usageRange.set(r);
+            if (connected()) {
+              void refreshDashboardOnly();
             }
-            onRestoreRepo={(repoKey) =>
-              archivedRepoKeys.update((prev) => prev.filter((k) => k !== repoKey))
-            }
-            onSwitchBackend={handleSwitchBackend}
-            busy={sending}
-            onSend={handleSendPersonal}
-            onConfig={handlePersonalConfig}
-            onCancel={handleCancelPersonal}
-            onNewChat={handleNewPersonalChat}
-            onSwitchChat={handleSwitchPersonalChat}
-            onDashboard={() => activeTab.set('dashboard')}
-            onSync={() => void syncAll()}
-            syncing={syncing}
-            onBot={async (command) => {
-              const response = await client.personalBot(command);
-              personalState.update((prev) => (prev ? { ...prev, bot: response.bot } : prev));
-              return response;
-            }}
-            onManage={async (method, params) => {
-              await client.personalManage(method, params);
-              await refreshPersonalOnly();
-            }}
-            onDecideApproval={async (id, decision) => {
-              await client.decideApproval({ id, decision });
-              await refreshPersonalOnly();
-            }}
-          />
-        ) : (
-          <DashboardNativeView
-            daemonUrl={daemonUrl}
-            onDaemonUrlChange={(v) => daemonUrl.set(v)}
-            bearerToken={bearerToken}
-            onBearerTokenChange={(v) => bearerToken.set(v)}
-            health={health}
-            dashboard={dashboardState}
-            usageRange={usageRange}
-            onUsageRangeChange={(r) => {
-              usageRange.set(r);
-              if (connected()) {
-                void refreshDashboardOnly();
-              }
-            }}
-            busy={syncing}
-            onReconnect={handleReconnect}
-            onRefreshQuotas={handleRefreshQuotas}
-            onFocusSession={handleFocusSession}
-          />
-        )}
+          }}
+          onRefreshQuotas={handleRefreshQuotas}
+          onToggleKeepalivePause={handleToggleKeepalivePause}
+          onFocusSession={handleFocusSession}
+          daemonUrl={daemonUrl}
+          onDaemonUrlChange={(v) => daemonUrl.set(v)}
+          bearerToken={bearerToken}
+          onBearerTokenChange={(v) => bearerToken.set(v)}
+          onReconnect={handleReconnect}
+          navigationRequest={navigationRequest}
+          onBot={async (command) => {
+            const response = await client.personalBot(command);
+            personalState.update((prev) => (prev ? { ...prev, bot: response.bot } : prev));
+            return response;
+          }}
+          onManage={async (method, params) => {
+            await client.personalManage(method, params);
+            await refreshPersonalOnly();
+          }}
+          onDecideApproval={async (id, decision) => {
+            await client.decideApproval({ id, decision });
+            await refreshPersonalOnly();
+          }}
+        />
       </View>
     </View>
   );

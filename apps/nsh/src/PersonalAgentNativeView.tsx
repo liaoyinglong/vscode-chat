@@ -1,6 +1,7 @@
-import { Image, List, Scroll, signal, Text, View, keymap, windowSize, type ListRef } from 'nsh';
+import { effect, Image, List, Scroll, signal, Text, View, keymap, windowSize, type ListRef } from 'nsh';
 import { Button, TitleBar } from 'nsh/base';
 import { NativeChatComposer, type NativeImageAttachment } from './NativeChatComposer';
+import { DashboardNativeView } from './DashboardNativeView';
 import {
   botReceiptTurns,
   splitReferencedSkillsSuffix,
@@ -37,8 +38,10 @@ import { NativeChatTurn } from './NativeChatTurn';
 import { BotIcon } from './BotIcon';
 import {
   parseNewChatCommand,
+  type DaemonHealth,
   type DashboardPayload,
   type PersonalAgentStatePayload,
+  type UsageRange,
 } from '@vscode-chat/client-core';
 
 export interface ActiveProjectChatState {
@@ -87,6 +90,18 @@ export interface PersonalAgentNativeViewProps {
   onDashboard?: () => void;
   onSync?: () => void;
   syncing?: () => boolean;
+  health?: () => DaemonHealth | null;
+  usageRange?: () => UsageRange;
+  onUsageRangeChange?: (range: UsageRange) => void;
+  onRefreshQuotas?: () => Promise<void>;
+  onToggleKeepalivePause?: (paused: boolean) => Promise<void>;
+  onFocusSession?: (workspaceKey: string, agentId: AgentId, sessionId: string) => Promise<void>;
+  daemonUrl?: () => string;
+  onDaemonUrlChange?: (value: string) => void;
+  bearerToken?: () => string;
+  onBearerTokenChange?: (value: string) => void;
+  onReconnect?: () => Promise<void>;
+  navigationRequest?: () => { page: BotPage; seq: number } | null;
   onBot?: (command: BotCommand) => Promise<BotCommandResult>;
   onManage?: (
     method: DaemonRpcMethod,
@@ -172,6 +187,14 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
     page.set(next);
     focus.set(item);
   }
+
+  let handledNavSeq = 0;
+  effect(() => {
+    const req = props.navigationRequest?.();
+    if (!req || req.seq === handledNavSeq) return;
+    handledNavSeq = req.seq;
+    navigate(req.page);
+  });
 
   keymap.bind('mod+k', () => navigate('history'));
   keymap.bind('mod+\\', () => sidebarOpen.update((v) => !v));
@@ -454,11 +477,51 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
                 : 'mx-2 mt-1.5 mb-2'
           }`}
         >
-          <TitleBar
-            class={`${isProjectView() ? 'h-[54px]' : 'h-[46px]'} flex-row items-center justify-between pr-5 ${
-              !compact() && !sidebarOpen() ? 'pl-[78px]' : 'pl-5'
-            }`}
-          >
+          {page() === 'dashboard' ? (
+            <DashboardNativeView
+              health={() => props.health?.() ?? null}
+              dashboard={props.dashboard}
+              usageRange={() => props.usageRange?.() ?? 'day'}
+              onUsageRangeChange={(r) => props.onUsageRangeChange?.(r)}
+              busy={() => Boolean(props.syncing?.())}
+              onRefreshQuotas={() => props.onRefreshQuotas?.() ?? Promise.resolve()}
+              onToggleKeepalivePause={props.onToggleKeepalivePause}
+              onOpenSession={async (session) => {
+                const ws = (props.workspaces?.() ?? []).find(
+                  (w) => w.workspaceKey === session.workspaceKey
+                );
+                await handleSelectProject({
+                  sessionId: session.sessionId,
+                  cwd: ws?.cwd ?? session.workspaceKey,
+                  workspaceKey: session.workspaceKey,
+                  agentId: session.agentId,
+                  title: session.title || session.sessionId,
+                  isStreaming:
+                    session.replyState === 'responding' ||
+                    session.replyState === 'running_tool' ||
+                    session.sending,
+                  updatedAt: session.idleSince ?? session.createdAt ?? 0,
+                  repoName:
+                    ws?.repoName ??
+                    ws?.name ??
+                    session.workspaceKey.split(/[/\\]/).pop() ??
+                    session.workspaceKey,
+                  branch: ws?.branch ?? null,
+                });
+              }}
+              onFocusSession={(wk, aid, sid) =>
+                props.onFocusSession?.(wk, aid, sid) ?? Promise.resolve()
+              }
+              sidebarCollapsed={() => !compact() && !sidebarOpen()}
+              onExpandSidebar={() => sidebarOpen.set(true)}
+            />
+          ) : (
+            <>
+              <TitleBar
+                class={`${isProjectView() ? 'h-[54px]' : 'h-[46px]'} flex-row items-center justify-between pr-5 ${
+                  !compact() && !sidebarOpen() ? 'pl-[78px]' : 'pl-5'
+                }`}
+              >
             <View class="flex-row items-center gap-2 flex-1 min-w-0">
               {!compact() && !sidebarOpen() ? (
                 <Button
@@ -598,6 +661,13 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
               onSelectProjectSession={(session) => void handleSelectProject(session)}
               archivedRepos={() => groupedProjects().archivedRepos}
               onRestoreRepo={restoreRepo}
+              daemonUrl={props.daemonUrl}
+              onDaemonUrlChange={props.onDaemonUrlChange}
+              bearerToken={props.bearerToken}
+              onBearerTokenChange={props.onBearerTokenChange}
+              health={props.health}
+              syncing={props.syncing}
+              onReconnect={props.onReconnect}
               onQuote={(text) => {
                 quote(text);
                 navigate('chat');
@@ -898,6 +968,8 @@ export function PersonalAgentNativeView(props: PersonalAgentNativeViewProps) {
                     : 'Ask anything… / commands & skills'
                 }
               />
+            </>
+          )}
             </>
           )}
         </View>

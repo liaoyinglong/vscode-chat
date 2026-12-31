@@ -105,9 +105,7 @@ export function NativeBotSidebar(props: {
       <View class="flex-row flex-wrap items-center gap-1 bg-sidebar px-2 py-1">
         {nav('chat', 'chat', 'Chat', () => props.navigate('chat'), isNavSelected('chat'))}
         {nav('runs', 'today', 'Today', () => props.navigate('runs'), isNavSelected('runs'), needCount())}
-        {props.onDashboard
-          ? nav('dashboard', 'dashboard', 'Dashboard', props.onDashboard, false)
-          : null}
+        {nav('dashboard', 'dashboard', 'Dashboard', () => props.navigate('dashboard'), isNavSelected('dashboard'))}
         <Button
           testID="bot-tab-history"
           class="rounded-md px-2 py-2 text-sm text-foreground"
@@ -182,9 +180,7 @@ export function NativeBotSidebar(props: {
         </Button>
         {nav('chat', 'chat', 'Main chat', () => props.navigate('chat'), isNavSelected('chat'))}
         {nav('runs', 'today', 'Today', () => props.navigate('runs'), isNavSelected('runs'), needCount())}
-        {props.onDashboard
-          ? nav('dashboard', 'dashboard', 'Dashboard', props.onDashboard, false)
-          : null}
+        {nav('dashboard', 'dashboard', 'Dashboard', () => props.navigate('dashboard'), isNavSelected('dashboard'))}
       </View>
 
       {/* Middle scroll: Active pinned card + Projects (Repo -> Worktree -> Sessions) */}
@@ -427,13 +423,13 @@ export function NativeBotSidebar(props: {
               <Text class="text-xs text-popover-foreground">Settings</Text>
             </Tooltip>
           }
-          class={`h-6 w-6 items-center justify-center rounded-md ${['settings', 'memory', 'routines', 'items'].includes(props.page()) ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent'}`}
+          class={`h-6 w-6 items-center justify-center rounded-md ${['settings', 'memory', 'routines', 'items', 'connection'].includes(props.page()) ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent'}`}
           onPress={() => props.navigate('settings')}
         >
           <BotIcon
             name="settings"
             size={15}
-            tone={['settings', 'memory', 'routines', 'items'].includes(props.page()) ? 'foreground' : 'muted-foreground'}
+            tone={['settings', 'memory', 'routines', 'items', 'connection'].includes(props.page()) ? 'foreground' : 'muted-foreground'}
           />
         </Button>
       </View>

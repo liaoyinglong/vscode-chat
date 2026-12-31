@@ -409,6 +409,12 @@ export class DaemonRpcClient {
     return this.rpc('dashboard/focus', { workspaceKey, agentId, sessionId });
   }
 
+  public toggleKeepalivePause(
+    paused?: boolean
+  ): Promise<DaemonRpcResponseMap['keepalive/togglePause']> {
+    return this.rpc('keepalive/togglePause', paused === undefined ? {} : { paused });
+  }
+
   public personalManage<M extends DaemonRpcMethod>(
     method: M,
     params: DaemonRpcRequestMap[M]
